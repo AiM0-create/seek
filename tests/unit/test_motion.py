@@ -1,0 +1,71 @@
+import os
+import unittest
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
+
+Gtk.init()
+
+from seek import motion
+
+
+class MotionTest(unittest.TestCase):
+    def setUp(self):
+        self._saved = {k: os.environ.get(k) for k in ("SEEK_REDUCE_MOTION", "SEEK_LIGHT_MOTION")}
+        for k in self._saved:
+            os.environ.pop(k, None)
+        self.w = Gtk.Box()
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_stiffness_matches_spec(self):
+        for r, k in ((0.34, 342), (0.30, 439), (0.22, 816), (0.14, 2014), (0.13, 2336)):
+            self.assertEqual(round(motion.stiffness(r)), k)
+
+    def test_reduced_is_instant(self):
+        os.environ["SEEK_REDUCE_MOTION"] = "1"
+        called = []
+        a = motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "glide",
+                           done=lambda: called.append(1))
+        self.assertIsNone(a)
+        self.assertAlmostEqual(self.w.get_opacity(), 0.3, places=2)  # GTK stores opacity in 8 bits
+        self.assertEqual(called, [1])
+
+    def test_light_uses_timed(self):
+        os.environ["SEEK_LIGHT_MOTION"] = "1"
+        a = motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "glide")
+        self.assertIsInstance(a, Adw.TimedAnimation)
+        self.assertEqual(a.get_duration(), 160)
+
+    def test_spring_params(self):
+        a = motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "glide")
+        self.assertIsInstance(a, Adw.SpringAnimation)
+        self.assertAlmostEqual(a.get_spring_params().get_damping_ratio(), 0.82, places=5)
+
+    def test_quick_is_timed_140(self):
+        a = motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "quick")
+        self.assertIsInstance(a, Adw.TimedAnimation)
+        self.assertEqual(a.get_duration(), 140)
+
+    def test_params_follow_switches_live(self):
+        t = motion.prop(self.w, "opacity")
+        a1 = motion.animate(self.w, t, 0.3, "glide")
+        os.environ["SEEK_LIGHT_MOTION"] = "1"
+        a2 = motion.animate(self.w, t, 0.6, "glide")
+        del os.environ["SEEK_LIGHT_MOTION"]
+        a3 = motion.animate(self.w, t, 0.9, "glide")
+        self.assertIsInstance(a1, Adw.SpringAnimation)
+        self.assertIsInstance(a2, Adw.TimedAnimation)
+        self.assertIsInstance(a3, Adw.SpringAnimation)
+
+
+if __name__ == "__main__":
+    unittest.main()
