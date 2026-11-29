@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Starts Seek from this folder.
+DIR="$(dirname "$(readlink -f "$0")")"
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m seek "$@"

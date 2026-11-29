@@ -1,0 +1,58 @@
+/* Seek's chrome: as little of it as possible, drawn in the theme's own colours. */
+
+headerbar.titlebar { min-height: 36px; padding: 0 6px; }
+headerbar.titlebar button { min-height: 26px; min-width: 26px; padding: 2px 6px; }
+.title-button { padding: 2px 14px; border-radius: 8px; }
+.title-button:hover { background: alpha(@theme_fg_color, 0.07); }
+.private-badge { font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 999px;
+  background: #6f42c1; color: white; margin: 0 6px; }
+window.private headerbar { background: shade(#2b2540, 1.0); color: #eee; }
+
+.sidebar { background: @theme_bg_color; }
+.sidebar.left { border-right: 1px solid alpha(@theme_fg_color, 0.10); }
+.sidebar.right { border-left: 1px solid alpha(@theme_fg_color, 0.10); }
+.sidebar list.tabs { background: transparent; padding: 4px 6px; }
+.sidebar list.tabs row { border-radius: 8px; padding: 0; margin: 1px 0; }
+.sidebar list.tabs row:hover { background: alpha(@theme_fg_color, 0.06); }
+.sidebar list.tabs row:selected { background: alpha(@theme_fg_color, 0.13); color: @theme_fg_color; }
+.sidebar list.tabs row.asleep label { opacity: 0.6; }
+.tab-row { padding: 5px 4px 5px 10px; min-height: 22px; }
+.tab-close { min-height: 18px; min-width: 18px; padding: 1px; opacity: 0; border-radius: 6px; }
+row:hover .tab-close, row:selected .tab-close { opacity: 0.7; }
+.tab-close:hover { opacity: 1; background: alpha(@theme_fg_color, 0.12); }
+
+.pins { padding: 8px 8px 4px 8px; }
+.pins flowboxchild { padding: 2px; }
+button.pin { min-height: 34px; border-radius: 9px; background: alpha(@theme_fg_color, 0.06); }
+button.pin:hover { background: alpha(@theme_fg_color, 0.11); }
+button.pin.active { background: alpha(@theme_fg_color, 0.18); }
+button.pin.asleep image { opacity: 0.55; }
+
+.sidebar-foot { padding: 4px 6px 6px 6px; border-top: 1px solid alpha(@theme_fg_color, 0.07); }
+.sidebar-foot button { border-radius: 8px; padding: 4px 8px; }
+
+.placeholder { opacity: 0.45; font-size: 15px; }
+
+.field { background: @theme_base_color; border-radius: 14px; padding: 6px;
+  border: 1px solid alpha(@theme_fg_color, 0.14);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.28), 0 2px 8px rgba(0,0,0,0.12); }
+.field-entry { font-size: 17px; min-height: 40px; padding: 0 12px; border: none; box-shadow: none;
+  background: transparent; }
+.field-list { background: transparent; margin-top: 4px; }
+.field-list row { border-radius: 9px; }
+.field-list row:selected { background: alpha(@theme_selected_bg_color, 0.85); color: @theme_selected_fg_color; }
+.field-row { padding: 7px 10px; }
+.dim { opacity: 0.6; }
+row:selected .dim { opacity: 0.85; }
+
+progressbar.loading-line trough { min-height: 2px; background: transparent; border: none; }
+progressbar.loading-line progress { min-height: 2px; border-radius: 0; background: @theme_selected_bg_color; border: none; }
+
+.status-line { background: alpha(@theme_base_color, 0.95); color: @theme_fg_color; font-size: 12px;
+  padding: 3px 9px; border-radius: 0 7px 0 0; border: 1px solid alpha(@theme_fg_color, 0.12); }
+.toast { background: rgba(28,28,30,0.92); color: white; padding: 8px 16px; border-radius: 10px; font-size: 13px; }
+.find-bar { background: @theme_base_color; padding: 4px 6px; border-radius: 10px;
+  border: 1px solid alpha(@theme_fg_color, 0.14); box-shadow: 0 6px 20px rgba(0,0,0,0.2); }
+.menu-box { padding: 10px; min-width: 260px; }
+.menu-title { font-weight: bold; margin-bottom: 6px; }
+window.float { background: black; }
