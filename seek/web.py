@@ -1,0 +1,137 @@
+"""Everything between Seek and WebKit 6.0: addresses, network sessions,
+user content, and the web settings every view shares."""
+
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+import gi
+
+gi.require_version("WebKit", "6.0")
+gi.require_version("JavaScriptCore", "6.0")
+from gi.repository import GLib, WebKit  # noqa: E402
+
+from . import storage  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+PAGE_JS = (HERE / "page.js").read_text()
+WORLD = "seek"
+
+_DOMAIN = re.compile(r"^([a-z0-9-]+\.)+[a-z]{2,63}(:\d+)?([/?#].*)?$", re.I)
+_LOCAL = re.compile(r"^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?([/?#].*)?$", re.I)
+
+
+def address_for(text, settings):
+    """An address if what was typed looks like one, else a search for it.
+
+    Returns (url, is_search)."""
+    text = text.strip()
+    if not text:
+        return None, False
+    if re.match(r"^[a-z][a-z0-9+.-]*://", text, re.I) or text.startswith(("about:", "data:", "view-source:")):
+        return text, False
+    if text.startswith(("/", "~/")):
+        path = os.path.expanduser(text)
+        if os.path.exists(path):
+            return GLib.filename_to_uri(os.path.abspath(path)), False
+    if " " not in text:
+        if _LOCAL.match(text):
+            return "http://" + text, False
+        if _DOMAIN.match(text):
+            return "https://" + text, False
+    return settings.search_url(text), True
+
+
+def host_of(url):
+    try:
+        return (urlparse(url).hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def bare(url):
+    """The address as people say it: no scheme, no www."""
+    return re.sub(r"^[a-z]+://(www\.)?", "", url or "", flags=re.I)
+
+
+def web_settings():
+    ws = WebKit.Settings()
+    ws.set_enable_developer_extras(True)
+    ws.set_enable_smooth_scrolling(True)
+    ws.set_javascript_can_open_windows_automatically(False)
+    ws.set_enable_webrtc(True)
+    ws.set_enable_media_stream(True)
+    ws.set_enable_encrypted_media(True)
+    ws.set_media_playback_requires_user_gesture(False)
+    return ws
+
+
+class Profile:
+    def __init__(self, app, private=False):
+        self.app = app
+        self.private = private
+        if private:
+            self.session = WebKit.NetworkSession.new_ephemeral()
+        else:
+            self.session = WebKit.NetworkSession.new(str(storage.DATA / "web"), str(storage.CACHE / "web"))
+            self.session.get_cookie_manager().set_persistent_storage(
+                str(storage.DATA / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE
+            )
+        self.session.set_itp_enabled(True)  # Intelligent Tracking Prevention
+        self.session.get_website_data_manager().set_favicons_enabled(True)
+        if app.settings["block_third_party_cookies"]:
+            self.session.get_cookie_manager().set_accept_policy(WebKit.CookieAcceptPolicy.NO_THIRD_PARTY)
+        context = WebKit.WebContext.get_default()
+        context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
+        context.set_spell_checking_enabled(True)
+        langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]
+        context.set_spell_checking_languages(langs or ["en_US"])
+        self.session.connect("download-started", app.on_download)
+
+
+class Content:
+    """The two user content managers every view uses one of: with the ad
+    blocker, and without it for the sites you have turned it off for. Both
+    carry Seek's page script and the elements you've hidden."""
+
+    def __init__(self, app):
+        self.app = app
+        self.blocking = self._make()
+        self.plain = self._make()
+        app.shield.attach(self.blocking)
+
+    def _make(self):
+        ucm = WebKit.UserContentManager()
+        ucm.add_script(
+            WebKit.UserScript.new_for_world(
+                PAGE_JS,
+                WebKit.UserContentInjectedFrames.TOP_FRAME,
+                WebKit.UserScriptInjectionTime.START,
+                WORLD,
+                None,
+                None,
+            )
+        )
+        ucm.register_script_message_handler("seek", WORLD)
+        ucm.connect("script-message-received::seek", self.app.on_script_message)
+        return ucm
+
+    def for_host(self, host):
+        return self.plain if self.app.shield.is_allowed(host) else self.blocking
+
+    def apply_hidden(self, hidden):
+        for ucm in (self.blocking, self.plain):
+            ucm.remove_all_style_sheets()
+            for host, selectors in hidden.items():
+                allow = [f"*://{host}/*", f"*://*.{host}/*"]
+                for sel in selectors:
+                    ucm.add_style_sheet(
+                        WebKit.UserStyleSheet.new(
+                            f"{sel} {{ display: none !important; }}",
+                            WebKit.UserContentInjectedFrames.TOP_FRAME,
+                            WebKit.UserStyleLevel.USER,
+                            allow,
+                            None,
+                        )
+                    )
