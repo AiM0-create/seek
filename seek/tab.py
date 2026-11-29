@@ -151,10 +151,7 @@ class Tab:
         """Give a sleeping (or never loaded) tab its page back."""
         if self.view is not None or not (self.url or self.state):
             return
-        if self.window.active is self:
-            self._wake_now()
-        else:
-            self._queue(self._wake_now)
+        self._queue(self._wake_now)
 
     def _wake_now(self):
         if self.view is not None:
@@ -176,7 +173,10 @@ class Tab:
 
     def sleep(self):
         """Give the web process back; keep what it takes to come back."""
-        if self.view is None or self.floating:
+        if self.view is None:
+            self.release()  # a queued, never-started tab must leave the queue
+            return
+        if self.floating:
             return
         view = self.view
 
@@ -291,14 +291,19 @@ class Tab:
         d.set_close_response("back")
         d.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)
 
-        def answered(dialog, res):
-            if dialog.choose_finish(res) == "go":
-                self.window.profile.session.allow_tls_certificate_for_host(cert, host)
-                if self.view is v:
-                    v.load_uri(failing_uri)
-
-        d.choose(self.window, None, answered)
+        d.choose(
+            self.window, None,
+            lambda dialog, res: self._tls_answer(v, cert, host, failing_uri, dialog.choose_finish(res)),
+        )
         return True
+
+    def _tls_answer(self, v, cert, host, failing_uri, answer):
+        # WebKit sends no load-failed after a TLS error, so the slot ends here.
+        self.release()
+        if answer == "go":
+            self.window.profile.session.allow_tls_certificate_for_host(cert, host)
+            if self.view is v:
+                v.load_uri(failing_uri)
 
     def _open_external(self, uri, scheme):
         def finished(launcher, res):
