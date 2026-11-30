@@ -379,7 +379,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._insert_tab(tab, after, pinned, select)
         self.refresh_rows(animate=self.get_mapped())
         if lazy:
-            self._favicon_for_sleeping(tab)
+            # After the window is shown: asking starts the network session.
+            GLib.idle_add(lambda: (tab in self.tabs and self._favicon_for_sleeping(tab), False)[1])
         elif url:
             self.app.shield.when_ready(lambda: tab.view is None and tab.load(url))
         if select:

@@ -7,7 +7,8 @@
 
 Each "after-paint" of the widget's frame clock records the clock's frame
 time (the time the frame was made for, which animations use). The wall time
-at each after-paint is kept too, as `log.wall_gaps()`, for comparison.
+at each after-paint is kept too, for comparison: `log.wall_gaps()` gives
+those of the run the last stop() ended. stop() empties the log.
 Gaps are only between paints, so an idle stretch before the first painted
 frame never counts.
 """
@@ -27,6 +28,7 @@ class FrameLog:
         self._handler = None
         self.times = []   # frame clock frame times, µs
         self.walls = []   # monotonic time at after-paint, µs
+        self.last_wall = []
 
     def start(self):
         self.stop()
@@ -41,20 +43,22 @@ class FrameLog:
         self.walls.append(GLib.get_monotonic_time())
 
     def stop(self):
+        """The gaps since start(), in ms. The log is emptied: a stop() with no
+        start() before it returns [] rather than the last run's gaps."""
         if self._handler is not None and self.clock is not None:
             self.clock.disconnect(self._handler)
         self._handler = None
-        return self.gaps()
+        gaps, self.last_wall = self._gaps(self.times), self._gaps(self.walls)
+        self.times, self.walls = [], []
+        return gaps
 
     @staticmethod
     def _gaps(t):
         return [(b - a) / 1000.0 for a, b in zip(t, t[1:])]
 
-    def gaps(self):
-        return self._gaps(self.times)
-
     def wall_gaps(self):
-        return self._gaps(self.walls)
+        """The wall-clock gaps of the run the last stop() ended."""
+        return self.last_wall
 
 
 def p95(gaps):

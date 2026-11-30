@@ -4,9 +4,32 @@ On PYTHONPATH with SEEK_LAUNCH_PROBE=1, it waits for seek.app to be
 imported, then has the app's first window print the monotonic time of its
 "map" signal and quit the app 1.5 s later. Nothing else changes: the app
 starts exactly as ./seek-browser starts it.
+
+Being first on PYTHONPATH, this file hides the system's sitecustomize
+(Ubuntu's installs apport's exception hook), so it runs that one first:
+the timed start does everything a normal start does.
 """
 import os
 import sys
+
+
+def _chain():
+    import importlib.machinery
+    import importlib.util
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    rest = [p for p in sys.path if os.path.abspath(p or os.getcwd()) != here]
+    spec = importlib.machinery.PathFinder.find_spec("sitecustomize", rest)
+    if spec is None or spec.loader is None:
+        return
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # noqa: BLE001 -- as site.py does: a broken hook never stops Python
+        pass
+
+
+_chain()
 
 if os.environ.get("SEEK_LAUNCH_PROBE") == "1":
     import importlib.machinery

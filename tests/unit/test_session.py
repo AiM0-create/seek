@@ -18,17 +18,19 @@ class Gtk3Session(unittest.TestCase):
         self.assertEqual(len(self.windows), 1)
         tabs = self.windows[0]["tabs"]
         self.assertEqual(len(tabs), 6)
-        for t in tabs:
+        for i, t in enumerate(tabs):
             self.assertEqual(set(t), {"url", "title", "pinned", "home", "state"})
-            self.assertTrue(t["url"])
-            self.assertIsNotNone(t["state"])
+            self.assertTrue(t["url"].startswith("http://127.0.0.1:8765/"))
+            # The three local tabs keep their GTK 3 state; the three that were
+            # remote pages were pointed at local ones and lost theirs.
+            (self.assertIsNotNone if i < 3 else self.assertIsNone)(t["state"])
         self.assertTrue(tabs[0]["pinned"])
         self.assertEqual(tabs[0]["home"], "http://127.0.0.1:8765/article.html")
         self.assertEqual(tabs[2]["url"], "http://127.0.0.1:8765/video.html")
 
     def test_window_defaults(self):
         w = self.windows[0]
-        self.assertEqual(w["active"], 5)
+        self.assertEqual(w["active"], 0)  # the pinned article, restored from its GTK 3 state
         self.assertEqual(w["size"], [1280, 820])
         self.assertIs(w["folded"], False)  # no "folded" key; sidebar was shown
 

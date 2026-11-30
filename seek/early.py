@@ -10,8 +10,17 @@ for this load rather than repeat it.
 libadwaita is initialised before the theme is asked for because its
 initialisation adds icons to the theme, which would throw away a theme
 loaded before it.
+
+On Wayland GTK draws with Vulkan, and the first Vulkan instance in a
+process is slow to make: the loader opens every installed driver (0.1-0.15 s
+here, with NVIDIA, AMD and software drivers installed). A throwaway instance
+made on a thread now, while Python imports the rest of Seek, does that once
+and early; GTK's own instance, made when the window is realized, then takes
+a few milliseconds.
 """
 
+import ctypes
+import os
 import threading
 
 import gi
@@ -37,3 +46,33 @@ def start():
         return
     theme = Gtk.IconTheme.get_for_display(display)
     threading.Thread(target=theme.has_icon, args=("open-menu-symbolic",), daemon=True).start()
+    if type(display).__name__ == "GdkWaylandDisplay" and os.environ.get("GSK_RENDERER", "vulkan") == "vulkan":
+        threading.Thread(target=_warm_vulkan, daemon=True).start()
+
+
+class _AppInfo(ctypes.Structure):
+    _fields_ = [("sType", ctypes.c_int), ("pNext", ctypes.c_void_p), ("pApplicationName", ctypes.c_char_p),
+                ("applicationVersion", ctypes.c_uint32), ("pEngineName", ctypes.c_char_p),
+                ("engineVersion", ctypes.c_uint32), ("apiVersion", ctypes.c_uint32)]
+
+
+class _InstanceInfo(ctypes.Structure):
+    _fields_ = [("sType", ctypes.c_int), ("pNext", ctypes.c_void_p), ("flags", ctypes.c_uint32),
+                ("pApplicationInfo", ctypes.POINTER(_AppInfo)), ("enabledLayerCount", ctypes.c_uint32),
+                ("ppEnabledLayerNames", ctypes.c_void_p), ("enabledExtensionCount", ctypes.c_uint32),
+                ("ppEnabledExtensionNames", ctypes.c_void_p)]
+
+
+_vulkan = []  # the warm instance, kept: destroying it would unload the drivers again
+
+
+def _warm_vulkan():
+    try:
+        vk = ctypes.CDLL("libvulkan.so.1")
+        app = _AppInfo(0, None, b"Seek", 0, None, 0, (1 << 22) | (3 << 12))  # Vulkan 1.3
+        info = _InstanceInfo(1, None, 0, ctypes.pointer(app), 0, None, 0, None)
+        instance = ctypes.c_void_p()
+        if vk.vkCreateInstance(ctypes.byref(info), None, ctypes.byref(instance)) == 0:
+            _vulkan.append((vk, instance))
+    except (OSError, AttributeError):
+        pass  # no Vulkan loader: GTK will use GL, and there is nothing to warm

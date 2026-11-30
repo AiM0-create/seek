@@ -53,6 +53,16 @@ class SeekApp(Adw.Application):
         self._save_timer = None
         self._quitting = False
         self._restoring = False
+        self._web_settings = None
+
+    @property
+    def web_settings(self):
+        """The settings every view shares, made with the first view: making
+        them starts WebKit's display side (~0.1 s on Wayland), which a window
+        need not wait for to be shown."""
+        if self._web_settings is None:
+            self._web_settings = web_settings()
+        return self._web_settings
 
     # -- startup --------------------------------------------------------------
 
@@ -71,8 +81,7 @@ class SeekApp(Adw.Application):
         self.content = Content(self)
         self.content.apply_hidden(self.hidden)
         self.shield.start()
-        self.web_settings = web_settings()
-        self.profile = Profile(self)
+        self.profile = Profile(self)  # its network session comes when first used
 
         css = Gtk.CssProvider()
         css.load_from_path(str(STYLE))

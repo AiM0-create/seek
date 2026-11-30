@@ -68,26 +68,45 @@ def web_settings():
 
 
 class Profile:
+    """A network session and what goes with it. The session is made the
+    first time something asks for it: making it starts WebKit's networking,
+    which a window need not wait for to be shown."""
+
     def __init__(self, app, private=False):
         self.app = app
         self.private = private
-        if private:
-            self.session = WebKit.NetworkSession.new_ephemeral()
+        self._session = None
+
+    @property
+    def session(self):
+        if self._session is None:
+            self._session = self._make_session()
+        return self._session
+
+    @session.setter
+    def session(self, value):
+        self._session = value
+
+    def _make_session(self):
+        app = self.app
+        if self.private:
+            session = WebKit.NetworkSession.new_ephemeral()
         else:
-            self.session = WebKit.NetworkSession.new(str(storage.DATA / "web"), str(storage.CACHE / "web"))
-            self.session.get_cookie_manager().set_persistent_storage(
+            session = WebKit.NetworkSession.new(str(storage.DATA / "web"), str(storage.CACHE / "web"))
+            session.get_cookie_manager().set_persistent_storage(
                 str(storage.DATA / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE
             )
-        self.session.set_itp_enabled(True)  # Intelligent Tracking Prevention
-        self.session.get_website_data_manager().set_favicons_enabled(True)
+        session.set_itp_enabled(True)  # Intelligent Tracking Prevention
+        session.get_website_data_manager().set_favicons_enabled(True)
         if app.settings["block_third_party_cookies"]:
-            self.session.get_cookie_manager().set_accept_policy(WebKit.CookieAcceptPolicy.NO_THIRD_PARTY)
+            session.get_cookie_manager().set_accept_policy(WebKit.CookieAcceptPolicy.NO_THIRD_PARTY)
         context = WebKit.WebContext.get_default()
         context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
         context.set_spell_checking_enabled(True)
         langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]
         context.set_spell_checking_languages(langs or ["en_US"])
-        self.session.connect("download-started", app.on_download)
+        session.connect("download-started", app.on_download)
+        return session
 
 
 class Content:

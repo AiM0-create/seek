@@ -11,6 +11,7 @@ usage: drive.py stderr FILE...   scans the GUI runs' stderr for GTK/GLib warning
 The GUI phases need SEEK_PROFILE set to a throwaway folder (tests/run.sh
 makes one per phase). Screenshots go to tests/shots/.
 """
+import base64
 import json
 import os
 import re
@@ -87,17 +88,36 @@ LAUNCH_RUNS = 3
 LAUNCH_LIMIT = 0.70
 
 
-def new_profile(port, session=None):
-    """A throwaway profile with the cached filter lists, and a session if given."""
+def write_session(port, dest):
+    """tests/site/gtk3-session.json for a server on `port`. The GTK 3 state
+    blobs name 127.0.0.1:8765 too; a port of the same length is put in them
+    byte for byte, which keeps them valid."""
+    port = str(port)
+    if len(port) != 4:
+        raise SystemExit(f"the session fixture needs a 4-digit port, not {port}")
+    d = json.load(open(os.path.join(HERE, "site", "gtk3-session.json")))
+    old, new = b"127.0.0.1:8765", f"127.0.0.1:{port}".encode()
+    for wd in d["windows"]:
+        for t in wd["tabs"]:
+            for k in ("url", "home"):
+                if t.get(k):
+                    t[k] = t[k].replace(old.decode(), new.decode())
+            if t.get("state"):
+                t["state"] = base64.b64encode(base64.b64decode(t["state"]).replace(old, new)).decode()
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w") as f:
+        json.dump(d, f)
+
+
+def new_profile(port, session=False):
+    """A throwaway profile with the cached filter lists, and the GTK 3 session if asked."""
     p = tempfile.mkdtemp(prefix="seek-test-")
     os.makedirs(os.path.join(p, "data"))
     cache = os.path.join(HERE, ".cache", "adblock")
     if os.path.isdir(cache):
         shutil.copytree(cache, os.path.join(p, "data", "adblock"))
     if session:
-        text = open(session).read().replace("127.0.0.1:8765", f"127.0.0.1:{port}")
-        with open(os.path.join(p, "data", "session.json"), "w") as f:
-            f.write(text)
+        write_session(port, os.path.join(p, "data", "session.json"))
     return p
 
 
@@ -108,15 +128,16 @@ def launch_phase(port):
     PYTHONPATH; its sitecustomize, asked by SEEK_LAUNCH_PROBE, prints the
     monotonic time at the window's map and quits the app 1.5 s later."""
     logdir = os.environ.get("SEEK_TEST_LOG") or tempfile.mkdtemp()
+    info(f"backend {BACKEND}; front tab restored from the GTK 3 session (local pages)")
     times = []
     for i in range(1, LAUNCH_RUNS + 1):
-        prof = new_profile(port, os.path.join(HERE, "site", "gtk3-session.json"))
-        env = dict(os.environ, SEEK_PROFILE=prof, SEEK_LAUNCH_PROBE="1",
+        prof = new_profile(port, session=True)
+        env = dict(os.environ, SEEK_PROFILE=prof, SEEK_LAUNCH_PROBE="1", GDK_BACKEND=BACKEND,
                    PYTHONPATH=os.path.join(HERE, "launch") + (
                        ":" + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
         err = open(os.path.join(logdir, f"launch-{i}.err"), "w")
         t0 = time.monotonic()
-        p = subprocess.Popen([os.path.join(REPO, "seek-browser")], env=env,
+        p = subprocess.Popen([os.path.join(REPO, "seek-browser")], env=env, cwd="/",
                              stdout=subprocess.PIPE, stderr=err, text=True)
         mapped = None
         try:
@@ -141,6 +162,11 @@ def launch_phase(port):
     return summary()
 
 
+BACKEND = os.environ.get("GDK_BACKEND", "")
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "session":
+    write_session(sys.argv[2], sys.argv[3])
+    sys.exit(0)
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "stderr":
     sys.exit(stderr_phase(sys.argv[2:]))
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "launch":
@@ -157,8 +183,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-gi.require_version("GdkX11", "4.0")
-from gi.repository import Adw, Gdk, GdkX11, GLib, Graphene, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -173,6 +198,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 os.makedirs(SHOTS, exist_ok=True)
 C, S = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
 FRAME_LIMIT = 20.0
+MIN_GAPS = 15       # per glide, and per fold cycle (out and in)
+MIN_OUT_GAPS = 6    # per slide out
 
 
 # -- helpers ------------------------------------------------------------------------
@@ -211,6 +238,8 @@ def shot(win, name):
     info(f"{name}: no GSK rendering; copied from X with import")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)  # GdkX11 is deprecated in 4.18+
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11  # only under x11, only here
         xid = GdkX11.X11Surface.get_xid(win.get_surface())
     subprocess.run(["import", "-window", str(xid), path], check=False, stderr=subprocess.DEVNULL)
     print("SHOT " + path, flush=True)
@@ -395,22 +424,31 @@ def first(app):
     # Hide an element with the picker, the way a click would: a click in the
     # aside. (The cookie banner the GTK 3 harness clicked is already hidden by
     # the cookie list, so its click landed on whatever was at the top left.)
-    # The check after the reload looks up the selector the picker stored.
+    # The element under the click must be showing before the pick; the
+    # selector the picker stores must find that very element.
+    before = list(app.hidden.get("127.0.0.1", []))
     key(w, Gdk.KEY_h, C | S)
     yield ("wait", 300)
-    yield ("js", tab, """
+    shown = yield ("js", tab, """
       const el = document.querySelector('aside'); const r = el.getBoundingClientRect();
       const x = r.left + 30, y = r.top + 10;
+      const target = document.elementFromPoint(x, y);
+      window.__seekPicked = target;
+      const shown = !!target && getComputedStyle(target).display !== 'none' && r.width > 0 && el.contains(target);
       dispatchEvent(new MouseEvent('mousemove', {clientX:x, clientY:y, bubbles:true}));
-      el.dispatchEvent(new MouseEvent('click', {clientX:x, clientY:y, bubbles:true, cancelable:true}));
-      dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); 1""", WORLD)
+      target.dispatchEvent(new MouseEvent('click', {clientX:x, clientY:y, bubbles:true, cancelable:true}));
+      dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+      String(shown) + ' ' + target.tagName""", WORLD)
     yield ("wait", 500)
-    sels = app.hidden.get("127.0.0.1", [])
-    check("picked element remembered for the site", bool(sels), str(sels))
+    added = [x for x in app.hidden.get("127.0.0.1", []) if x not in before]
+    sel = json.dumps(added[0] if added else "")
+    same = yield ("js", tab, f"String(!!{sel} && document.querySelector({sel}) === window.__seekPicked)", WORLD)
+    check("picked element remembered for the site",
+          shown.startswith('"true') and len(added) == 1 and same == '"true"',
+          f"showing before the pick: {shown}; stored {added}; selector finds the clicked element: {same}")
     tab.view.reload()
     yield ("until", loaded(tab), 10)
     yield ("wait", 400)
-    sel = json.dumps((app.hidden.get("127.0.0.1") or [""])[0])
     d = yield ("js", tab, f"(el => el ? getComputedStyle(el).display : 'missing')(document.querySelector({sel}))")
     check("hidden element stays hidden after reload", d == '"none"', d)
 
@@ -775,20 +813,26 @@ def restore(app):
 
 
 def gtk3(app):
+    """tests/site/gtk3-session.json: written by the GTK 3 build, its remote tabs
+    since pointed at local pages (their state blobs, which named the remote
+    pages, dropped). The front tab is the pinned article, whose GTK 3 state
+    carries four back/forward entries."""
     w = app.windows[0]
     titles = [t.title for t in w.tabs]
     awake = [i for i, t in enumerate(w.tabs) if t.view is not None]
+    states = [bool(t.session_record()["state"]) for t in w.tabs]
     front = w.active
     ok = yield ("until", lambda: front.view is not None and not front.view.is_loading()
-                and (front.view.get_uri() or "").startswith("http"), 30)
+                and f"127.0.0.1:{PORT}/article.html" in (front.view.get_uri() or ""), 15)
     yield ("wait", 500)
+    hist = front.view.get_back_forward_list().get_length() if front.view else 0
     shot(w, "16-gtk3-restored")
     check("restore_from_gtk3_session",
           len(w.tabs) == 6 and w.tabs[0].pinned and titles[0] == "The Quiet Article"
-          and front is w.tabs[5] and awake == [5] and ok and all(t.session_record()["state"] for t in w.tabs),
+          and front is w.tabs[0] and awake == [0] and ok and states[:3] == [True] * 3 and hist >= 2,
           f"{len(w.tabs)} tabs {[x[:14] for x in titles]}; pinned {[t.pinned for t in w.tabs]}; "
-          f"front {w.tabs.index(front)}; awake at launch {awake}; front loaded {ok} "
-          f"({front.view.get_uri() if front.view else None})")
+          f"front {w.tabs.index(front)}; awake at launch {awake}; GTK 3 states {states}; front loaded {ok} "
+          f"({front.view.get_uri() if front.view else None}) with {hist} back/forward entries")
 
 
 # -- frames -----------------------------------------------------------------------
@@ -797,6 +841,7 @@ def frames(app):
     w = app.windows[0]
     w.field.close()
     col = w.column
+    info(f"backend {type(w.get_display()).__name__}, renderer {type(w.get_renderer()).__name__}")
     tabs = [w.open_tab(f"{BASE}/page2.html?f{i}", select=(i == 0)) for i in range(12)]
     yield ("until", lambda: all(loaded(t)() for t in tabs), 20)
     for t in tabs:  # every page has been in front once, as in use
@@ -814,36 +859,55 @@ def frames(app):
         walls[kind] += wg
         per[kind].append([round(x, 1) for x in g])
 
+    timeouts = []
+
+    def wait_done(kind, pred):
+        ok = yield ("until", pred, 3, 10)
+        if not ok:
+            timeouts.append(kind)
+
+    w.select(tabs[0])  # the glides go 0 -> 11 -> 0 ...
+    yield ("wait", 800)
     for i in range(10):
         log.start()
         w.select(tabs[11] if i % 2 == 0 else tabs[0])
-        yield ("until", lambda: not animating(col.highlight, "margin-top"), 3, 10)
+        yield from wait_done("glide", lambda: not animating(col.highlight, "margin-top"))
         take("glide")
         yield ("wait", 300)
 
-    # The slide in starts after the grace: the log starts with its animation.
+    # The slide in starts after the grace: its log starts with its animation
+    # and ends with it (the spring's done).
     real = motion.animate
+    slid_in = []
 
     def animate(widget, target, to, kind, **kw):
         if widget is col and target.get_pspec().get_name() == "offset" and kind == "in":
             log.start()
+            return real(widget, target, to, kind, done=lambda: slid_in.append(
+                (log.stop(), log.wall_gaps())), **kw)
         return real(widget, target, to, kind, **kw)
 
     motion.animate = animate
-    key(w, Gdk.KEY_s, C)
-    yield ("wait", 1500)
-    for i in range(3):
-        log.start()
-        w._edge.emit("motion", 1.0, 300.0)
-        yield ("until", lambda: not animating(col, "offset"), 3, 10)
-        take("fold-out")
-        yield ("wait", 400)
-        w._over_column.emit("leave")
-        yield ("wait", 200)
-        yield ("until", lambda: not animating(col, "offset") and w._grace is None, 3, 10)
-        take("fold-in")
-        yield ("wait", 600)
-    motion.animate = real
+    try:
+        key(w, Gdk.KEY_s, C)
+        yield ("wait", 1500)
+        for i in range(3):
+            log.start()
+            w._edge.emit("motion", 1.0, 300.0)
+            yield from wait_done("fold-out", lambda: not animating(col, "offset"))
+            take("fold-out")
+            slid_in.clear()
+            yield ("wait", 400)
+            w._over_column.emit("leave")
+            yield ("wait", 200)
+            yield from wait_done("fold-in", lambda: bool(slid_in))
+            g, wg = slid_in[0] if slid_in else ([], [])
+            out["fold-in"] += g
+            walls["fold-in"] += wg
+            per["fold-in"].append([round(x, 1) for x in g])
+            yield ("wait", 600)
+    finally:
+        motion.animate = real
     key(w, Gdk.KEY_s, C)
 
     for kind in out:
@@ -853,10 +917,21 @@ def frames(app):
         info(f"  per run: {per[kind]}")
     glide = out["glide"]
     fold = out["fold-out"] + out["fold-in"]
-    check("frames_glide", glide and max(glide) <= FRAME_LIMIT,
-          f"{len(glide)} gaps over 10 glides; p95 {p95(glide):.1f} ms; longest {max(glide, default=0):.1f} ms")
-    check("frames_fold", fold and max(fold) <= FRAME_LIMIT,
-          f"{len(fold)} gaps over 3 slides out and in; p95 {p95(fold):.1f} ms; longest {max(fold, default=0):.1f} ms")
+    # Enough frames in every run: a glide (~0.5 s) paints about 27, a fold
+    # cycle (out ~0.14 s, then in ~0.35 s) about 28; a slide out alone, on
+    # its 0.14 s spring, about 8.
+    short_glides = [len(g) for g in per["glide"] if len(g) < MIN_GAPS]
+    cycles = [len(o) + len(i) for o, i in zip(per["fold-out"], per["fold-in"])]
+    short_folds = [n for n in cycles if n < MIN_GAPS] + [len(o) for o in per["fold-out"] if len(o) < MIN_OUT_GAPS]
+    check("frames_glide", len(per["glide"]) == 10 and not short_glides and "glide" not in timeouts
+          and max(glide, default=99) <= FRAME_LIMIT,
+          f"{len(glide)} gaps over 10 glides (fewest in one {min(map(len, per['glide']), default=0)}); "
+          f"p95 {p95(glide):.1f} ms; longest {max(glide, default=0):.1f} ms; timeouts {timeouts.count('glide')}")
+    check("frames_fold", len(cycles) == 3 and not short_folds and not {"fold-out", "fold-in"} & set(timeouts)
+          and max(fold, default=99) <= FRAME_LIMIT,
+          f"{len(fold)} gaps over 3 slides out and in (per cycle {cycles}, per slide out "
+          f"{[len(o) for o in per['fold-out']]}); p95 {p95(fold):.1f} ms; longest {max(fold, default=0):.1f} ms; "
+          f"timeouts {[t for t in timeouts if t != 'glide']}")
     every = glide + fold
     print(f"frames: longest {max(every, default=0):.1f} ms, p95 {p95(every):.1f} ms", flush=True)
     with open(os.path.join(SHOTS, "frames.json"), "w") as f:

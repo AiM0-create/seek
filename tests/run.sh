@@ -12,10 +12,26 @@ REPO="$(dirname "$HERE")"
 if [ -z "${GI_TYPELIB_PATH:-}" ] && [ -d "$REPO/.dev-typelibs" ]; then
   export GI_TYPELIB_PATH="$REPO/.dev-typelibs"
 fi
-export GDK_BACKEND=x11
-unset SEEK_REDUCE_MOTION SEEK_LIGHT_MOTION SEEK_LAUNCH_PROBE
+# The feature phases run on X11 (XWayland): screenshots can fall back to
+# `import`. Frame and launch timing run on native Wayland, as Seek does on a
+# GNOME session.
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "FAIL frame and launch timing need a Wayland session (WAYLAND_DISPLAY is unset)"
+  exit 1
+fi
+unset GDK_BACKEND SEEK_REDUCE_MOTION SEEK_LIGHT_MOTION SEEK_LAUNCH_PROBE
 
-PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+# A free 4-digit port: the GTK 3 session's state blobs carry the port in place.
+PORT=$(python3 -c '
+import socket
+for port in [8765, *range(8700, 9000)]:
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+    except OSError:
+        continue
+    print(port)
+    break')
 LOG="$(mktemp -d -t seek-tests-XXXX)"
 export SEEK_TEST_LOG="$LOG"
 CACHE="$HERE/.cache/adblock"
@@ -35,16 +51,16 @@ new_profile() {  # a throwaway profile, with the cached filter lists if there ar
   PROFILE="$p"
 }
 
-phase() {  # phase NAME TIMEOUT -- runs drive.py NAME on $PROFILE
-  local name=$1 limit=$2
-  echo "== $name"
-  SEEK_PROFILE="$PROFILE" timeout "$limit" python3 "$HERE/drive.py" "$name" "$PORT" \
+phase() {  # phase NAME TIMEOUT BACKEND -- runs drive.py NAME on $PROFILE
+  local name=$1 limit=$2 backend=$3
+  echo "== $name ($backend)"
+  GDK_BACKEND="$backend" SEEK_PROFILE="$PROFILE" timeout "$limit" python3 "$HERE/drive.py" "$name" "$PORT" \
     2> "$LOG/$name.err" | tee "$LOG/$name.out" | grep -vE '^SHOT '
   grep -q ' passed$' "$LOG/$name.out" || echo "FAIL $name phase did not finish" | tee -a "$LOG/$name.out"
 }
 
 echo "== unit"
-(cd "$REPO" && python3 -m unittest discover -s tests/unit -t .) > "$LOG/unit.txt" 2>&1
+(cd "$REPO" && GDK_BACKEND=x11 python3 -m unittest discover -s tests/unit -t .) > "$LOG/unit.txt" 2>&1
 UNIT=$?
 RAN=$(grep -oE '^Ran [0-9]+ tests' "$LOG/unit.txt")
 if [ $UNIT -eq 0 ]; then echo "PASS unit tests  [$RAN, OK]"; else
@@ -52,23 +68,23 @@ if [ $UNIT -eq 0 ]; then echo "PASS unit tests  [$RAN, OK]"; else
 
 # first: a fresh profile (filter lists from the cache, or downloaded: up to 240 s)
 new_profile
-phase first 900
+phase first 900 x11
 if [ ! -d "$CACHE" ] && [ -f "$PROFILE/data/adblock/updated" ]; then
   mkdir -p "$CACHE"
   (cd "$PROFILE/data/adblock" && cp -r lists compiled updated rules-*.json "$CACHE"/ 2>/dev/null)
   echo "  (filter lists cached in tests/.cache/)"
 fi
 # restore: the same profile, relaunched
-phase restore 120
+phase restore 120 x11
 # gtk3: a session.json written by the GTK 3 build
 new_profile
-sed "s/127\.0\.0\.1:8765/127.0.0.1:$PORT/g" "$HERE/site/gtk3-session.json" > "$PROFILE/data/session.json"
-phase gtk3 120
+python3 "$HERE/drive.py" session "$PORT" "$PROFILE/data/session.json"
+phase gtk3 120 x11
 new_profile
-phase frames 180
-echo "== launch"
+phase frames 180 wayland
+echo "== launch (wayland)"
 sleep 3  # let the last phase's web processes go before timing a cold start
-python3 "$HERE/drive.py" launch "$PORT" | tee "$LOG/launch.out"
+GDK_BACKEND=wayland python3 "$HERE/drive.py" launch "$PORT" | tee "$LOG/launch.out"
 echo "== stderr"
 python3 "$HERE/drive.py" stderr "$LOG"/*.err | tee "$LOG/stderr.out"
 
