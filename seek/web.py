@@ -59,6 +59,7 @@ def web_settings():
     ws = WebKit.Settings()
     ws.set_enable_developer_extras(True)
     ws.set_enable_smooth_scrolling(True)
+    ws.set_enable_back_forward_navigation_gestures(True)  # two-finger swipe: back / forward
     ws.set_javascript_can_open_windows_automatically(False)
     ws.set_enable_webrtc(True)
     ws.set_enable_media_stream(True)

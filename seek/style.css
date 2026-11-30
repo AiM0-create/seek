@@ -175,3 +175,12 @@ window.seek-window.dark, window.seek-window.dark.background { background: @frame
 .dark .peek-host, .dark .peek-bar button.peek-close { color: @muted_dark; }
 .dark .peek-bar button { color: @ink_dark; }
 .dark .peek-backdrop { background: rgba(0, 0, 0, 0.32); }
+
+/* -- no blue ----------------------------------------------------------------------
+   Adwaita's accent (a switch that's on, a focus ring) in the palette's greys,
+   inside the column's menus and the find bar. Dialogs keep Adwaita's own. */
+
+window.seek-window popover, window.seek-window .find-bar {
+  --accent-bg-color: @ink; --accent-fg-color: @ground; --accent-color: @muted; }
+window.seek-window.dark popover, window.seek-window.dark .find-bar {
+  --accent-bg-color: @ink_dark; --accent-fg-color: @ground_dark; --accent-color: @muted_dark; }

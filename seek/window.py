@@ -35,6 +35,8 @@ Ctrl+Shift+PgUp/PgDn  move tab
 Ctrl+D  pin / unpin      Ctrl+S  fold the tab column
 Alt+←/→, Ctrl+[ ]  back / forward
 Ctrl+R, F5  reload       Ctrl+F  find on page
+Ctrl+G / Ctrl+Shift+G  next / previous match
+Mouse buttons 8 / 9  back / forward
 Ctrl+Shift+R  reading mode
 Ctrl+Shift+H  hide elements on this site
 Ctrl+Shift+P  float the video
@@ -44,6 +46,7 @@ Ctrl+N  new window       Ctrl+Shift+N  private window
 F11  full screen         F12  web inspector
 Shift+click a link: peek at it
 Middle-click or Ctrl+click a link: open in background tab
+Ctrl+Shift+click a link: open in a new tab in front
 Alt+Enter in the field: open in a new tab"""
 
 

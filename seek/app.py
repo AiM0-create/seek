@@ -198,7 +198,8 @@ class SeekApp(Adw.Application):
         if not self._quitting and not w.profile.private:
             self.save_session()
         if not self.windows:
-            GLib.idle_add(lambda: (self.quit(), False)[1])
+            # Unless a window has opened since (a link handed over just now).
+            GLib.idle_add(lambda: (not self.windows and self.quit(), False)[1])
 
     def quit_all(self):
         self._quitting = True
