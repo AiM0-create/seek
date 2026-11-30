@@ -145,10 +145,15 @@ class SeekApp(Adw.Application):
                 w.set_default_size(*wd["size"])
                 if wd["folded"]:
                     w.fold(True)
+                # The column is filled once, after the last tab: refreshed
+                # per tab, a big session cost the square of its size.
                 for td in wd["tabs"]:
                     w.open_tab(td["url"], select=False, pinned=td["pinned"], title=td["title"],
-                               state=td["state"], home=td["home"], lazy=True)
-                w.select(w.tabs[min(wd["active"], len(w.tabs) - 1)])
+                               state=td["state"], home=td["home"], lazy=True, refresh=False)
+                front = w.tabs[min(wd["active"], len(w.tabs) - 1)]
+                w.active = front  # so the column puts the highlight on it at once
+                w.refresh_rows()
+                w.select(front)
                 w.present()
         finally:
             self._restoring = False
