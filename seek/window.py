@@ -915,5 +915,25 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self._dark_handler:
             Adw.StyleManager.get_default().disconnect(self._dark_handler)
             self._dark_handler = None
+        # The app saves the session first, while every tab still has its view
+        # and history; then the tabs give back their load slots for good.
         self.app.window_closing(self)
+        self._let_go_of_tabs()
         return False
+
+    def _let_go_of_tabs(self):
+        """Free each tab's place in the app's shared load queue (running or
+        waiting) and stop its page, so a closed window holds no slots."""
+        running = self.app.load_queue.running
+        # Waiting tabs leave the queue first, so a slot freed by one of this
+        # window's running tabs never starts another of its own.
+        tabs = sorted(self.tabs, key=lambda t: id(t) in running)
+        for tab in tabs:
+            tab.release()
+        for tab in tabs:
+            view = tab.view
+            if view is not None:
+                tab.view = None
+                view.stop_loading()
+                if view.get_parent() is tab.page:
+                    tab.page.remove(view)
