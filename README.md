@@ -20,8 +20,8 @@ second copy of Chromium.
   [adblock-rust](https://github.com/brave/adblock-rust), turns them into about
   165,000 WebKit rules. WebKit applies them before a request is even sent, so
   there's nothing for JavaScript to do. The lists refresh every 4 days in the
-  background. You can turn blocking off for one site from the shield menu in
-  the title bar.
+  background. You can turn blocking off for one site from the site menu
+  (click the site at the foot of the tab column).
 - **Privacy by default.** Third-party cookies are blocked, and WebKit's
   Intelligent Tracking Prevention is on. Private windows (`Ctrl+Shift+N`)
   keep nothing.
@@ -30,6 +30,11 @@ second copy of Chromium.
     unloads it, and it returns to its pinned page next time.
   - Drag rows to reorder them.
   - `Ctrl+K` finds an open tab by name.
+  - `Ctrl+S` folds the column away. Push the pointer against that edge and it
+    slides out over the page.
+- **Peek.** Shift+click a link to open it in a panel over the page. `Esc`, a
+  click outside it, or × closes it. "Open as Tab" keeps it without reloading.
+  Middle-click or `Ctrl+click` still opens a background tab.
 - **Tabs that sleep.**
   - A tab you haven't looked at for 30 minutes gives its memory back.
   - When you return, it comes back with its back/forward history and scroll
@@ -38,12 +43,14 @@ second copy of Chromium.
 - **Session restore.**
   - Your windows and tabs come back on the next launch.
   - Only the tab in front loads. The rest load when you click them.
+  - At most six pages load at once out of sight, so restoring a big session
+    or opening many links doesn't stall the window.
 - **Reading mode.** `Ctrl+Shift+R` strips the page down to the article.
 - **Hide anything, for good.**
   - `Ctrl+Shift+H`, then click a banner or overlay to remove it. Use `↑`/`↓`
     to pick a bigger or smaller part of the page.
   - It stays hidden on that site, before the page draws.
-  - Bring hidden elements back from the shield menu.
+  - Bring hidden elements back from the site menu.
 - **Floating video.** `Ctrl+Shift+P` moves the playing video into a small
   window of its own. It keeps playing while you use other tabs.
 - The rest: find on page, zoom, downloads to `~/Downloads`, permission prompts
@@ -52,13 +59,32 @@ second copy of Chromium.
 
 All the shortcuts are under `Ctrl+?`.
 
+## Look and motion
+
+There's no title bar. The window buttons sit in the top corner of the tab
+column. Pinned tabs are 30×30 letter or icon squares at the top, tab rows are
+28 px with a "+ New tab" row, and the site with its lock sits at the foot.
+The column is 232 px wide; drag its edge to resize it between 176 and 440 px.
+The page is a white card with 10 px corners and an 8 px gap on an off-white
+ground, in Search's light and dark greys. It follows GNOME's dark style.
+
+Motion uses Search's own spring timings. The selected tab's highlight glides
+between rows, and rows make room as tabs open, close or move. A pressed tab
+gives slightly, and the address field settles in. Power-saver mode turns the
+springs into short eases, and GNOME's "Reduce animation" makes everything
+instant.
+
+On the developer's machine (GNOME, Wayland) the window shows in about 0.62 s,
+where the GTK 3 version took 0.70 s measured the same way, and animations
+run with every frame under 20 ms (longest 17.6 ms).
+
 ## Install
 
-You need Python 3 with GTK 3 and WebKitGTK 4.1 bindings, and Rust (for the
-ad blocker's compiler). On Ubuntu:
+You need Python 3 with GTK 4, libadwaita and WebKitGTK 6.0 bindings, and Rust
+(for the ad blocker's compiler). On Ubuntu:
 
 ```bash
-sudo apt install python3-gi gir1.2-webkit2-4.1 cargo
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 cargo
 ```
 
 Then:
@@ -72,8 +98,9 @@ Or run it straight from this folder with `./seek-browser`. On the first launch
 the filter lists are downloaded and compiled in the background, which takes
 about a minute. After that it loads instantly.
 
-Optional: install `python3-gi-cairo` to take site icons straight from WebKit.
-Without it, Seek downloads each site's icon and caches it.
+Development note: until `gir1.2-webkit-6.0` is installed system-wide, Seek
+runs with `GI_TYPELIB_PATH=$PWD/.dev-typelibs` (a git-ignored local copy of the
+typelibs).
 
 ## Where things are kept
 
@@ -100,10 +127,22 @@ this, so they never touch your real browser.
 
 | File | What it does |
 |---|---|
-| `seek/app.py` | Window, tabs (one web view each, put to sleep when idle), the field, keys, session, downloads |
+| `seek/app.py` | The application: windows, the session, the floating video, downloads, clearing what sites keep |
+| `seek/window.py` | A browser window: the tab column, the page on a rounded card, keys, menus; no title bar |
+| `seek/column.py` | The tab column: window buttons, pins, tabs and the site at the foot, with the gliding highlight |
+| `seek/field.py` | The one field: an address, a search, or an open tab's name; completes only from history and open tabs |
+| `seek/peek.py` | Peek: a link opened in a panel over the page, which "Open as Tab" moves into the column |
+| `seek/tab.py` | One tab: a web view kept alive while it's worth what it costs |
+| `seek/loadqueue.py` | Keeps a restored window from loading all at once: the visible tab now, the rest in turns (six at a time) |
+| `seek/motion.py` | Springs and timed animations that move like Search |
+| `seek/scalebin.py` | A container that draws its child scaled about its centre |
+| `seek/session.py` | The session file, read back without trusting it (pure Python, no GTK) |
+| `seek/web.py` | Everything between Seek and WebKit 6.0: addresses, network sessions, user content, shared web settings |
 | `seek/shield.py` | Downloads the filter lists, runs the compiler, loads the rules into WebKit, per-site off switch |
+| `seek/storage.py` | Folders, settings, history (SQLite); `SEEK_PROFILE` redirects all of it |
+| `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
-| `seek/storage.py` | Folders, settings, history (SQLite) |
+| `seek/style.css` | The look: Search's greys, sizes and corners |
 | `adblock-compiler/` | `seek-adblock`: Rust tool using Brave's `adblock` crate to turn filter lists into WebKit content-blocker JSON |
 
 ## Tests
@@ -112,9 +151,16 @@ this, so they never touch your real browser.
 tests/run.sh
 ```
 
-Drives a real Seek window through every feature against a local test site,
-then relaunches it to check the session came back (38 checks). It uses a
-throwaway profile and opens a window on your screen for a couple of minutes.
+Runs 41 unit tests, then 61 checks against the real app in phases (`first`,
+`restore`, `gtk3`, `frames`, `launch`), then checks the runs' stderr. The
+first three drive a real Seek window through every feature, relaunch it to
+check the session came back, and load a GTK 3 session file. Those phases run
+on X11 so screenshots work; frame timing and launch timing run on native
+Wayland, so it needs a Wayland session. It uses throwaway profiles and opens
+windows on your screen for a few minutes.
+
+`tests/exit_stress.py` checks that Seek and a second, link-forwarding instance
+exit cleanly.
 
 ## Limits
 
