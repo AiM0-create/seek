@@ -108,6 +108,12 @@ class _Slot(Gtk.Widget):
 class Column(Gtk.Box):
     __gtype_name__ = "SeekColumn"
 
+    # How far the column sits out past its outer edge (0 or negative). The
+    # window animates it, and places a folded column by it, to slide the
+    # column in and out over the page. (A negative margin would do the same
+    # but makes GTK warn on every measure.)
+    offset = GObject.Property(type=float, default=0.0, minimum=-4000.0, maximum=0.0)
+
     __gsignals__ = {
         "tab-activated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "tab-closed": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
@@ -126,6 +132,7 @@ class Column(Gtk.Box):
         self._slots = {}      # tab -> _Slot
         self._pins = {}       # tab -> Gtk.Button
         self._active = None
+        self._highlight_to = None  # the margin-top the highlight is at or going to
         self._menu_tab = None
         self.width = clamp_width(settings["sidebar_width"])
 
@@ -236,8 +243,22 @@ class Column(Gtk.Box):
         self.insert_action_group("column", group)
 
         self.set_side(settings["sidebar_side"])
-        Gtk.Settings.get_default().connect(
-            "notify::gtk-decoration-layout", lambda *_: self._layout_controls())
+        # Follow the system's button layout only while shown: a handler left on
+        # the global Gtk.Settings would keep a closed window's column alive.
+        self._layout_handler = None
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+
+    def _on_map(self, _w):
+        if self._layout_handler is None:
+            self._layout_handler = Gtk.Settings.get_default().connect(
+                "notify::gtk-decoration-layout", lambda *_: self._layout_controls())
+            self._layout_controls()
+
+    def _on_unmap(self, _w):
+        if self._layout_handler is not None:
+            Gtk.Settings.get_default().disconnect(self._layout_handler)
+            self._layout_handler = None
 
     # -- side and width -----------------------------------------------------
 
@@ -314,6 +335,7 @@ class Column(Gtk.Box):
         """Show `tabs` in this order. Without `animate` the rows are rebuilt
         and the highlight put in place at once; with it, rows that stay are
         kept and the others make or give up room on the glide spring."""
+        was_row = self._active in self._shown
         self._tabs = list(tabs)
         pinned = [t for t in self._tabs if t.pinned]
         shown = [t for t in self._tabs if not t.pinned]
@@ -323,8 +345,8 @@ class Column(Gtk.Box):
         else:
             self._rebuild(shown)
         self._shown = shown
-        self._active = None
-        self._place(active, glide=animate)
+        # The highlight moves from where it is, on the same spring as the rows.
+        self._place(active, glide=animate, was_row=was_row)
 
     def _rebuild(self, shown):
         self._slots = {}
@@ -376,8 +398,11 @@ class Column(Gtk.Box):
         """Scroll the tab's row into view, then glide the highlight to it."""
         self._place(tab, glide=True)
 
-    def _place(self, tab, glide):
-        old = self._active
+    def _place(self, tab, glide, was_row=None):
+        """Move the highlight to `tab`. `was_row`: whether the highlight was
+        on a row before (set_tabs passes it, as the rows have changed)."""
+        if was_row is None:
+            was_row = self._active in self._shown
         self._active = tab
         for t, b in self._pins.items():
             (b.add_css_class if t is tab else b.remove_css_class)("active")
@@ -392,14 +417,13 @@ class Column(Gtk.Box):
             return
         y = TOP + self._shown.index(tab) * PITCH
         self._scroll_to(y)
-        visible = self.highlight.get_opacity() > 0.01 and old in self._shown
+        visible = self.highlight.get_opacity() > 0.01 and was_row
+        to, self._highlight_to = self._highlight_to, y
         if glide and visible:
-            _glide(self.highlight, "margin-top", y)
+            if to != y:  # already on its way there: keep its speed
+                _glide(self.highlight, "margin-top", y)
         else:
-            running = self.highlight.__dict__.get("_seek_animations", {})
-            a = running.pop("margin-top", None)
-            if a is not None:
-                a.pause()
+            motion.cancel(self.highlight, "margin-top")
             self.highlight.set_margin_top(y)
             if glide and not motion.reduced():
                 motion.animate(self.highlight, motion.prop(self.highlight, "opacity"), 1.0, "quick")

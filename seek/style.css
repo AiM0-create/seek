@@ -95,3 +95,68 @@ button.tab-close:hover { background: @hairline; color: @ink; }
 .dark .column-foot .host { color: @muted_dark; }
 .dark .column-foot image.safe { color: @safe_dark; }
 .dark .column-foot image.unsafe { color: @unsafe_dark; }
+
+/* -- the window and the card ------------------------------------------------ */
+
+window.seek-window, window.seek-window.background { background: @frame; color: @ink; }
+.card { background: @ground; border-radius: 10px; border: 1px solid @hairline; }
+.card.bare { border-radius: 0; border: none; }
+.card .placeholder { color: @faint; font-size: 13px; }
+
+/* the folded column, slid out over the page */
+.column.over { border-right: 1px solid @hairline; box-shadow: 0 0 24px rgba(0, 0, 0, 0.10); }
+.column.over.right { border-right: none; border-left: 1px solid @hairline; }
+
+.loading-line, .loading-line trough, .loading-line progress { min-height: 2px; }
+.loading-line trough { background: transparent; border: none; box-shadow: none; }
+.loading-line progress { background: @muted; border-radius: 0; }
+
+.status-line { margin: 0 0 6px 6px; padding: 3px 8px; border-radius: 6px; font-size: 11.5px;
+  background: @ground; color: @muted; border: 1px solid @hairline; }
+.toast { padding: 7px 14px; border-radius: 9px; font-size: 12.5px; background: @ink; color: @ground; }
+
+.find-bar { padding: 4px 4px 4px 6px; border-radius: 10px; background: @ground;
+  border: 1px solid @hairline; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10); }
+.find-bar button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px; color: @muted; }
+.find-bar .dim, .menu-box .dim, .field .dim { color: @muted; font-size: 12px; }
+
+/* -- the field ---------------------------------------------------------------- */
+
+.field { padding: 6px; border-radius: 12px; background: @ground; color: @ink;
+  border: 1px solid @hairline; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16); }
+entry.field-entry { min-height: 38px; padding: 0 10px; font-size: 15px; background: transparent;
+  border: none; box-shadow: none; outline: none; color: @ink; }
+.field-list { background: transparent; margin-top: 4px; }
+.field-list row { min-height: 0; padding: 0; border-radius: 8px; background: transparent; }
+.field-list row:selected { background: @wash; color: @ink; }
+.field-row { min-height: 30px; padding: 0 10px; font-size: 13px; }
+.field-row image { color: @muted; }
+
+/* -- menus ----------------------------------------------------------------------- */
+
+.menu-box { padding: 6px; min-width: 240px; }
+.menu-box > separator { margin: 4px 0; background: @hairline; }
+.menu-title { font-weight: 600; padding: 2px 8px 4px 8px; }
+.menu-box > label.dim { padding: 0 8px; }
+.menu-row { padding: 2px 8px; min-height: 30px; }
+button.menu-item { padding: 4px 8px; min-height: 0; border-radius: 7px; font-weight: normal; }
+
+/* -- dark ----------------------------------------------------------------------- */
+
+window.seek-window.dark, window.seek-window.dark.background { background: @frame_dark; color: @ink_dark; }
+.dark .card { background: @ground_dark; border-color: @hairline_dark; }
+.dark .card .placeholder { color: @faint_dark; }
+.dark .column.over { border-color: @hairline_dark; box-shadow: 0 0 24px rgba(0, 0, 0, 0.40); }
+.dark .loading-line progress { background: @muted_dark; }
+.dark .status-line { background: @ground_dark; color: @muted_dark; border-color: @hairline_dark; }
+.dark .toast { background: @ink_dark; color: @ground_dark; }
+.dark .find-bar { background: @ground_dark; border-color: @hairline_dark; }
+.dark .find-bar button, .dark .find-bar .dim, .dark .menu-box .dim, .dark .field .dim { color: @muted_dark; }
+.dark .field { background: @ground_dark; color: @ink_dark; border-color: @hairline_dark;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); }
+.dark entry.field-entry { color: @ink_dark; }
+.dark .field-list row:selected { background: @wash_dark; color: @ink_dark; }
+.dark .field-row image { color: @muted_dark; }
+.dark .menu-box > separator { background: @hairline_dark; }
+.field-entry selection { background-color: @wash; color: @ink; }
+.dark .field-entry selection { background-color: @hairline_dark; color: @ink_dark; }

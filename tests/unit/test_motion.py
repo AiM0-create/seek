@@ -66,6 +66,35 @@ class MotionTest(unittest.TestCase):
         self.assertIsInstance(a2, Adw.TimedAnimation)
         self.assertIsInstance(a3, Adw.SpringAnimation)
 
+    def test_cancel_pauses_running_and_forgets_it(self):
+        # An unmapped widget's animation finishes at once, so stand in a
+        # running one the way animate() records it.
+        class Running:
+            paused = False
+
+            def pause(self):
+                self.paused = True
+
+        r = Running()
+        self.w.__dict__.setdefault("_seek_animations", {})["opacity"] = r
+        self.assertTrue(motion.cancel(self.w, "opacity"))
+        self.assertTrue(r.paused)
+        self.assertFalse(motion.cancel(self.w, "opacity"))  # nothing left to stop
+        self.assertFalse(motion.cancel(Gtk.Box(), "opacity"))  # never animated
+
+    def test_animate_cancels_the_one_before(self):
+        class Running:
+            paused = False
+
+            def pause(self):
+                self.paused = True
+
+        r = Running()
+        self.w.__dict__.setdefault("_seek_animations", {})["opacity"] = r
+        os.environ["SEEK_REDUCE_MOTION"] = "1"
+        motion.animate(self.w, motion.prop(self.w, "opacity"), 0.5, "glide")
+        self.assertTrue(r.paused)  # even an instant change stops a running one
+
 
 if __name__ == "__main__":
     unittest.main()

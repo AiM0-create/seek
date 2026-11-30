@@ -47,17 +47,26 @@ def _current(widget, name):
     return float(widget.get_property(name))
 
 
+def cancel(widget, name):
+    """Stop the animation running on widget's property `name`, leaving the
+    value where it is and not firing its done. True if one was running."""
+    running = widget.__dict__.get("_seek_animations")
+    anim = running.pop(name, None) if running else None
+    if anim is None:
+        return False
+    anim.pause()
+    return True
+
+
 def animate(widget, target, to, kind, start=None, done=None):
     name = target.get_pspec().get_name()
+    cancel(widget, name)  # leave the value where it is; do not fire its done
     if reduced():
         widget.set_property(name, to)
         if done:
             done()
         return None
     running = widget.__dict__.setdefault("_seek_animations", {})
-    old = running.pop(name, None)
-    if old is not None:
-        old.pause()  # leave the value where it is; do not fire its done
     if start is None:
         start = _current(widget, name)
 
