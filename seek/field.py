@@ -9,6 +9,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from . import motion  # noqa: E402
+from .scalebin import ScaleBin  # noqa: E402
 from .web import address_for, bare, host_of  # noqa: E402
 
 WIDTH = 560
@@ -23,13 +25,18 @@ _ICONS = {
 
 class Field(Gtk.Box):
     def __init__(self, window):
+        # Field is the overlay child: placed 48 from the top, centred, and
+        # faded in. Inside it a ScaleBin scales the visible box.
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.window = window
-        self.add_css_class("field")
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
         self.set_margin_top(48)
         self.set_size_request(WIDTH, -1)
+        self._box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._box.add_css_class("field")
+        self._bin = ScaleBin(self._box)
+        super().append(self._bin)
         self.mode = "go"  # go: this tab; new: a new tab; tabs: open tabs only
         self.entry = Gtk.Entry()
         self.entry.set_placeholder_text("Search or enter address")
@@ -44,12 +51,12 @@ class Field(Gtk.Box):
         focus = Gtk.EventControllerFocus()
         focus.connect("leave", self._on_focus_out)
         self.entry.add_controller(focus)
-        self.append(self.entry)
+        self._box.append(self.entry)
         self.list = Gtk.ListBox()
         self.list.set_selection_mode(Gtk.SelectionMode.BROWSE)
         self.list.add_css_class("field-list")
         self.list.connect("row-activated", lambda _l, row: self._activate(row))
-        self.append(self.list)
+        self._box.append(self.list)
         self._completing = False
         self._last_typed = ""
         self.set_visible(False)
@@ -63,14 +70,30 @@ class Field(Gtk.Box):
         self.entry.set_text(text)
         self._completing = False
         self._last_typed = ""
-        self.set_visible(True)
+        if not self.get_visible():
+            self._enter()
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
         self._fill(text if mode == "tabs" else "")
 
+    def _enter(self):
+        # Fade and scale in; a re-open while shown never comes through here.
+        if motion.reduced():
+            self.set_opacity(1.0)
+            self._bin.set_property("scale", 1.0)
+            self.set_visible(True)
+            return
+        self.set_opacity(0.0)
+        self._bin.set_property("scale", 0.96)
+        self.set_visible(True)
+        motion.animate(self, motion.prop(self, "opacity"), 1.0, "settle", start=0.0)
+        motion.animate(self._bin, motion.prop(self._bin, "scale"), 1.0, "settle", start=0.96)
+
     def close(self):
         if not self.get_visible():
             return
+        motion.cancel(self, "opacity")
+        motion.cancel(self._bin, "scale")
         self.set_visible(False)
         tab = self.window.active
         if tab and tab.view:
