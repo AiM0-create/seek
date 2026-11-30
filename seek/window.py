@@ -377,15 +377,20 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.select(tab, column=False)
         return tab
 
-    def open_tab(self, url, after=None, select=True, pinned=False, title="", state=None, home=None, lazy=False):
+    def open_tab(self, url, after=None, select=True, pinned=False, title="", state=None, home=None, lazy=False,
+                 refresh=True):
+        """A new tab. refresh=False leaves the column as it is, for a caller
+        adding many tabs (a restored session) that refreshes it once after."""
         tab = Tab(self, url=url or "", title=title, pinned=pinned, state=state, home=home)
         self._insert_tab(tab, after, pinned, select)
-        self.refresh_rows(animate=self.get_mapped())
+        if refresh:
+            self.refresh_rows(animate=self.get_mapped())
         if lazy:
             # After the window is shown: asking starts the network session.
             GLib.idle_add(lambda: (tab in self.tabs and self._favicon_for_sleeping(tab), False)[1])
         elif url:
-            self.app.shield.when_ready(lambda: tab.view is None and tab.load(url))
+            # Not for a tab closed while the rules were loading.
+            self.app.shield.when_ready(lambda: tab in self.tabs and tab.view is None and tab.load(url))
         if select:
             self.select(tab, column=False)
         return tab
@@ -422,7 +427,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.update_row(prev)
         self.app.load_queue.shown(id(tab))
         if tab.asleep and (tab.state or tab.url):
-            self.app.shield.when_ready(tab.wake)
+            self.app.shield.when_ready(lambda: tab in self.tabs and tab.wake())
         self.stack.set_visible_child(tab.page)
         if column:
             self.column.select(tab)
@@ -823,7 +828,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.fold(bool(was))
         return False
 
-    def on_permission(self, view, request):
+    def on_permission(self, view, request, tab=None):
         kinds = {
             WebKit.GeolocationPermissionRequest: "know your location",
             WebKit.NotificationPermissionRequest: "show notifications",
@@ -849,10 +854,25 @@ class BrowserWindow(Adw.ApplicationWindow):
         d.add_response("allow", "Allow")
         d.set_default_response("deny")
         d.set_close_response("deny")
+        once = []
+
+        def answer(allow):
+            if not once:  # a request is answered exactly once
+                once.append(allow)
+                (request.allow if allow else request.deny)()
 
         def answered(dialog, res):
-            (request.allow if dialog.choose_finish(res) == "allow" else request.deny)()
+            try:
+                allow = dialog.choose_finish(res) == "allow"
+            except GLib.Error:
+                allow = False
+            if tab is not None and dialog in tab.dialogs:
+                tab.dialogs.remove(dialog)
+            answer(allow)
 
+        if tab is not None:
+            # The tab closes the dialog when its page goes (Tab.close_dialogs).
+            tab.dialogs.append(d)
         d.choose(self, None, answered)
         return True
 

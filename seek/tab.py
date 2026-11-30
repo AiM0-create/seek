@@ -66,6 +66,14 @@ class Tab:
             return None
 
     @property
+    def alive(self):
+        """In its window's column, or the page in its Peek: not closed or
+        discarded. Deferred work checks this before it makes a view."""
+        w = self.window
+        peek = getattr(w, "peek_panel", None)
+        return self in w.tabs or (peek is not None and peek.tab is self)
+
+    @property
     def asleep(self):
         return self.view is None
 
@@ -116,7 +124,7 @@ class Tab:
         v.connect("create", self._on_create)
         v.connect("close", lambda *_: self.window.close_tab(self, really=True))
         v.connect("mouse-target-changed", self._on_hover)
-        v.connect("permission-request", lambda view, req: self.window.on_permission(view, req))
+        v.connect("permission-request", lambda view, req: self.window.on_permission(view, req, self))
         v.connect("enter-fullscreen", lambda *_: self.window.page_fullscreen(True))
         v.connect("leave-fullscreen", lambda *_: self.window.page_fullscreen(False))
         v.connect("web-process-terminated", self._on_crash)
@@ -202,6 +210,7 @@ class Tab:
     def _drop_view(self, view):
         if self.view is not view:
             return
+        self.close_dialogs()
         self.view = None
         self.loading = False
         self.page.remove(view)
@@ -289,7 +298,7 @@ class Tab:
             want = self.window.app.content.for_host(host_of(uri))
             if uri.startswith("http") and v.get_user_content_manager() is not want and not self.floating:
                 v.stop_loading()
-                GLib.idle_add(self.rebuild_view, uri)
+                GLib.idle_add(self._rebuild_later, v, uri)
                 return
         if event == WebKit.LoadEvent.COMMITTED:
             self.reading = False
