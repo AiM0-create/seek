@@ -127,11 +127,7 @@ class Peek(Gtk.Box):
         if tab is None:
             return
         tab.release()
-        if tab.view is not None:
-            view, tab.view = tab.view, None
-            view.stop_loading()
-            if view.get_parent() is tab.page:
-                tab.page.remove(view)
+        tab.let_go()
         if tab.page.get_parent() is self.panel:
             self.panel.remove(tab.page)
 

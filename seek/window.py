@@ -459,10 +459,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             if getattr(t, "opener", None) is tab:
                 t.opener = None
         tab.release()  # its place in the load queue
-        if tab.view is not None:
-            view, tab.view = tab.view, None
-            view.stop_loading()
-            tab.page.remove(view)
+        tab.let_go()
         self.stack.remove(tab.page)
         if tab is self.active:
             self.active = None
@@ -958,9 +955,4 @@ class BrowserWindow(Adw.ApplicationWindow):
         for tab in tabs:
             tab.release()
         for tab in tabs:
-            view = tab.view
-            if view is not None:
-                tab.view = None
-                view.stop_loading()
-                if view.get_parent() is tab.page:
-                    tab.page.remove(view)
+            tab.let_go()

@@ -46,6 +46,8 @@ class Tab:
         self.loading = False
         self.progress = 0.0
         self.reading = False
+        self.shares_process = False  # an opener or a popup: one web process for both
+        self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.page.add_css_class("page")
         self.placeholder = None
@@ -91,6 +93,7 @@ class Tab:
         else:
             props["network_session"] = w.profile.session
         view = WebKit.WebView(**props)
+        self.shares_process = related is not None  # a popup runs in its opener's process
         view.set_vexpand(True)
         self._connect(view)
         if self.placeholder:
@@ -120,7 +123,9 @@ class Tab:
         v.connect("context-menu", self._on_context_menu)
         click = Gtk.GestureClick(button=0)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_button, v)
+        # No view as user data: the gesture belongs to the view, and a view
+        # held by its own gesture's handler is a cycle that is never freed.
+        click.connect("pressed", self._on_button)
         v.add_controller(click)
         fc = v.get_find_controller()
         fc.connect("counted-matches", lambda c, n: self.window.on_find_count(c, n))
@@ -203,6 +208,31 @@ class Tab:
         self.release()
         self._show_placeholder(self.display_title)
         self.window.update_row(self)
+
+    def close_dialogs(self):
+        """Put away what this tab's page asked for: its page is going."""
+        for d in list(self.dialogs):
+            d.force_close()  # answers with its close response: deny
+        self.dialogs.clear()
+
+    def let_go(self):
+        """The tab is closed (or its Peek discarded): stop its page and drop
+        the view for good. Taken out of the page, the view has nothing left
+        holding it and is freed; ending its web process as well means the
+        page can't outlive its tab, even if something still held the view.
+        A process shared with a popup or opener is left to the other page,
+        and this page is only asked to close."""
+        self.close_dialogs()
+        view, self.view = self.view, None
+        if view is None:
+            return
+        view.stop_loading()
+        if view.get_parent() is self.page:
+            self.page.remove(view)
+        if self.shares_process:
+            view.try_close()
+        else:
+            view.terminate_web_process()
 
     def session_record(self):
         state = self.state
@@ -381,7 +411,8 @@ class Tab:
         self.window.toast("This page stopped working, so it was reloaded")
         GLib.timeout_add(500, lambda: (v.reload(), False)[1])
 
-    def _on_button(self, gesture, n_press, x, y, v):
+    def _on_button(self, gesture, n_press, x, y):
+        v = gesture.get_widget()
         button = gesture.get_current_button()
         if button == 8:
             v.go_back()

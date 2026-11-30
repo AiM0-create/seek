@@ -558,28 +558,33 @@ class Column(Gtk.Box):
         row.append(Gtk.Label(label="New tab", xalign=0, hexpand=True))
         bin_ = ScaleBin(row)
         click = Gtk.GestureClick()
-        click.connect("pressed", lambda *_: _press(bin_, 0.97))
-        click.connect("released", lambda *_: (_press(bin_, 1.0), self.emit("new-tab")))
-        click.connect("stopped", lambda *_: _press(bin_, 1.0))
+        # The gesture belongs to bin_: its handlers find bin_ through it, as
+        # a closure over bin_ would be a cycle Python can't collect.
+        click.connect("pressed", lambda g, *_: _press(g.get_widget(), 0.97))
+        click.connect("released", lambda g, *_: (_press(g.get_widget(), 1.0), self.emit("new-tab")))
+        click.connect("stopped", lambda g: _press(g.get_widget(), 1.0))
         bin_.add_controller(click)
         bin_.add_controller(self._drop_target(None))
         return bin_
 
     def _add_clicks(self, widget, tab, primary):
+        # The handlers reach the widget through the gesture, never by closing
+        # over it: the widget owns the gesture, so that would be a reference
+        # cycle Python can't collect, and the row (and its tab) would stay.
         click = Gtk.GestureClick(button=0)
 
         def pressed(g, n, x, y):
             button = g.get_current_button()
             if button == 1 and primary:
-                _press(widget, 0.97)
+                _press(g.get_widget(), 0.97)
             elif button == 3:
                 g.set_state(Gtk.EventSequenceState.CLAIMED)
-                self._popup_menu(widget, tab, x, y)
+                self._popup_menu(g.get_widget(), tab, x, y)
 
         def released(g, n, x, y):
             button = g.get_current_button()
             if button == 1 and primary:
-                _press(widget, 1.0)
+                _press(g.get_widget(), 1.0)
                 self.emit("tab-activated", tab)
             elif button == 2:
                 self.emit("tab-closed", tab)
@@ -587,7 +592,7 @@ class Column(Gtk.Box):
         click.connect("pressed", pressed)
         click.connect("released", released)
         if primary:
-            click.connect("stopped", lambda *_: _press(widget, 1.0))
+            click.connect("stopped", lambda g: _press(g.get_widget(), 1.0))
         widget.add_controller(click)
 
     def _drop_target(self, onto):
