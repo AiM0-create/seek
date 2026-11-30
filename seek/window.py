@@ -17,6 +17,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango, WebKit  # noqa: E402
 from . import motion, storage  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
+from .peek import Peek  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .web import bare, host_of  # noqa: E402
 
@@ -143,7 +144,8 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         self.field = Field(self)
         self.card.add_overlay(self.field)
-        # Peek (Task 7) adds its panel here, over the page.
+        self.peek_panel = Peek(self)
+        self.card.add_overlay(self.peek_panel)
 
         self.set_content(self.root)
         self._place_column()
@@ -317,6 +319,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.app.save_soon()
 
     def update_row(self, tab):
+        if tab not in self.tabs:
+            return  # a peek's tab is not in the column
         self.column.update(tab)
 
     def _move_tab(self, tab, index):
@@ -343,8 +347,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         elif action == "close":
             self.close_tab(tab, really=True)
 
-    def open_tab(self, url, after=None, select=True, pinned=False, title="", state=None, home=None, lazy=False):
-        tab = Tab(self, url=url or "", title=title, pinned=pinned, state=state, home=home)
+    def _insert_tab(self, tab, after, pinned=False, select=False):
         pins = sum(1 for t in self.tabs if t.pinned)
         if pinned:
             idx = pins
@@ -363,6 +366,17 @@ class BrowserWindow(Adw.ApplicationWindow):
             if self.active is not None:
                 self.active.last_active = time.time()
             self.active = tab  # so the rows place the highlight on it at once
+
+    def adopt_tab(self, tab, after=None):
+        """Take a tab that already has its page (a kept peek) into the column."""
+        self._insert_tab(tab, after, select=True)
+        self.refresh_rows(animate=self.get_mapped())
+        self.select(tab, column=False)
+        return tab
+
+    def open_tab(self, url, after=None, select=True, pinned=False, title="", state=None, home=None, lazy=False):
+        tab = Tab(self, url=url or "", title=title, pinned=pinned, state=state, home=home)
+        self._insert_tab(tab, after, pinned, select)
         self.refresh_rows(animate=self.get_mapped())
         if lazy:
             self._favicon_for_sleeping(tab)
@@ -418,6 +432,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.app.save_soon()
 
     def close_tab(self, tab, really=False):
+        if tab is self.peek_panel.tab:
+            self.peek_panel.close()  # a page in the peek closed itself
+            return
         if tab not in self.tabs:
             return
         if tab.pinned and not really:
@@ -511,6 +528,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.select(self.tabs[(i + step) % len(self.tabs)])
 
     def tab_changed(self, tab):
+        if tab is not None and tab not in self.tabs:
+            if tab is self.peek_panel.tab:
+                self.peek_panel.update()
+            return
         if tab is not None:
             self.update_row(tab)
         if tab is not self.active:
@@ -524,6 +545,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.app.save_soon()
 
     def update_progress(self, tab):
+        if tab is not None and tab not in self.tabs:
+            return
         if tab is not self.active:
             return
         if tab is not None and tab.loading and tab.progress < 1.0:
@@ -553,8 +576,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._toast_timer = GLib.timeout_add(TOAST_MS, hide)
 
     def peek(self, uri, from_tab):
-        # Temporary: Task 7 replaces this with the Peek panel over the page.
-        self.open_tab(uri, after=from_tab, select=False)
+        self.peek_panel.open(uri, from_tab)
 
     # -- finding in the page ----------------------------------------------------
 
@@ -835,6 +857,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         M = Gdk.ModifierType
         state = state & Gtk.accelerator_get_default_mod_mask()
         k = Gdk.keyval_to_lower(keyval)
+        if self.peek_panel.is_open() and keyval == Gdk.KEY_Escape and not state:
+            self.peek_panel.close()
+            return True
         tab, v = self.active, self.active.view if self.active else None
         ctrl, shift, alt = state == M.CONTROL_MASK, state == M.CONTROL_MASK | M.SHIFT_MASK, state == M.ALT_MASK
         actions = {}
@@ -909,6 +934,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _on_close_request(self, *_):
         self._stop_grace()
+        self.peek_panel.close(animate=False)
         if self._toast_timer:
             GLib.source_remove(self._toast_timer)
             self._toast_timer = None

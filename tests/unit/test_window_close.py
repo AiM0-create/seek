@@ -34,6 +34,11 @@ class _Win:
     _dark_handler = None
     active = None
 
+    class peek_panel:
+        @staticmethod
+        def close(animate=True):
+            pass
+
     def __init__(self, app):
         self.app = app
         self.tabs = []

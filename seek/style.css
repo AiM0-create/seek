@@ -160,3 +160,18 @@ window.seek-window.dark, window.seek-window.dark.background { background: @frame
 .dark .menu-box > separator { background: @hairline_dark; }
 .field-entry selection { background-color: @wash; color: @ink; }
 .dark .field-entry selection { background-color: @hairline_dark; color: @ink_dark; }
+
+/* -- peek ------------------------------------------------------------------------ */
+
+.peek-backdrop { background: rgba(0, 0, 0, 0.16); }
+.peek { background: @ground; border-radius: 10px; border: 1px solid @hairline;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); }
+.peek-bar { padding: 6px 6px 6px 14px; border-bottom: 1px solid @hairline; }
+.peek-host { color: @muted; font-size: 12.5px; }
+.peek-bar button { min-height: 24px; padding: 0 10px; border-radius: 7px; color: @ink; font-size: 12.5px; font-weight: normal; }
+.peek-bar button.peek-close { min-width: 24px; padding: 0; color: @muted; }
+.dark .peek { background: @ground_dark; border-color: @hairline_dark; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+.dark .peek-bar { border-color: @hairline_dark; }
+.dark .peek-host, .dark .peek-bar button.peek-close { color: @muted_dark; }
+.dark .peek-bar button { color: @ink_dark; }
+.dark .peek-backdrop { background: rgba(0, 0, 0, 0.32); }
