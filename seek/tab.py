@@ -214,6 +214,7 @@ class Tab:
         self.view = None
         self.loading = False
         self.page.remove(view)
+        self._end_process(view)  # asleep: the process goes back now
         self.release()
         self._show_placeholder(self.display_title)
         self.window.update_row(self)
@@ -227,10 +228,8 @@ class Tab:
     def let_go(self):
         """The tab is closed (or its Peek discarded): stop its page and drop
         the view for good. Taken out of the page, the view has nothing left
-        holding it and is freed; ending its web process as well means the
-        page can't outlive its tab, even if something still held the view.
-        A process shared with a popup or opener is left to the other page,
-        and this page is only asked to close."""
+        holding it and is freed; its web process is ended as well, so a page
+        can't outlive its tab even if something still held the view."""
         self.close_dialogs()
         view, self.view = self.view, None
         if view is None:
@@ -238,6 +237,14 @@ class Tab:
         view.stop_loading()
         if view.get_parent() is self.page:
             self.page.remove(view)
+        self._end_process(view)
+
+    def _end_process(self, view):
+        """End a dropped view's web process now, rather than leave it to exit
+        by itself once the view is freed (a sandboxed process doing that
+        races its D-Bus proxy going away, and complains on stderr). A process
+        shared with a popup or opener is left to the other page; this page
+        is only asked to close."""
         if self.shares_process:
             view.try_close()
         else:
@@ -407,6 +414,7 @@ class Tab:
                 state = None
             self.page.remove(old)
             self.view = None
+            self._end_process(old)
         view = self.make_view(url_for_shield=uri or self.url)
         if state is not None:
             view.restore_session_state(state)
