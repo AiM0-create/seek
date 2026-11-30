@@ -7,7 +7,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
@@ -24,10 +24,21 @@ _ICONS = {
 
 
 class Field(Gtk.Box):
+    # The settle spring overshoots 1.0, which opacity refuses: fade clamps.
+    @GObject.Property(type=float, default=1.0)
+    def fade(self):
+        return self._fade
+
+    @fade.setter
+    def fade(self, value):
+        self._fade = value
+        self.set_opacity(max(0.0, min(1.0, value)))
+
     def __init__(self, window):
         # Field is the overlay child: placed 48 from the top, centred, and
         # faded in. Inside it a ScaleBin scales the visible box.
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self._fade = 1.0
         self.window = window
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
@@ -79,20 +90,20 @@ class Field(Gtk.Box):
     def _enter(self):
         # Fade and scale in; a re-open while shown never comes through here.
         if motion.reduced():
-            self.set_opacity(1.0)
+            self.fade = 1.0
             self._bin.set_property("scale", 1.0)
             self.set_visible(True)
             return
-        self.set_opacity(0.0)
+        self.fade = 0.0
         self._bin.set_property("scale", 0.96)
         self.set_visible(True)
-        motion.animate(self, motion.prop(self, "opacity"), 1.0, "settle", start=0.0)
+        motion.animate(self, motion.prop(self, "fade"), 1.0, "settle", start=0.0)
         motion.animate(self._bin, motion.prop(self._bin, "scale"), 1.0, "settle", start=0.96)
 
     def close(self):
         if not self.get_visible():
             return
-        motion.cancel(self, "opacity")
+        motion.cancel(self, "fade")
         motion.cancel(self._bin, "scale")
         self.set_visible(False)
         tab = self.window.active

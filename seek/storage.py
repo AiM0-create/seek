@@ -163,3 +163,18 @@ class History:
         with self.lock:
             self.db.execute("DELETE FROM visits")
             self.db.commit()
+
+
+def download_path(folder, suggested):
+    """Where a download goes in folder: its own name, or "name (2).ext" and
+    so on if that is taken. Never outside folder."""
+    folder = Path(folder)
+    name = os.path.basename(suggested or "") or "download"
+    if name in (".", ".."):
+        name = "download"
+    path = folder / name
+    stem, suffix, n = path.stem, path.suffix, 2
+    while path.exists():
+        path = folder / f"{stem} ({n}){suffix}"
+        n += 1
+    return path

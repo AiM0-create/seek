@@ -1,0 +1,95 @@
+"""A session file -- including a real GTK 3 one -- reads back safely."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from seek import session
+
+FIXTURE = Path(__file__).resolve().parents[1] / "site" / "gtk3-session.json"
+
+
+class Gtk3Session(unittest.TestCase):
+    def setUp(self):
+        self.windows = session.parse_session(json.loads(FIXTURE.read_text()))
+
+    def test_six_tabs_with_every_key(self):
+        self.assertEqual(len(self.windows), 1)
+        tabs = self.windows[0]["tabs"]
+        self.assertEqual(len(tabs), 6)
+        for t in tabs:
+            self.assertEqual(set(t), {"url", "title", "pinned", "home", "state"})
+            self.assertTrue(t["url"])
+            self.assertIsNotNone(t["state"])
+        self.assertTrue(tabs[0]["pinned"])
+        self.assertEqual(tabs[0]["home"], "http://127.0.0.1:8765/article.html")
+        self.assertEqual(tabs[2]["url"], "http://127.0.0.1:8765/video.html")
+
+    def test_window_defaults(self):
+        w = self.windows[0]
+        self.assertEqual(w["active"], 5)
+        self.assertEqual(w["size"], [1280, 820])
+        self.assertIs(w["folded"], False)  # no "folded" key; sidebar was shown
+
+
+class Malformed(unittest.TestCase):
+    def test_garbage_state_falls_back_to_url(self):
+        data = {"version": 1, "windows": [{"tabs": [
+            {"url": "https://a.example/", "state": "!!not base64!!"},
+            {"url": "https://b.example/", "state": 12345},
+            {"url": "https://c.example/", "pinned": True, "home": "https://c.example/home", "state": "%%%"},
+        ]}]}
+        tabs = session.parse_session(data)[0]["tabs"]
+        self.assertEqual([t["state"] for t in tabs], [None, None, None])
+        self.assertEqual(tabs[0]["url"], "https://a.example/")
+        self.assertEqual(tabs[2]["url"], "https://c.example/home")  # a put-down pin goes home
+
+    def test_missing_keys_get_defaults(self):
+        w = session.parse_session({"windows": [{"tabs": [{"url": "https://a.example/"}]}]})[0]
+        self.assertEqual(w["active"], 0)
+        self.assertEqual(w["size"], list(session.DEFAULT_SIZE))
+        self.assertIs(w["folded"], False)
+        self.assertEqual(w["tabs"][0], {"url": "https://a.example/", "title": "", "pinned": False,
+                                        "home": None, "state": None})
+
+    def test_hidden_sidebar_reads_as_folded(self):
+        w = session.parse_session({"windows": [{"sidebar": False, "tabs": [{"url": "x"}]}]})[0]
+        self.assertIs(w["folded"], True)
+
+    def test_nonsense_never_raises(self):
+        for data in (None, [], "x", 3, {"windows": "x"}, {"windows": [None, 1, {"tabs": "x"}]},
+                     {"windows": [{"tabs": [None, {}, {"url": 5}], "active": "x", "size": [0, "a"]}]},
+                     {"windows": [{"tabs": [{"url": "u"}], "active": 99, "size": [1, 2, 3], "folded": "yes"}]}):
+            result = session.parse_session(data)
+            self.assertIsInstance(result, list)
+        w = session.parse_session(
+            {"windows": [{"tabs": [{"url": "u"}], "active": 99, "size": [1, 2, 3], "folded": "yes"}]})[0]
+        self.assertEqual(w["active"], 0)
+        self.assertEqual(w["size"], list(session.DEFAULT_SIZE))
+
+    def test_round_trip_keeps_folded(self):
+        rec = session.session_record([session.window_record(
+            [{"url": "u", "title": "t", "pinned": False, "home": None, "state": None}], 0, True, (900, 600))])
+        w = session.parse_session(json.loads(json.dumps(rec)))[0]
+        self.assertIs(w["folded"], True)
+        self.assertIs(w["sidebar"], False)
+        self.assertEqual(w["size"], [900, 600])
+
+
+class DownloadPath(unittest.TestCase):
+    def test_numbers_a_taken_name(self):
+        os.environ.setdefault("SEEK_PROFILE", tempfile.mkdtemp())
+        from seek.storage import download_path
+        d = Path(tempfile.mkdtemp())
+        self.assertEqual(download_path(d, "a.pdf"), d / "a.pdf")
+        (d / "a.pdf").touch()
+        self.assertEqual(download_path(d, "a.pdf"), d / "a (2).pdf")
+        (d / "a (2).pdf").touch()
+        self.assertEqual(download_path(d, "a.pdf"), d / "a (3).pdf")
+        self.assertEqual(download_path(d, "../../etc/passwd"), d / "passwd")
+        self.assertEqual(download_path(d, ""), d / "download")
+
+
+if __name__ == "__main__":
+    unittest.main()
