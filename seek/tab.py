@@ -376,8 +376,19 @@ class Tab:
                 return True
         return False
 
+    def _rebuild_later(self, view, uri):
+        # The tab may have closed, or its view changed, since this was asked.
+        if self.alive and self.view is view:
+            self.rebuild_view(uri)
+        return False
+
     def rebuild_view(self, uri=None):
         """A new view for this tab, keeping its history (shield toggles)."""
+        if self.floating:
+            # The view is in the float window: it comes home first, or it
+            # would be taken out of a page it isn't in.
+            self.window.app.unfloat(bring_back=False)
+        self.close_dialogs()
         old = self.view
         state = None
         if old is not None:

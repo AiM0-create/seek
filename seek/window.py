@@ -441,6 +441,10 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         if tab not in self.tabs:
             return
+        if tab.floating:
+            # Its video goes back into the tab first, without bringing the
+            # tab to the front: the tab is going (or a pin is put down).
+            self.app.unfloat(bring_back=False)
         if tab.pinned and not really:
             # A pin isn't closed by Ctrl+W: it's put down, and goes home next time.
             if tab.view:
@@ -452,8 +456,6 @@ class BrowserWindow(Adw.ApplicationWindow):
             if others and tab is self.active:
                 self.select(others[0])
             return
-        if tab.floating:
-            self.app.unfloat()
         i = self.tabs.index(tab)
         self.closed.append((tab.session_record(), i))
         self.closed = self.closed[-30:]
