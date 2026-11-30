@@ -16,7 +16,8 @@ process is slow to make: the loader opens every installed driver (0.1-0.15 s
 here, with NVIDIA, AMD and software drivers installed). A throwaway instance
 made on a thread now, while Python imports the rest of Seek, does that once
 and early; GTK's own instance, made when the window is realized, then takes
-a few milliseconds.
+a few milliseconds. The thread is joined before the interpreter shuts
+down, so a process that exits early never leaves it mid-call.
 """
 
 import ctypes
@@ -47,7 +48,12 @@ def start():
     theme = Gtk.IconTheme.get_for_display(display)
     threading.Thread(target=theme.has_icon, args=("open-menu-symbolic",), daemon=True).start()
     if type(display).__name__ == "GdkWaylandDisplay" and os.environ.get("GSK_RENDERER", "vulkan") == "vulkan":
-        threading.Thread(target=_warm_vulkan, daemon=True).start()
+        # Not a daemon: Python waits for it (a tenth of a second at most)
+        # before shutting down. A process that exits while the thread is
+        # inside vkCreateInstance -- a second Seek that only hands its link
+        # to the first, a quit straight after start -- would otherwise tear
+        # the drivers down under it, and crash or hang.
+        threading.Thread(target=_warm_vulkan, name="seek-vulkan-warm", daemon=False).start()
 
 
 class _AppInfo(ctypes.Structure):

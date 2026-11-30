@@ -31,6 +31,40 @@ def _chain():
 
 _chain()
 
+if os.environ.get("SEEK_OPEN_PROBE") == "1":
+    # For tests/exit_stress.py: the running Seek prints when a link handed
+    # over by a second seek-browser arrives.
+    import importlib.machinery
+    import time
+
+    def _patch_open(module):
+        cls = module.SeekApp
+        orig = cls.__init__
+
+        def __init__(self, *a, **k):
+            orig(self, *a, **k)
+            self.connect("open", lambda *_: print(f"SEEK_OPENED {time.monotonic():.6f}", flush=True))
+
+        cls.__init__ = __init__
+
+    class _OpenFinder:
+        def find_spec(self, name, path, target=None):
+            if name != "seek.app":
+                return None
+            spec = importlib.machinery.PathFinder.find_spec(name, path)
+            if spec is None or spec.loader is None:
+                return spec
+            run = spec.loader.exec_module
+
+            def exec_module(module):
+                run(module)
+                _patch_open(module)
+
+            spec.loader.exec_module = exec_module
+            return spec
+
+    sys.meta_path.insert(0, _OpenFinder())
+
 if os.environ.get("SEEK_LAUNCH_PROBE") == "1":
     import importlib.machinery
     import time
