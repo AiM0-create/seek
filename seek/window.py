@@ -120,6 +120,11 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.progress.set_visible(False)
         self.card.add_overlay(self.progress)
 
+        # A Peek covers the page; what Seek itself shows (the hovered link,
+        # a toast, the find bar, the field) stacks above it.
+        self.peek_panel = Peek(self)
+        self.card.add_overlay(self.peek_panel)
+
         self.link_label = Gtk.Label()
         self.link_label.add_css_class("status-line")
         self.link_label.set_halign(Gtk.Align.START)
@@ -144,8 +149,6 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         self.field = Field(self)
         self.card.add_overlay(self.field)
-        self.peek_panel = Peek(self)
-        self.card.add_overlay(self.peek_panel)
 
         self.set_content(self.root)
         self._place_column()
@@ -578,6 +581,11 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     # -- finding in the page ----------------------------------------------------
 
+    def _find_view(self):
+        """The page Ctrl+F searches: the Peek's when one is open."""
+        tab = self.peek_panel.tab if self.peek_panel.is_open() else self.active
+        return tab.view if tab is not None else None
+
     def open_find(self):
         self.find_bar.set_visible(True)
         self.find_entry.grab_focus()
@@ -585,12 +593,13 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def close_find(self):
         self.find_bar.set_visible(False)
-        if self.active and self.active.view:
-            self.active.view.get_find_controller().search_finish()
-            self.active.view.grab_focus()
+        v = self._find_view()
+        if v is not None:
+            v.get_find_controller().search_finish()
+            v.grab_focus()
 
     def find(self, text):
-        v = self.active and self.active.view
+        v = self._find_view()
         if not v:
             return
         fc = v.get_find_controller()
@@ -603,7 +612,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         fc.search(text, opts, 1000)
 
     def find_step(self, step):
-        v = self.active and self.active.view
+        v = self._find_view()
         if v:
             fc = v.get_find_controller()
             (fc.search_next if step > 0 else fc.search_previous)()
@@ -852,11 +861,21 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.select(self.tabs[-1] if n == 8 else self.tabs[min(n, len(self.tabs) - 1)])
 
     def _on_key(self, _ctrl, keyval, _code, state):
+        if self.get_visible_dialog() is not None:
+            return False  # the dialog has the keys; nothing acts behind it
         M = Gdk.ModifierType
         state = state & Gtk.accelerator_get_default_mod_mask()
         k = Gdk.keyval_to_lower(keyval)
-        if self.peek_panel.is_open() and keyval == Gdk.KEY_Escape and not state:
+        peek = self.peek_panel.is_open()
+        if peek and keyval == Gdk.KEY_Escape and not state:
+            # The field and the find bar stack above a Peek: Escape is theirs first.
+            focus = self.get_focus()
+            if self.field.get_visible() or (focus is not None and focus.is_ancestor(self.find_bar)):
+                return False
             self.peek_panel.close()
+            return True
+        if peek and k == Gdk.KEY_w and state == M.CONTROL_MASK:
+            self.peek_panel.close()  # Ctrl+W puts the Peek away, not the tab under it
             return True
         tab, v = self.active, self.active.view if self.active else None
         ctrl, shift, alt = state == M.CONTROL_MASK, state == M.CONTROL_MASK | M.SHIFT_MASK, state == M.ALT_MASK

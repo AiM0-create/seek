@@ -138,6 +138,9 @@ class Peek(Gtk.Box):
         motion.cancel(self, "fade")
         motion.cancel(self._bin, "scale")
         self.set_visible(False)
+        w = self.window
+        if w.find_bar.get_visible():
+            w.find(w.find_entry.get_text())  # the find bar goes on with the page under it
         if animate:
             active = self.window.active
             if active is not None and active.view is not None and not self.window.field.get_visible():

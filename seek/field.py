@@ -106,7 +106,8 @@ class Field(Gtk.Box):
         motion.cancel(self, "fade")
         motion.cancel(self._bin, "scale")
         self.set_visible(False)
-        tab = self.window.active
+        peek = self.window.peek_panel
+        tab = peek.tab if peek.is_open() else self.window.active
         if tab and tab.view:
             tab.view.grab_focus()
 
@@ -243,6 +244,8 @@ class Field(Gtk.Box):
             kind, target = "go", url
         else:
             kind, target = row.kind, row.target
+        if w.peek_panel.is_open():
+            w.peek_panel.close(animate=False)  # going somewhere from the field: the Peek goes
         self.close()
         if kind == "tab":
             target.window.present()

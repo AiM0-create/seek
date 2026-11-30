@@ -363,7 +363,8 @@ class Tab:
         mods = action.get_modifiers()
         ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
-        if kind == T.NAVIGATION_ACTION and action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED:
+        # A link click, in this page or for a new window (target=_blank).
+        if action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED:
             middle = action.get_mouse_button() == 2
             if middle or ctrl:
                 self.window.open_tab(uri, after=self, select=shift)
@@ -396,10 +397,27 @@ class Tab:
 
     def _on_create(self, v, action):
         uri = action.get_request().get_uri()
-        tab = self.window.open_tab(None, after=self, select=True)
+        w = self.window
+        peek = w.peek_panel
+        after, put_away = self, None
+        if self is peek.tab:
+            # From a Peek, the popup goes in front of it, not behind it. A
+            # target=_blank link opens without an opener, so the Peek can
+            # go; a script's window.open() (a sign-in, say) may need its
+            # opener, so the Peek is kept: it moves into the column.
+            if action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED:
+                after, put_away = peek.origin, self
+            else:
+                after = peek.keep()
+        tab = w.open_tab(None, after=after, select=True)
         tab.url = uri
         view = tab.make_view(related=v, url_for_shield=uri)
-        self.window.select(tab)
+        self.shares_process = True  # the opener's process is the popup's too
+        w.select(tab)
+        if put_away is not None:
+            # Not inside the opener's own "create": just after it.
+            GLib.idle_add(lambda: (peek.tab is put_away and peek.close(), False)[1],
+                          priority=GLib.PRIORITY_HIGH_IDLE)
         return view
 
     def _on_hover(self, v, hit, mods):
