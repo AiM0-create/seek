@@ -1,58 +1,97 @@
-/* Seek's chrome: as little of it as possible, drawn in the theme's own colours. */
+/* Seek's chrome, in Search's greys. Light first; the window gets .dark in dark mode.
+   Points are pixels one to one: 12.5 pt in Search is 12.5px here. */
 
-headerbar.titlebar { min-height: 36px; padding: 0 6px; }
-headerbar.titlebar button { min-height: 26px; min-width: 26px; padding: 2px 6px; }
-.title-button { padding: 2px 14px; border-radius: 8px; }
-.title-button:hover { background: alpha(@theme_fg_color, 0.07); }
-.private-badge { font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 999px;
-  background: #6f42c1; color: white; margin: 0 6px; }
-window.private headerbar { background: shade(#2b2540, 1.0); color: #eee; }
+@define-color ground rgb(255, 255, 255);        /* 1.0   */
+@define-color frame rgb(244, 244, 244);         /* 0.955 */
+@define-color ink rgb(23, 23, 23);              /* 0.09  */
+@define-color muted rgb(140, 140, 140);         /* 0.55  */
+@define-color faint rgb(212, 212, 212);         /* 0.83  */
+@define-color hairline rgb(232, 232, 232);      /* 0.91  */
+@define-color wash rgb(239, 239, 239);          /* 0.937 */
+@define-color hover rgb(246, 246, 246);         /* 0.965 */
+@define-color safe #15803d;                     /* green-700 */
+@define-color unsafe #b45309;                   /* amber-700 */
 
-.sidebar { background: @theme_bg_color; }
-.sidebar.left { border-right: 1px solid alpha(@theme_fg_color, 0.10); }
-.sidebar.right { border-left: 1px solid alpha(@theme_fg_color, 0.10); }
-.sidebar list.tabs { background: transparent; padding: 4px 6px; }
-.sidebar list.tabs row { border-radius: 8px; padding: 0; margin: 1px 0; }
-.sidebar list.tabs row:hover { background: alpha(@theme_fg_color, 0.06); }
-.sidebar list.tabs row:selected { background: alpha(@theme_fg_color, 0.13); color: @theme_fg_color; }
-.sidebar list.tabs row.asleep label { opacity: 0.6; }
-.tab-row { padding: 5px 4px 5px 10px; min-height: 22px; }
-.tab-close { min-height: 18px; min-width: 18px; padding: 1px; opacity: 0; border-radius: 6px; }
-row:hover .tab-close, row:selected .tab-close { opacity: 0.7; }
-.tab-close:hover { opacity: 1; background: alpha(@theme_fg_color, 0.12); }
+@define-color ground_dark rgb(28, 28, 28);      /* 0.11  */
+@define-color frame_dark rgb(19, 19, 19);       /* 0.075 */
+@define-color ink_dark rgb(237, 237, 237);      /* 0.93  */
+@define-color muted_dark rgb(148, 148, 148);    /* 0.58  */
+@define-color faint_dark rgb(82, 82, 82);       /* 0.32  */
+@define-color hairline_dark rgb(51, 51, 51);    /* 0.20  */
+@define-color wash_dark rgb(45, 45, 45);        /* 0.175 */
+@define-color hover_dark rgb(38, 38, 38);       /* 0.15  */
+@define-color safe_dark #4ade80;                /* green-400 */
+@define-color unsafe_dark #fbbf24;              /* amber-400 */
 
-.pins { padding: 8px 8px 4px 8px; }
-.pins flowboxchild { padding: 2px; }
-button.pin { min-height: 34px; border-radius: 9px; background: alpha(@theme_fg_color, 0.06); }
-button.pin:hover { background: alpha(@theme_fg_color, 0.11); }
-button.pin.active { background: alpha(@theme_fg_color, 0.18); }
-button.pin.asleep image { opacity: 0.55; }
+/* -- the column ------------------------------------------------------------ */
 
-.sidebar-foot { padding: 4px 6px 6px 6px; border-top: 1px solid alpha(@theme_fg_color, 0.07); }
-.sidebar-foot button { border-radius: 8px; padding: 4px 8px; }
+.column { background: @frame; color: @ink; }
+.column-top { padding: 10px 10px 4px 10px; }
+.column-top windowcontrols { margin: 0 0 8px 0; }
+.column scrolledwindow, .column viewport { background: transparent; }
 
-.placeholder { opacity: 0.45; font-size: 15px; }
+.pins { padding: 0; margin: 0 0 4px 0; }
+.pins flowboxchild { padding: 0; min-width: 0; min-height: 0; background: none; }
+button.pin { min-width: 30px; min-height: 30px; padding: 0; border-radius: 8px;
+  background: @wash; color: @muted; box-shadow: none;
+  transition: background-color 140ms ease-out; }
+button.pin:hover { background: @hairline; }
+button.pin.active { background: @hairline; color: @ink; }
+button.pin.asleep { color: @faint; }
+.pin-letter { font-size: 12px; }
 
-.field { background: @theme_base_color; border-radius: 14px; padding: 6px;
-  border: 1px solid alpha(@theme_fg_color, 0.14);
-  box-shadow: 0 12px 40px rgba(0,0,0,0.28), 0 2px 8px rgba(0,0,0,0.12); }
-.field-entry { font-size: 17px; min-height: 40px; padding: 0 12px; border: none; box-shadow: none;
-  background: transparent; }
-.field-list { background: transparent; margin-top: 4px; }
-.field-list row { border-radius: 9px; }
-.field-list row:selected { background: alpha(@theme_selected_bg_color, 0.85); color: @theme_selected_fg_color; }
-.field-row { padding: 7px 10px; }
-.dim { opacity: 0.6; }
-row:selected .dim { opacity: 0.85; }
+.highlight { background: @wash; border-radius: 9px; }
 
-progressbar.loading-line trough { min-height: 2px; background: transparent; border: none; }
-progressbar.loading-line progress { min-height: 2px; border-radius: 0; background: @theme_selected_bg_color; border: none; }
+.tab-row { min-height: 0; padding: 0 4px 0 7px; border-radius: 9px; background: transparent;
+  transition: background-color 140ms ease-out; }
+.tab-row:hover { background: @hover; }
+.tab-row.selected, .tab-row.selected:hover { background: transparent; }
+.tab-row .title { font-size: 12.5px; color: @ink; }
+.tab-row.asleep .title { color: @faint; }
+.tab-row .letter { font-size: 8px; font-weight: 600; color: @muted; background: @wash;
+  border-radius: 4px; }
+.tab-row.selected .letter { background: @ground; }
+.tab-row .audio { color: @muted; }
+.tab-row.new-tab, .tab-row.new-tab label { color: @faint; font-size: 12.5px; }
+.tab-row.new-tab:hover, .tab-row.new-tab:hover label { color: @muted; }
 
-.status-line { background: alpha(@theme_base_color, 0.95); color: @theme_fg_color; font-size: 12px;
-  padding: 3px 9px; border-radius: 0 7px 0 0; border: 1px solid alpha(@theme_fg_color, 0.12); }
-.toast { background: rgba(28,28,30,0.92); color: white; padding: 8px 16px; border-radius: 10px; font-size: 13px; }
-.find-bar { background: @theme_base_color; padding: 4px 6px; border-radius: 10px;
-  border: 1px solid alpha(@theme_fg_color, 0.14); box-shadow: 0 6px 20px rgba(0,0,0,0.2); }
-.menu-box { padding: 10px; min-width: 260px; }
-.menu-title { font-weight: bold; margin-bottom: 6px; }
-window.float { background: black; }
+button.tab-close { min-width: 18px; min-height: 18px; padding: 0; border-radius: 6px;
+  background: none; box-shadow: none; color: @muted; opacity: 0;
+  transition: opacity 140ms ease-out, background-color 140ms ease-out; }
+button.tab-close image { -gtk-icon-size: 12px; }
+.tab-row:hover button.tab-close, .tab-row.selected button.tab-close { opacity: 1; }
+button.tab-close:hover { background: @hairline; color: @ink; }
+
+.grip { background: transparent; }
+
+.column-foot { padding: 4px 6px 6px 6px; }
+.column-foot button { min-height: 26px; padding: 0 8px; border-radius: 8px; color: @muted; }
+.column-foot button:hover { background: @hover; }
+.column-foot .host { font-size: 12px; color: @muted; }
+.column-foot image.safe { color: @safe; }
+.column-foot image.unsafe { color: @unsafe; }
+
+/* -- dark ----------------------------------------------------------------- */
+
+.dark .column { background: @frame_dark; color: @ink_dark; }
+.dark button.pin { background: @wash_dark; color: @muted_dark; }
+.dark button.pin:hover, .dark button.pin.active { background: @hairline_dark; }
+.dark button.pin.active { color: @ink_dark; }
+.dark button.pin.asleep { color: @faint_dark; }
+.dark .highlight { background: @wash_dark; }
+.dark .tab-row:hover { background: @hover_dark; }
+.dark .tab-row.selected, .dark .tab-row.selected:hover { background: transparent; }
+.dark .tab-row .title { color: @ink_dark; }
+.dark .tab-row.asleep .title { color: @faint_dark; }
+.dark .tab-row .letter { color: @muted_dark; background: @wash_dark; }
+.dark .tab-row.selected .letter { background: @ground_dark; }
+.dark .tab-row .audio { color: @muted_dark; }
+.dark .tab-row.new-tab, .dark .tab-row.new-tab label { color: @faint_dark; }
+.dark .tab-row.new-tab:hover, .dark .tab-row.new-tab:hover label { color: @muted_dark; }
+.dark button.tab-close { color: @muted_dark; }
+.dark button.tab-close:hover { background: @hairline_dark; color: @ink_dark; }
+.dark .column-foot button { color: @muted_dark; }
+.dark .column-foot button:hover { background: @hover_dark; }
+.dark .column-foot .host { color: @muted_dark; }
+.dark .column-foot image.safe { color: @safe_dark; }
+.dark .column-foot image.unsafe { color: @unsafe_dark; }

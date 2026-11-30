@@ -61,7 +61,7 @@ DEFAULT_SETTINGS = {
     "search_engine": "brave",
     # "left" or "right"
     "sidebar_side": "left",
-    "sidebar_width": 240,
+    "sidebar_width": 232,
     # Minutes a background tab is left alone before it gives its page back.
     # 0 turns sleeping off.
     "sleep_after_minutes": 30,
