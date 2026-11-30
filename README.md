@@ -32,9 +32,15 @@ second copy of Chromium.
   - `Ctrl+K` finds an open tab by name.
   - `Ctrl+S` folds the column away. Push the pointer against that edge and it
     slides out over the page.
-- **Peek.** Shift+click a link to open it in a panel over the page. `Esc`, a
-  click outside it, or × closes it. "Open as Tab" keeps it without reloading.
-  Middle-click or `Ctrl+click` still opens a background tab.
+- **Peek.** Shift+click a link (one that opens a new window too) to open it
+  in a panel over the page. `Esc`, `Ctrl+W`, a click outside it, or × closes
+  it. "Open as Tab" keeps it without reloading. `Ctrl+F` searches the page in
+  the Peek; `Ctrl+L`, `Ctrl+T` and `Ctrl+K` open the field over it, and going
+  somewhere from the field puts the Peek away.
+- **Links.** Middle-click or `Ctrl+click` opens a link in a background tab;
+  `Ctrl+Shift+click` opens it in front.
+- **Back and forward.** `Alt+←`/`Alt+→`, `Ctrl+[`/`Ctrl+]`, the mouse's side
+  buttons (buttons 8 and 9), or a two-finger swipe on a touchpad.
 - **Tabs that sleep.**
   - A tab you haven't looked at for 30 minutes gives its memory back.
   - When you return, it comes back with its back/forward history and scroll
@@ -53,7 +59,8 @@ second copy of Chromium.
   - Bring hidden elements back from the site menu.
 - **Floating video.** `Ctrl+Shift+P` moves the playing video into a small
   window of its own. It keeps playing while you use other tabs.
-- The rest: find on page, zoom, downloads to `~/Downloads`, permission prompts
+- The rest: find on page (`Ctrl+F`, then `Ctrl+G`/`Ctrl+Shift+G` for the
+  next and previous match), zoom, downloads to `~/Downloads`, permission prompts
   for camera, microphone and location, dark mode that follows GNOME, and the
   web inspector (`F12`).
 
@@ -151,13 +158,26 @@ this, so they never touch your real browser.
 tests/run.sh
 ```
 
-Runs 41 unit tests, then 61 checks against the real app in phases (`first`,
+Runs 47 unit tests, then 72 checks against the real app in phases (`first`,
 `restore`, `gtk3`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
 on X11 so screenshots work; frame timing and launch timing run on native
 Wayland, so it needs a Wayland session. It uses throwaway profiles and opens
 windows on your screen for a few minutes.
+
+Among them, `first` checks that closed, slept and Peek pages are freed and
+stop running (`views_are_freed`, `closed_page_stops`); that the field, toasts
+and the find bar stay above a Peek and that Ctrl+W, Ctrl+F and the field act
+on it (`field_above_peek`, `find_in_peek`, `ctrl_w_closes_peek`); popups and
+modified clicks on `target=_blank` links (`peek_popup_becomes_tab`,
+`blank_link_modifiers`, `peek_opener_popup_keeps_opener`); a floating video
+when its tab is closed or rebuilt (`ctrl_w_floating_pin`,
+`set_blocking_floating`); permission dialogs and keys under a dialog
+(`permission_dialog_goes_with_tab`); the grey accent (`accent_is_grey`); and
+loads put off for tabs closed meanwhile (`deferred_skips_closed_tabs`).
+`launch` also times restoring a 100-tab session (`restore_100_tabs`, 0.90 s at
+most). `drive.py lifecycle PORT` runs just the first set on its own.
 
 `tests/exit_stress.py` checks that Seek and a second, link-forwarding instance
 exit cleanly.

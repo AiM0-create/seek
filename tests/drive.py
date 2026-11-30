@@ -1,17 +1,20 @@
 """Drives a real Seek window through its features and checks each one.
 
 usage: drive.py PHASE PORT
-  first    every feature, from a fresh profile, then the layout and motion checks
+  first    every feature, from a fresh profile, then the layout, motion and lifecycle checks
+  lifecycle  just the lifecycle checks (views freed, Peek on top, floating video, dialogs)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
   frames   frame gaps during selection glides and fold slides
   launch   time from process start to the window's map, through ./seek-browser
+           (the GTK 3 session, then a session of 100 tabs)
 usage: drive.py stderr FILE...   scans the GUI runs' stderr for GTK/GLib warnings
 
 The GUI phases need SEEK_PROFILE set to a throwaway folder (tests/run.sh
 makes one per phase). Screenshots go to tests/shots/.
 """
 import base64
+import gc
 import json
 import os
 import re
@@ -23,6 +26,7 @@ import tempfile
 import time
 import traceback
 import warnings
+import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -51,6 +55,12 @@ BAD = re.compile(r"\b(Gtk|Gdk|Gsk|Adw|GLib|GLib-GIO|GLib-GObject|Pango|GdkPixbuf
 IGNORED = re.compile(
     r"gst-plugins|GStreamer|gstreamer|WebVTT encoder|missing plugin|plugin.*(not|isn't) (installed|available)",
     re.I)
+# Printed by a sandboxed WebKit web process itself (pid 2 inside its
+# bubblewrap sandbox), not by Seek: an idle web process that outlives the
+# app's quit finds its D-Bus proxy gone before it can give its bus name back.
+SANDBOX_EXIT = re.compile(
+    r"^\(process:\d+\): GLib-GIO-WARNING \*\*: [\d:.]+: Error releasing name "
+    r"[\w.]+\.Sandboxed\.WebProcess-[0-9a-f-]+: The connection is closed$")
 
 
 def stderr_phase(files):
@@ -64,7 +74,9 @@ def stderr_phase(files):
         for line in lines:
             if not line.strip():
                 continue
-            if BAD.search(line) or line.startswith("Traceback"):
+            if SANDBOX_EXIT.match(line.strip()):
+                ignored.append(f"{name}: {line.strip()}")
+            elif BAD.search(line) or line.startswith("Traceback"):
                 bad.append(f"{name}: {line.strip()}")
             elif IGNORED.search(line):
                 ignored.append(f"{name}: {line.strip()}")
@@ -77,7 +89,7 @@ def stderr_phase(files):
     for line in bad:
         info("bad: " + line)
     check("stderr_clean", not bad,
-          f"{len(bad)} GTK/GLib warnings, {len(ignored)} ignored plugin notices, "
+          f"{len(bad)} GTK/GLib warnings, {len(ignored)} ignored (plugin notices, sandboxed web process exits), "
           f"{len(other)} other lines, in {len(files)} files")
     return summary()
 
@@ -86,6 +98,8 @@ def stderr_phase(files):
 
 LAUNCH_RUNS = 3
 LAUNCH_LIMIT = 0.70
+RESTORE_TABS = 100
+RESTORE_LIMIT = 0.90
 
 
 def write_session(port, dest):
@@ -121,21 +135,16 @@ def new_profile(port, session=False):
     return p
 
 
-def launch_phase(port):
-    """Time from spawning ./seek-browser to its first window's map signal.
-
-    The app is the real one, started the real way. tests/launch/ goes on
-    PYTHONPATH; its sitecustomize, asked by SEEK_LAUNCH_PROBE, prints the
-    monotonic time at the window's map and quits the app 1.5 s later."""
+def _time_launches(port, make_profile, runs, label):
+    """Seconds from spawning ./seek-browser to its first window's map, per run."""
     logdir = os.environ.get("SEEK_TEST_LOG") or tempfile.mkdtemp()
-    info(f"backend {BACKEND}; front tab restored from the GTK 3 session (local pages)")
     times = []
-    for i in range(1, LAUNCH_RUNS + 1):
-        prof = new_profile(port, session=True)
+    for i in range(1, runs + 1):
+        prof = make_profile()
         env = dict(os.environ, SEEK_PROFILE=prof, SEEK_LAUNCH_PROBE="1", GDK_BACKEND=BACKEND,
                    PYTHONPATH=os.path.join(HERE, "launch") + (
                        ":" + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
-        err = open(os.path.join(logdir, f"launch-{i}.err"), "w")
+        err = open(os.path.join(logdir, f"{label}-{i}.err"), "w")
         t0 = time.monotonic()
         p = subprocess.Popen([os.path.join(REPO, "seek-browser")], env=env, cwd="/",
                              stdout=subprocess.PIPE, stderr=err, text=True)
@@ -151,14 +160,44 @@ def launch_phase(port):
                 mapped = float(line.split()[1])
         shutil.rmtree(prof, ignore_errors=True)
         if mapped is None:
-            info(f"launch run {i}: no map seen (exit {p.returncode})")
+            info(f"{label} run {i}: no map seen (exit {p.returncode})")
             continue
         times.append(mapped - t0)
-        info(f"launch run {i}: {mapped - t0:.3f} s to map")
+        info(f"{label} run {i}: {mapped - t0:.3f} s to map")
+    return times
+
+
+def many_tabs_profile(port, n=RESTORE_TABS):
+    """A throwaway profile whose session has n local tabs, the first in front."""
+    p = new_profile(port)
+    tabs = [{"url": f"http://127.0.0.1:{port}/page2.html?r{i}", "title": f"Tab {i}", "pinned": False,
+             "home": None, "state": None} for i in range(n)]
+    with open(os.path.join(p, "data", "session.json"), "w") as f:
+        json.dump({"version": 1, "windows": [{"tabs": tabs, "active": 0, "sidebar": True,
+                                              "size": [1280, 820], "folded": False}]}, f)
+    return p
+
+
+def launch_phase(port):
+    """Time from spawning ./seek-browser to its first window's map signal.
+
+    The app is the real one, started the real way. tests/launch/ goes on
+    PYTHONPATH; its sitecustomize, asked by SEEK_LAUNCH_PROBE, prints the
+    monotonic time at the window's map and quits the app 1.5 s later."""
+    info(f"backend {BACKEND}; front tab restored from the GTK 3 session (local pages)")
+    times = _time_launches(port, lambda: new_profile(port, session=True), LAUNCH_RUNS, "launch")
     med = statistics.median(times) if times else float("inf")
     check("launch_time", len(times) == LAUNCH_RUNS and med <= LAUNCH_LIMIT,
           f"median {med:.3f} s of {[round(t, 3) for t in times]}, limit {LAUNCH_LIMIT} s")
     print(f"launch: median {med:.3f} s", flush=True)
+
+    info(f"a session of {RESTORE_TABS} local tabs, the first in front")
+    time.sleep(3)  # as before the first series: the last run's web processes go first
+    times = _time_launches(port, lambda: many_tabs_profile(port), LAUNCH_RUNS, "restore100")
+    med = statistics.median(times) if times else float("inf")
+    check("restore_100_tabs", len(times) == LAUNCH_RUNS and med <= RESTORE_LIMIT,
+          f"median {med:.3f} s of {[round(t, 3) for t in times]}, limit {RESTORE_LIMIT} s")
+    print(f"restore 100 tabs: median {med:.3f} s", flush=True)
     return summary()
 
 
@@ -183,7 +222,8 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+gi.require_version("WebKit", "6.0")
+from gi.repository import Adw, Gdk, GLib, Gtk, WebKit  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -548,6 +588,7 @@ def first(app):
 
     # The new layout and motion checks, in a second ordinary window.
     yield from layout_and_motion(app)
+    yield from lifecycle(app)
 
     # Private window keeps nothing.
     pw = app.new_window(private=True)
@@ -752,8 +793,12 @@ def layout_and_motion(app):
     new = lambda: [t for t in w.tabs if t not in before]  # noqa: E731
     yield ("until", lambda: new() and loaded(new()[0], "page2")(), 10)
     got = new()
-    check("peek_popup_becomes_tab", len(got) == 1 and "page2" in got[0].url and got[0].title == "Second Page",
-          f"new tabs {[(t.url, t.title) for t in got]}")
+    yield ("wait", 100)
+    # In front, and nothing over it: the Peek went (a target=_blank link has no opener).
+    check("peek_popup_becomes_tab", len(got) == 1 and "page2" in got[0].url and got[0].title == "Second Page"
+          and w.active is got[0] and not peek.is_open() and peek.tab is None,
+          f"new tabs {[(t.url, t.title) for t in got]}; in front {bool(got) and w.active is got[0]}; "
+          f"Peek still open over it {peek.is_open()}")
     if peek.is_open():
         peek.close()
     yield ("wait", 300)
@@ -763,7 +808,8 @@ def layout_and_motion(app):
     bg = [w.open_tab(f"{BASE}/article.html?bg{i}", select=False) for i in range(12)]
     samples, done = yield ("sample", lambda: len(q.running), 50,
                            lambda: all(loaded(t)() and t.title for t in bg), 40)
-    check("load_queue_caps_at_six", done and max(samples) <= 6,
+    # At least two at once, or the cap was never in play.
+    check("load_queue_caps_at_six", done and 2 <= max(samples) <= 6,
           f"{len(samples)} samples every 50 ms, most running at once {max(samples)}, all loaded {done}")
 
     # -- Reduce animation: the highlight is where it's going at once
@@ -796,6 +842,360 @@ def layout_and_motion(app):
     yield ("wait", 500)
 
 
+# -- lifecycle: views freed, Peek on top, floating video, dialogs ----------------
+
+def watch_view(view):
+    """Notes when a view is finalized: a GObject weak ref (the C object) and a
+    Python weakref (its wrapper). The caller keeps no other reference."""
+    box = {"gone": False}
+    box["gref"] = view.weak_ref(lambda: box.__setitem__("gone", True))
+    box["pyref"] = weakref.ref(view)
+    return box
+
+
+def collected(boxes, timeout=3.0):
+    """Main-loop turns and gc.collect() until every watched view is gone."""
+    start = time.time()
+    while True:
+        gc.collect()
+        if all(b["gone"] and b["pyref"]() is None for b in boxes) or time.time() - start > timeout:
+            break
+        yield ("wait", 100)
+    return all(b["gone"] and b["pyref"]() is None for b in boxes)
+
+
+def overlay_children(overlay):
+    out, c = [], overlay.get_first_child()
+    while c is not None:
+        out.append(c)
+        c = c.get_next_sibling()
+    return out
+
+
+class LogCount:
+    """Counts GTK criticals and warnings while it is on (they go to stderr too)."""
+
+    def __init__(self):
+        self.lines, self.ids = [], []
+
+    def on(self):
+        flags = GLib.LogLevelFlags.LEVEL_CRITICAL | GLib.LogLevelFlags.LEVEL_WARNING
+        for dom in ("Gtk", "Gdk", "GLib-GObject"):
+            self.ids.append((dom, GLib.log_set_handler(dom, flags, self._log, None)))
+
+    def _log(self, domain, level, message, _data):
+        name = "CRITICAL" if level & GLib.LogLevelFlags.LEVEL_CRITICAL else "WARNING"
+        self.lines.append(f"{domain}-{name}: {message}")
+        print(f"{domain}-{name} **: {message}", file=sys.stderr, flush=True)  # for stderr_clean too
+
+    def off(self):
+        for dom, i in self.ids:
+            GLib.log_remove_handler(dom, i)
+        self.ids = []
+
+
+class BlankLinkDecision:
+    """Stands in for the WebKit.NavigationPolicyDecision of a link click
+    that opens a new window (target=_blank)."""
+
+    def __init__(self, uri, mods, button):
+        self.ignored = False
+        self._uri, self._mods, self._button = uri, mods, button
+
+    def get_navigation_action(self):
+        return self
+
+    def get_request(self):
+        return self
+
+    def get_uri(self):
+        return self._uri
+
+    def get_modifiers(self):
+        return self._mods
+
+    def get_mouse_button(self):
+        return self._button
+
+    def get_navigation_type(self):
+        return WebKit.NavigationType.LINK_CLICKED
+
+    def ignore(self):
+        self.ignored = True
+
+
+def lifecycle(app):
+    w = app.new_window()
+    w.field.close()
+    peek = w.peek_panel
+    a = w.open_tab(f"{BASE}/tick.html?listen", select=True)
+    yield ("until", lambda: loaded(a)() and a.title == "listening", 10)
+
+    # -- views_are_freed: closed with Ctrl+W, slept, a discarded Peek
+    t1 = w.open_tab(f"{BASE}/page2.html?free1", select=True)
+    yield ("until", loaded(t1), 10)
+    closed = watch_view(t1.view)
+    key(w, Gdk.KEY_w, C)
+    t2 = w.open_tab(f"{BASE}/page2.html?free2", select=False)
+    yield ("until", loaded(t2), 10)
+    t2.view.load_uri(f"{BASE}/page2.html?free2b")
+    yield ("until", loaded(t2, "free2b"), 10)
+    slept = watch_view(t2.view)
+    t2.sleep()
+    yield ("until", lambda: t2.view is None, 5)
+    w.peek(f"{BASE}/page2.html?free3", a)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "free3")(), 10)
+    peeked = watch_view(peek.tab.view)
+    key(w, Gdk.KEY_Escape)
+    ok = yield from collected([closed, slept, peeked])
+    states = {k: (b["gone"], b["pyref"]() is None) for k, b in
+              (("closed", closed), ("slept", slept), ("peek", peeked))}
+    w.select(t2)  # wake: the slept tab comes back from its saved state
+    yield ("until", loaded(t2, "free2b"), 10)
+    woke = bool(t2.view and t2.view.can_go_back() and "free2b" in t2.url)
+    check("views_are_freed", ok and woke and t1 not in w.tabs and not peek.is_open(),
+          f"finalized / wrapper gone: {states}; slept tab wakes at {t2.url} with back history {woke}")
+
+    # -- closed_page_stops: a page ticking every 50 ms, then Ctrl+W
+    t3 = w.open_tab(f"{BASE}/tick.html", select=True)
+    yield ("until", lambda: loaded(t3)() and t3.title.startswith("tick "), 10)
+    titles = []
+    t3.view.connect("notify::title", lambda *_: titles.append(1))
+    yield ("wait", 600)
+    heard = yield ("js", a, "String(window.__ticks)")
+    key(w, Gdk.KEY_w, C)
+    gc.collect()
+    n0 = len(titles)
+    start = yield ("js", a, "String(window.__ticks)")
+    for _ in range(20):
+        gc.collect()
+        yield ("wait", 100)
+    end = yield ("js", a, "String(window.__ticks)")
+    try:
+        heard, start, end = int(heard.strip('"')), int(start.strip('"')), int(end.strip('"'))
+    except ValueError:
+        heard = start = end = None
+    check("closed_page_stops", heard and heard > 3 and start == end and len(titles) == n0,
+          f"ticks heard by another tab before the close {heard}; over the 2 s after it {None if end is None else end - start}; "
+          f"title changes after it {len(titles) - n0}")
+
+    # -- the field, toast and find bar stack above a Peek; keys act on the Peek
+    order = overlay_children(w.card)
+    above = all(order.index(x) > order.index(peek) for x in (w.field, w.toast_label, w.find_bar))
+    w.peek(f"{BASE}/page2.html?stack", a)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "stack")(), 10)
+    key(w, Gdk.KEY_l, C)
+    yield ("wait", 500)
+    fb = bounds(w.field, w.card)
+    hit = w.card.pick(fb[0] + fb[2] / 2, fb[1] + 20, Gtk.PickFlags.DEFAULT) if fb else None
+    on_top = hit is not None and (hit is w.field or hit.is_ancestor(w.field))
+    both = w.field.get_visible() and peek.is_open()
+    key(w, Gdk.KEY_Escape)  # Escape belongs to the field here, not to the Peek
+    esc_kept = peek.is_open()
+    w.field.close()
+    shot(w, "17-peek-field")
+    key(w, Gdk.KEY_t, C)
+    yield ("wait", 300)
+    n = len(w.tabs)
+    w.field.entry.set_text(f"{BASE}/page2.html?fromfield")
+    w.field.entry.emit("activate")
+    yield ("until", lambda: loaded(w.active, "fromfield")(), 10)
+    went = "fromfield" in w.active.url and len(w.tabs) == n + 1 and not peek.is_open()
+    check("field_above_peek", above and on_top and both and esc_kept and went,
+          f"stacked above the Peek (field, toast, find bar): {above}; field and Peek shown together {both}; "
+          f"pick at the field finds {type(hit).__name__ if hit else None} in it: {on_top}; "
+          f"Escape kept the Peek {esc_kept}; going from the field closed it and opened {w.active.url}")
+
+    w.select(a)
+    w.peek(f"{BASE}/page2.html?find", a)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "find")(), 10)
+    key(w, Gdk.KEY_f, C)
+    w.find_entry.set_text("again")
+    yield ("until", lambda: "match" in w.find_count.get_label(), 5)
+    fc = peek.tab.view.get_find_controller()
+    in_peek = fc.get_search_text() == "again" and "1 match" in w.find_count.get_label()
+    active_fc = a.view.get_find_controller().get_search_text()
+    w.close_find()
+    check("find_in_peek", in_peek and not active_fc,
+          f"Peek's page searched for {fc.get_search_text()!r} ({w.find_count.get_label()!r}); "
+          f"the page under it for {active_fc!r}")
+    del fc
+
+    n, act = len(w.tabs), w.active
+    key(w, Gdk.KEY_w, C)
+    check("ctrl_w_closes_peek", not peek.is_open() and len(w.tabs) == n and w.active is act and act in w.tabs,
+          f"Peek open {peek.is_open()}; tabs {n} -> {len(w.tabs)}; front tab kept {w.active is act}")
+
+    # -- a target=_blank link: Shift+click peeks, Ctrl+click opens behind.
+    # WebKit takes a click's modifiers from real input only (a script's
+    # MouseEvent with shiftKey arrives with none), so the harness hands the
+    # tab's decide-policy handler the decision WebKit would: a new-window
+    # action from a link click, with the modifiers held.
+    pt = w.open_tab(f"{BASE}/popup.html", select=True)
+    yield ("until", loaded(pt, "popup"), 10)
+    link = f"{BASE}/page2.html?blank"
+
+    def decide(mods, button=1):
+        d = BlankLinkDecision(link, mods, button)
+        took = pt._on_decide_policy(pt.view, d, WebKit.PolicyDecisionType.NEW_WINDOW_ACTION)
+        return took, d.ignored
+
+    n = len(w.tabs)
+    shift = decide(S)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "blank")(), 10)
+    shift_ok = shift == (True, True) and peek.is_open() and len(w.tabs) == n and w.active is pt
+    peek.close()
+    ctrl = decide(C)
+    behind = [t for t in w.tabs if getattr(t, "opener", None) is pt and "blank" in t.url]
+    ctrl_ok = ctrl == (True, True) and len(w.tabs) == n + 1 and w.active is pt and len(behind) == 1
+    middle = decide(0, button=2)
+    middle_ok = middle == (True, True) and len(w.tabs) == n + 2 and w.active is pt
+    front = decide(C | S)
+    front_ok = front == (True, True) and len(w.tabs) == n + 3 and w.active is not pt and "blank" in w.active.url
+    w.select(pt)
+    plain = decide(0)
+    plain_ok = plain == (False, False) and len(w.tabs) == n + 3  # WebKit goes on to "create": a popup
+    check("blank_link_modifiers", shift_ok and ctrl_ok and middle_ok and front_ok and plain_ok and not peek.is_open(),
+          f"new-window link click: Shift peeks {shift_ok}; Ctrl opens behind {ctrl_ok}; middle opens behind "
+          f"{middle_ok}; Ctrl+Shift opens in front {front_ok}; plain left to WebKit {plain_ok}")
+
+    # -- window.open() from a Peek: the Peek is kept as a tab, so the popup keeps its opener
+    ws = app.web_settings
+    ws.set_javascript_can_open_windows_automatically(True)  # a script's click is no user gesture
+    try:
+        w.peek(f"{BASE}/popup.html?opener", pt)
+        yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "popup")(), 10)
+        ptab = peek.tab
+        before = list(w.tabs)
+        yield ("js", ptab, "document.getElementById('open').click(); 1")
+        new = lambda: [t for t in w.tabs if t not in before and t is not ptab]  # noqa: E731
+        yield ("until", lambda: new() and loaded(new()[0], "opener")(), 10)
+        got = new()
+        opener = (yield ("js", got[0], "String(!!window.opener)")) if got else None
+    finally:
+        ws.set_javascript_can_open_windows_automatically(False)
+    check("peek_opener_popup_keeps_opener",
+          len(got) == 1 and w.active is got[0] and ptab in w.tabs and not peek.is_open() and opener == '"true"',
+          f"popup {[t.url for t in got]} in front {bool(got) and w.active is got[0]}; Peek kept as a tab "
+          f"{ptab in w.tabs}; Peek open {peek.is_open()}; window.opener {opener}")
+
+    # -- floating video: Ctrl+W on a floating pin, and a blocking toggle
+    logs = LogCount()
+    logs.on()
+    try:
+        vt = w.open_tab(f"{BASE}/video.html?pin", select=True, pinned=True)
+        yield ("until", loaded(vt), 10)
+        yield ("wait", 1500)
+        w.present()
+        app._float(vt) if vt.view is not None else None
+        yield ("wait", 500)
+        was = app.float_window is not None and vt.floating
+        key(w, Gdk.KEY_w, C)
+        yield ("wait", 500)
+        check("ctrl_w_floating_pin",
+              was and app.float_window is None and app.floating_tab is None and not vt.floating
+              and vt in w.tabs and vt.view is None and not logs.lines,
+              f"floated {was}; after Ctrl+W: float window {app.float_window}, tab floating {vt.floating}, "
+              f"pin kept {vt in w.tabs}, view {vt.view}; GTK criticals {logs.lines}")
+
+        vt2 = w.open_tab(f"{BASE}/video.html?block", select=True)
+        yield ("until", loaded(vt2), 10)
+        yield ("wait", 1500)
+        app._float(vt2)
+        yield ("wait", 500)
+        was = app.float_window is not None and vt2.floating
+        w.set_blocking("127.0.0.1", False)
+        yield ("wait", 300)
+        yield ("until", loaded(vt2), 10)
+        ok = (app.float_window is None and app.floating_tab is None and not vt2.floating
+              and vt2.view is not None and vt2.view.get_parent() is vt2.page)
+        w.set_blocking("127.0.0.1", True)
+        yield ("until", loaded(vt2), 10)
+        check("set_blocking_floating", was and ok and not logs.lines,
+              f"floated {was}; after the toggle: float window {app.float_window}, tab floating {vt2.floating}, "
+              f"view back in its tab {ok}; GTK criticals {logs.lines}")
+    finally:
+        logs.off()
+
+    # -- a permission dialog goes with its tab, answered once
+    gt = w.open_tab(f"{BASE}/page2.html?geo", select=True)
+    yield ("until", loaded(gt), 10)
+    answers = []
+    orig = w.on_permission
+
+    def spy(view, request, tab=None):
+        for name in ("allow", "deny"):
+            real = getattr(request, name)
+            setattr(request, name, lambda real=real, name=name: (answers.append(name), real())[1])
+        return orig(view, request, tab)
+
+    w.on_permission = spy
+    try:
+        yield ("js", gt, "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1")
+        asked = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+        key(w, Gdk.KEY_w, C)  # shortcuts wait for the dialog...
+        waited = gt in w.tabs and w.get_visible_dialog() is not None
+        w.close_tab(gt)  # ...but the page can close itself (window.close)
+        yield ("wait", 600)
+        gone = w.get_visible_dialog() is None
+    finally:
+        del w.on_permission
+    check("permission_dialog_goes_with_tab", asked and waited and gone and answers == ["deny"],
+          f"asked {asked}; Ctrl+W ignored under the dialog {waited}; dialog gone with the tab {gone}; "
+          f"answers {answers}")
+
+    # -- no blue: the accent in the column's popovers and the find bar is grey
+    probe = Gtk.CssProvider()
+    probe.load_from_string(".seek-probe-fg { color: var(--accent-color); } "
+                           ".seek-probe-bg { color: var(--accent-bg-color); }")
+    Gtk.StyleContext.add_provider_for_display(w.get_display(), probe, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    got = {}
+    try:
+        for scheme in (Adw.ColorScheme.FORCE_LIGHT, Adw.ColorScheme.FORCE_DARK):
+            Adw.StyleManager.get_default().set_color_scheme(scheme)
+            yield ("wait", 300)
+            for where, parent in (("popover", w.main_pop), ("find bar", w.find_bar)):
+                for cls in ("seek-probe-fg", "seek-probe-bg"):
+                    lab = Gtk.Label(label="x")
+                    lab.add_css_class(cls)
+                    if parent is w.main_pop:
+                        old = parent.get_child()
+                        parent.set_child(lab)
+                    else:
+                        parent.append(lab)
+                    c = lab.get_color()
+                    got[(scheme.value_nick, where, cls[11:])] = tuple(round(v * 255) for v in (c.red, c.green, c.blue))
+                    if parent is w.main_pop:
+                        parent.set_child(old)
+                    else:
+                        parent.remove(lab)
+    finally:
+        Gtk.StyleContext.remove_provider_for_display(w.get_display(), probe)
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)
+    grey = all(max(rgb) - min(rgb) <= 2 for rgb in got.values())
+    check("accent_is_grey", grey and len(got) == 8, str(got))
+
+    # -- loads put off until the rules are in don't come back for closed tabs
+    sh = app.shield
+    sh.ready = False  # as at launch, before the rules have loaded
+    try:
+        opened = w.open_tab(f"{BASE}/page2.html?deferred1", select=False)  # load waits
+        slept_one = w.open_tab(f"{BASE}/page2.html?deferred2", select=False, lazy=True)
+        w.select(slept_one)  # its wake waits
+        waiting = len(sh._waiting)
+        w.close_tab(opened)
+        w.close_tab(slept_one)
+    finally:
+        sh._set_ready()  # the rules are in: what waited runs now
+    yield ("wait", 500)
+    check("deferred_skips_closed_tabs", waiting >= 2 and opened.view is None and slept_one.view is None
+          and opened not in w.tabs and slept_one not in w.tabs,
+          f"{waiting} waiting; views made for the closed tabs: {opened.view}, {slept_one.view}")
+
+    w.close()
+    yield ("wait", 500)
+
+
 # -- restore ----------------------------------------------------------------------
 
 def restore(app):
@@ -803,7 +1203,8 @@ def restore(app):
     check("session restored", len(w.tabs) == 3, str([t.url for t in w.tabs]))
     check("pin restored as a pin", w.tabs[0].pinned)
     awake = [t for t in w.tabs if t.view is not None]
-    check("only the front tab loads at launch", len(awake) == 1 and awake[0] is w.active, str(len(awake)))
+    check("only the front tab loads at launch", len(awake) == 1 and awake[0] is w.active,
+          f"{len(awake)} awake: {[t.url for t in awake]}; front {w.active.url}")
     yield ("until", loaded(w.active), 10)
     check("front tab shows its page", w.active.title != "", w.active.title)
     w.select(w.tabs[0])
@@ -945,7 +1346,7 @@ class Test(A.SeekApp):
         A.SeekApp.do_activate(self)
         if not getattr(self, "_driving", False):
             self._driving = True
-            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames}[PHASE](self))
+            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle}[PHASE](self))
 
 
 app = Test()

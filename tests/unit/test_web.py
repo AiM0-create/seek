@@ -5,7 +5,7 @@ import unittest
 os.environ["SEEK_PROFILE"] = tempfile.mkdtemp()
 
 from seek import storage  # noqa: E402
-from seek.web import address_for, bare, host_of  # noqa: E402
+from seek.web import address_for, bare, host_of, web_settings  # noqa: E402
 
 
 class AddressTests(unittest.TestCase):
@@ -32,6 +32,11 @@ class AddressTests(unittest.TestCase):
 
     def test_bare(self):
         self.assertEqual(bare("https://www.x.org/p"), "x.org/p")
+
+
+class WebSettingsTests(unittest.TestCase):
+    def test_swipe_back_and_forward(self):
+        self.assertTrue(web_settings().get_enable_back_forward_navigation_gestures())
 
 
 if __name__ == "__main__":

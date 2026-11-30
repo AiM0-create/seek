@@ -1,0 +1,14 @@
+<!doctype html><html><head><title>tick 0</title></head><body><h1>Tick</h1>
+<p>Counts every 50 ms, out loud: in its title and on a BroadcastChannel that a
+second tab (tick.html?listen) counts. A closed tick page must go quiet.</p>
+<script>
+const ch = new BroadcastChannel("seek-tick");
+if (location.search.includes("listen")) {
+  window.__ticks = 0;
+  ch.onmessage = () => { window.__ticks++; };
+  document.title = "listening";
+} else {
+  let n = 0;
+  setInterval(() => { n++; document.title = "tick " + n; ch.postMessage(n); }, 50);
+}
+</script></body></html>

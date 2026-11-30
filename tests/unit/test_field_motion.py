@@ -20,10 +20,19 @@ class _App:
     settings = {}
 
 
+class _Peek:
+    tab = None
+
+    @staticmethod
+    def is_open():
+        return False
+
+
 class _Win:
     """What field.py reads from its window."""
     active = None
     app = _App()
+    peek_panel = _Peek()
 
     def get_focus(self):
         return None
