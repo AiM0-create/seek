@@ -158,7 +158,7 @@ this, so they never touch your real browser.
 tests/run.sh
 ```
 
-Runs 47 unit tests, then 72 checks against the real app in phases (`first`,
+Runs 47 unit tests, then 76 checks against the real app in phases (`first`,
 `restore`, `gtk3`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
@@ -175,7 +175,11 @@ modified clicks on `target=_blank` links (`peek_popup_becomes_tab`,
 when its tab is closed or rebuilt (`ctrl_w_floating_pin`,
 `set_blocking_floating`); permission dialogs and keys under a dialog
 (`permission_dialog_goes_with_tab`); the grey accent (`accent_is_grey`); and
-loads put off for tabs closed meanwhile (`deferred_skips_closed_tabs`).
+loads put off for tabs closed meanwhile (`deferred_skips_closed_tabs`); and
+an opener and its popup, which share a web process, being slept, put down,
+rebuilt and closed with their window (`shared_tab_sleeps_not_closes`,
+`shared_pin_put_down`, `set_blocking_shared_tab`, `window_close_no_reentry`).
+A phase whose process crashes or aborts fails, even after its summary.
 `launch` also times restoring a 100-tab session (`restore_100_tabs`, 0.90 s at
 most). `drive.py lifecycle PORT` runs just the first set on its own.
 
