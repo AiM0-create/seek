@@ -929,6 +929,31 @@ class BlankLinkDecision:
         self.ignored = True
 
 
+def web_pids():
+    """This process's WebKitWebProcess descendants, from /proc."""
+    me, parent, pids = os.getpid(), {}, set()
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        try:
+            stat = open(f"/proc/{p}/stat").read()
+            argv0 = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")[0]
+        except OSError:
+            continue
+        parent[int(p)] = int(stat.rsplit(")", 1)[1].split()[1])
+        if argv0.endswith(b"WebKitWebProcess"):
+            pids.add(int(p))
+
+    def mine(pid):
+        while pid > 1:
+            if pid == me:
+                return True
+            pid = parent.get(pid, 0)
+        return False
+
+    return {p for p in pids if mine(p)}
+
+
 def shared_pair(w, to="page2.html", tag=""):
     """A real opener and popup: a tab clicks a target=_blank link and WebKit
     opens the popup in the opener's web process. Returns (opener, popup)."""
@@ -1231,6 +1256,36 @@ def lifecycle(app):
           and opened not in w.tabs and slept_one not in w.tabs,
           f"{waiting} waiting; views made for the closed tabs: {opened.view}, {slept_one.view}")
 
+    # -- a slept tab, and a rebuilt one, give their web process back at once
+    ended = {}
+    for how in ("sleep", "rebuild"):
+        base = web_pids()
+        t = w.open_tab(f"{BASE}/page2.html?end-{how}", select=False)
+        yield ("until", loaded(t), 10)
+        yield ("wait", 500)
+        before = web_pids()
+        # Its process: the one it started. A view can also be given a process
+        # WebKit already had (a prewarmed one); then it is the one that goes.
+        theirs = before - base
+        unshared = not t.shares_process
+        if how == "sleep":
+            t.sleep()
+            yield ("until", lambda t=t: t.view is None, 5)
+        else:
+            t.rebuild_view()
+        t0 = time.time()
+        if theirs:
+            gone = yield ("until", lambda theirs=theirs: not (web_pids() & theirs), 2, 50)
+        else:
+            gone = yield ("until", lambda before=before: before - web_pids(), 2, 50)
+            theirs = sorted(before - web_pids()) or "(none identified)"
+        ended[how] = (unshared, sorted(theirs) if isinstance(theirs, set) else theirs, gone,
+                      round(time.time() - t0, 3))
+        if how == "rebuild":
+            yield ("until", loaded(t), 10)
+    check("sleep_ends_web_process", all(u and ok for u, _p, ok, _t in ended.values()),
+          "; ".join(f"{how}: unshared {u}, its process {p} gone {ok} after {t} s" for how, (u, p, ok, t) in ended.items()))
+
     # -- tabs sharing a web process (an opener and its popup) are slept, put
     # down and rebuilt like any other, never closed
     op, pp = yield from shared_pair(w, "page2.html?popup1", "sleep")
@@ -1293,6 +1348,18 @@ def lifecycle(app):
     check("set_blocking_shared_tab", precondition and stayed and freed and all(rebuilt),
           f"shares a process {precondition}; tabs {n} -> {len(w.tabs)}, opener and popup kept {stayed}; "
           f"their old views: {states}; every tab on the host rebuilt {sum(rebuilt)}/{len(rebuilt)}")
+
+    # -- the popup closes: its opener, alone in its process now, is unshared
+    op, pp = yield from shared_pair(w, "page2.html?popup5", "lone")
+    before = (op.shares_process, pp is not None and pp.shares_process)
+    if pp is not None:
+        w.close_tab(pp)
+    yield ("wait", 300)
+    alive = yield ("js", op, "String(document.title)")
+    check("lone_survivor_unshared", before == (True, True) and not op.shares_process and op.group is None
+          and alive == '"Opener"',
+          f"shared before {before}; after the popup closed: opener shares {op.shares_process}, "
+          f"group {op.group}, page answers {alive}")
 
     # -- closing a window with shared tabs: nothing comes back into close_tab,
     # select or a wake, and no view is made after the tabs are let go
