@@ -275,6 +275,8 @@ class SeekApp(Adw.Application):
     def _float(self, tab):
         """GTK 4 has no keep-above: the video gets a small plain window of its
         own (GNOME's Always on Top keeps it over everything else)."""
+        if self.floating_tab is not None:
+            self.unfloat(bring_back=False)  # one floating video at a time
         view = tab.view
         tab.floating = True
         self.floating_tab = tab
