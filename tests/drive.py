@@ -986,6 +986,9 @@ def lifecycle(app):
         key(w, Gdk.KEY_w, C)
         gc.collect()
         n0 = len(titles)
+        # A tick posted just before the close may still be on its way to the
+        # listener: the 2 s counted start once that has landed.
+        yield ("wait", 300)
         start = yield ("js", a, "String(window.__ticks)")
         for _ in range(20):
             gc.collect()
