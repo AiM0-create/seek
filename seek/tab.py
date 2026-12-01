@@ -46,7 +46,7 @@ class Tab:
         self.loading = False
         self.progress = 0.0
         self.reading = False
-        self.shares_process = False  # an opener or a popup: one web process for both
+        self.group = None  # the tabs whose pages share this tab's web process (opener and popups)
         self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.page.add_css_class("page")
@@ -70,8 +70,14 @@ class Tab:
         """In its window's column, or the page in its Peek: not closed or
         discarded. Deferred work checks this before it makes a view."""
         w = self.window
+        if getattr(w, "closing", False):
+            return False  # its window is going: nothing new for its tabs
         peek = getattr(w, "peek_panel", None)
         return self in w.tabs or (peek is not None and peek.tab is self)
+
+    @property
+    def shares_process(self):
+        return self.group is not None
 
     @property
     def asleep(self):
@@ -101,7 +107,6 @@ class Tab:
         else:
             props["network_session"] = w.profile.session
         view = WebKit.WebView(**props)
-        self.shares_process = related is not None  # a popup runs in its opener's process
         view.set_vexpand(True)
         self._connect(view)
         if self.placeholder:
@@ -111,24 +116,28 @@ class Tab:
         return view
 
     def _connect(self, v):
-        v.connect("notify::uri", self._on_uri)
-        v.connect("notify::title", self._on_title)
-        v.connect("notify::favicon", self._on_favicon)
-        v.connect("notify::estimated-load-progress", self._on_progress)
-        v.connect("notify::is-playing-audio", lambda *_: self.window.update_row(self))
-        v.connect("notify::is-loading", self._on_loading)
-        v.connect("load-changed", self._on_load_changed)
-        v.connect("load-failed", self._on_load_failed)
-        v.connect("load-failed-with-tls-errors", self._on_tls_error)
-        v.connect("decide-policy", self._on_decide_policy)
-        v.connect("create", self._on_create)
-        v.connect("close", lambda *_: self.window.close_tab(self, really=True))
-        v.connect("mouse-target-changed", self._on_hover)
-        v.connect("permission-request", lambda view, req: self.window.on_permission(view, req, self))
-        v.connect("enter-fullscreen", lambda *_: self.window.page_fullscreen(True))
-        v.connect("leave-fullscreen", lambda *_: self.window.page_fullscreen(False))
-        v.connect("web-process-terminated", self._on_crash)
-        v.connect("context-menu", self._on_context_menu)
+        handlers = (
+            ("notify::uri", self._on_uri),
+            ("notify::title", self._on_title),
+            ("notify::favicon", self._on_favicon),
+            ("notify::estimated-load-progress", self._on_progress),
+            ("notify::is-playing-audio", lambda *_: self.window.update_row(self)),
+            ("notify::is-loading", self._on_loading),
+            ("load-changed", self._on_load_changed),
+            ("load-failed", self._on_load_failed),
+            ("load-failed-with-tls-errors", self._on_tls_error),
+            ("decide-policy", self._on_decide_policy),
+            ("create", self._on_create),
+            ("close", self._on_close),
+            ("mouse-target-changed", self._on_hover),
+            ("permission-request", lambda view, req: self.window.on_permission(view, req, self)),
+            ("enter-fullscreen", lambda *_: self.window.page_fullscreen(True)),
+            ("leave-fullscreen", lambda *_: self.window.page_fullscreen(False)),
+            ("web-process-terminated", self._on_crash),
+            ("context-menu", self._on_context_menu),
+        )
+        for signal, handler in handlers:
+            v.connect(signal, handler)
         click = Gtk.GestureClick(button=0)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         # No view as user data: the gesture belongs to the view, and a view
@@ -214,7 +223,7 @@ class Tab:
         self.view = None
         self.loading = False
         self.page.remove(view)
-        self._end_process(view)  # asleep: the process goes back now
+        self._retire(view)
         self.release()
         self._show_placeholder(self.display_title)
         self.window.update_row(self)
@@ -237,17 +246,31 @@ class Tab:
         view.stop_loading()
         if view.get_parent() is self.page:
             self.page.remove(view)
-        self._end_process(view)
+        self._retire(view, closing=True)
 
-    def _end_process(self, view):
-        """End a dropped view's web process now, rather than leave it to exit
-        by itself once the view is freed (a sandboxed process doing that
-        races its D-Bus proxy going away, and complains on stderr). A process
-        shared with a popup or opener is left to the other page; this page
-        is only asked to close."""
-        if self.shares_process:
-            view.try_close()
-        else:
+    def _retire(self, view, closing=False):
+        """A view this tab has just dropped (closed, slept or replaced).
+
+        On its own, a dropped view is freed and its page closed with it; a
+        closed tab's process is also ended at once, as a backstop. A view
+        that shares its process with a popup or opener is different: WebKit
+        keeps a popup's view (and so its page) alive after it is dropped, and
+        ending the process would end the other page too. While another page
+        of the group still lives, the view is disposed, which closes its
+        page and drops its handlers; the last of the group ends the shared
+        process. Nothing here ever closes the tab (no try_close())."""
+        group, self.group = self.group, None
+        if group is not None:
+            group.discard(self)
+            if any(t.view is not None for t in group):
+                # Disposed, the view closes its page and drops its handlers
+                # (as GTK 3's destroy did); the process stays for the others.
+                view.run_dispose()
+                return
+            for t in group:
+                t.group = None  # the process goes: nobody shares it any more
+            view.terminate_web_process()
+        elif closing:
             view.terminate_web_process()
 
     def session_record(self):
@@ -414,7 +437,7 @@ class Tab:
                 state = None
             self.page.remove(old)
             self.view = None
-            self._end_process(old)
+            self._retire(old)
         view = self.make_view(url_for_shield=uri or self.url)
         if state is not None:
             view.restore_session_state(state)
@@ -440,13 +463,23 @@ class Tab:
         tab = w.open_tab(None, after=after, select=True)
         tab.url = uri
         view = tab.make_view(related=v, url_for_shield=uri)
-        self.shares_process = True  # the opener's process is the popup's too
+        # The opener's process is the popup's too.
+        group = self.group if self.group is not None else set()
+        group.update((self, tab))
+        self.group = tab.group = group
         w.select(tab)
         if put_away is not None:
             # Not inside the opener's own "create": just after it.
             GLib.idle_add(lambda: (peek.tab is put_away and peek.close(), False)[1],
                           priority=GLib.PRIORITY_HIGH_IDLE)
         return view
+
+    def _on_close(self, v):
+        # The page closed itself (window.close()). Only this tab's current
+        # view, and only while the tab is open: a dropped or replaced view,
+        # or a tab already on its way out, closes nothing.
+        if v is self.view and self.alive:
+            self.window.close_tab(self, really=True)
 
     def _on_hover(self, v, hit, mods):
         self.window.show_link(hit.get_link_uri() if hit.context_is_link() else None)

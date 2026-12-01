@@ -57,6 +57,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.profile = profile
         self.tabs = []
         self.active = None
+        self.closing = False  # set once close-request is under way
         self.closed = []  # (record, index) for Ctrl+Shift+T
         self.folded = False
         self._shown = False        # a folded column, slid out over the page
@@ -393,7 +394,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             GLib.idle_add(lambda: (tab in self.tabs and self._favicon_for_sleeping(tab), False)[1])
         elif url:
             # Not for a tab closed while the rules were loading.
-            self.app.shield.when_ready(lambda: tab in self.tabs and tab.view is None and tab.load(url))
+            self.app.shield.when_ready(lambda: tab.alive and tab.view is None and tab.load(url))
         if select:
             self.select(tab, column=False)
         return tab
@@ -420,7 +421,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         db.get_favicon(tab.url, None, got)
 
     def select(self, tab, column=True):
-        if tab not in self.tabs:
+        if self.closing or tab not in self.tabs:
             return
         prev = self.active
         self.active = tab
@@ -430,7 +431,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.update_row(prev)
         self.app.load_queue.shown(id(tab))
         if tab.asleep and (tab.state or tab.url):
-            self.app.shield.when_ready(lambda: tab in self.tabs and tab.wake())
+            self.app.shield.when_ready(lambda: tab.alive and tab.wake())
         self.stack.set_visible_child(tab.page)
         if column:
             self.column.select(tab)
@@ -444,6 +445,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.app.save_soon()
 
     def close_tab(self, tab, really=False):
+        if self.closing:
+            return  # the window is going: its tabs are let go, not closed one by one
         if tab is self.peek_panel.tab:
             self.peek_panel.close()  # a page in the peek closed itself
             return
@@ -711,7 +714,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     def set_blocking(self, host, on):
         self.app.shield.set_allowed(host, not on)
         for w in self.app.windows:
-            for t in w.tabs:
+            for t in list(w.tabs):  # a copy: nothing may shift under the loop
                 if t.view and host_of(t.url) == host:
                     t.rebuild_view()
         self.tab_changed(self.active)
@@ -975,6 +978,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         return False
 
     def _on_close_request(self, *_):
+        self.closing = True  # nothing re-enters close_tab, select or a wake from here
         self._stop_grace()
         self.peek_panel.close(animate=False)
         if self._toast_timer:
