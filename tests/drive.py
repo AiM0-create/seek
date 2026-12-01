@@ -954,6 +954,16 @@ def web_pids():
     return {p for p in pids if mine(p)}
 
 
+def rss_mb(pid):
+    try:
+        for line in open(f"/proc/{pid}/status"):
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return 0
+
+
 def shared_pair(w, to="page2.html", tag=""):
     """A real opener and popup: a tab clicks a target=_blank link and WebKit
     opens the popup in the opener's web process. Returns (opener, popup)."""
@@ -1256,17 +1266,17 @@ def lifecycle(app):
           and opened not in w.tabs and slept_one not in w.tabs,
           f"{waiting} waiting; views made for the closed tabs: {opened.view}, {slept_one.view}")
 
-    # -- a slept tab, and a rebuilt one, give their web process back at once
+    # -- a slept tab, and a rebuilt one, give their web process back at once.
+    # The tab's page holds 160 MB, which picks its process out from the
+    # others it may come with (WebKit prewarms a spare one now and then).
     ended = {}
     for how in ("sleep", "rebuild"):
         base = web_pids()
-        t = w.open_tab(f"{BASE}/page2.html?end-{how}", select=False)
-        yield ("until", loaded(t), 10)
+        t = w.open_tab(f"{BASE}/heavy.html?{how}", select=False)
+        yield ("until", lambda t=t: loaded(t)() and t.title == "Heavy 1", 10)
         yield ("wait", 500)
-        before = web_pids()
-        # Its process: the one it started. A view can also be given a process
-        # WebKit already had (a prewarmed one); then it is the one that goes.
-        theirs = before - base
+        rss = {p: rss_mb(p) for p in web_pids() - base}
+        theirs = {p for p, mb in rss.items() if mb >= 150}
         unshared = not t.shares_process
         if how == "sleep":
             t.sleep()
@@ -1274,17 +1284,14 @@ def lifecycle(app):
         else:
             t.rebuild_view()
         t0 = time.time()
-        if theirs:
-            gone = yield ("until", lambda theirs=theirs: not (web_pids() & theirs), 2, 50)
-        else:
-            gone = yield ("until", lambda before=before: before - web_pids(), 2, 50)
-            theirs = sorted(before - web_pids()) or "(none identified)"
-        ended[how] = (unshared, sorted(theirs) if isinstance(theirs, set) else theirs, gone,
-                      round(time.time() - t0, 3))
+        gone = yield ("until", lambda theirs=theirs: not (web_pids() & theirs), 2, 50)
+        ended[how] = (unshared, rss, len(theirs) == 1 and gone, round(time.time() - t0, 3))
         if how == "rebuild":
             yield ("until", loaded(t), 10)
-    check("sleep_ends_web_process", all(u and ok for u, _p, ok, _t in ended.values()),
-          "; ".join(f"{how}: unshared {u}, its process {p} gone {ok} after {t} s" for how, (u, p, ok, t) in ended.items()))
+            w.close_tab(t)
+    check("sleep_ends_web_process", all(u and ok for u, _r, ok, _t in ended.values()),
+          "; ".join(f"{how}: unshared {u}, new web processes (pid: MB) {r}, the 160 MB one gone {ok} after {t} s"
+                    for how, (u, r, ok, t) in ended.items()))
 
     # -- tabs sharing a web process (an opener and its popup) are slept, put
     # down and rebuilt like any other, never closed
