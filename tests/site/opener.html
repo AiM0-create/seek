@@ -1,0 +1,4 @@
+<!doctype html><html><head><title>Opener</title></head><body><h1>Opener</h1>
+<p><a id="link" target="_blank">open the page named by ?to= in a new window</a></p>
+<script>document.getElementById("link").href = new URLSearchParams(location.search).get("to") || "page2.html";</script>
+</body></html>

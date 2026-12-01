@@ -56,7 +56,15 @@ phase() {  # phase NAME TIMEOUT BACKEND -- runs drive.py NAME on $PROFILE
   echo "== $name ($backend)"
   GDK_BACKEND="$backend" SEEK_PROFILE="$PROFILE" timeout "$limit" python3 "$HERE/drive.py" "$name" "$PORT" \
     2> "$LOG/$name.err" | tee "$LOG/$name.out" | grep -vE '^SHOT '
+  local code=${PIPESTATUS[0]}  # drive.py's own exit code, not the pipe's last command
   grep -q ' passed$' "$LOG/$name.out" || echo "FAIL $name phase did not finish" | tee -a "$LOG/$name.out"
+  # A failed check exits 1 (and is listed already); anything else is a crash,
+  # a kill or the timeout, even after the summary was printed.
+  if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+    echo "FAIL $name phase exited with code $code" | tee -a "$LOG/$name.out"
+  elif [ "$code" -eq 1 ] && ! grep -q '^FAIL ' "$LOG/$name.out"; then
+    echo "FAIL $name phase exited with code 1 and no failed check" | tee -a "$LOG/$name.out"
+  fi
 }
 
 echo "== unit"
@@ -85,6 +93,9 @@ phase frames 180 wayland
 echo "== launch (wayland)"
 sleep 3  # let the last phase's web processes go before timing a cold start
 GDK_BACKEND=wayland python3 "$HERE/drive.py" launch "$PORT" | tee "$LOG/launch.out"
+code=${PIPESTATUS[0]}
+if [ "$code" -ne 0 ] && ! grep -q '^FAIL ' "$LOG/launch.out"; then
+  echo "FAIL launch phase exited with code $code" | tee -a "$LOG/launch.out"; fi
 echo "== stderr"
 python3 "$HERE/drive.py" stderr "$LOG"/*.err | tee "$LOG/stderr.out"
 

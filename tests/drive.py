@@ -52,6 +52,8 @@ def summary():
 # -- stderr hygiene (no GTK needed) ------------------------------------------------
 
 BAD = re.compile(r"\b(Gtk|Gdk|Gsk|Adw|GLib|GLib-GIO|GLib-GObject|Pango|GdkPixbuf)-(CRITICAL|WARNING)\b")
+# glibc and the kernel on a process that crashed or aborted, at exit or before.
+CRASH = re.compile(r"corrupted|double free|free\(\): invalid|malloc\(\)|Aborted|Segmentation fault|core dumped")
 IGNORED = re.compile(
     r"gst-plugins|GStreamer|gstreamer|WebVTT encoder|missing plugin|plugin.*(not|isn't) (installed|available)",
     re.I)
@@ -76,7 +78,7 @@ def stderr_phase(files):
                 continue
             if SANDBOX_EXIT.match(line.strip()):
                 ignored.append(f"{name}: {line.strip()}")
-            elif BAD.search(line) or line.startswith("Traceback"):
+            elif BAD.search(line) or CRASH.search(line) or line.startswith("Traceback"):
                 bad.append(f"{name}: {line.strip()}")
             elif IGNORED.search(line):
                 ignored.append(f"{name}: {line.strip()}")
@@ -89,7 +91,7 @@ def stderr_phase(files):
     for line in bad:
         info("bad: " + line)
     check("stderr_clean", not bad,
-          f"{len(bad)} GTK/GLib warnings, {len(ignored)} ignored (plugin notices, sandboxed web process exits), "
+          f"{len(bad)} GTK/GLib warnings or crash lines, {len(ignored)} ignored (plugin notices, sandboxed web process exits), "
           f"{len(other)} other lines, in {len(files)} files")
     return summary()
 
@@ -161,6 +163,9 @@ def _time_launches(port, make_profile, runs, label):
         shutil.rmtree(prof, ignore_errors=True)
         if mapped is None:
             info(f"{label} run {i}: no map seen (exit {p.returncode})")
+            continue
+        if p.returncode != 0:
+            info(f"{label} run {i}: exited with code {p.returncode}")
             continue
         times.append(mapped - t0)
         info(f"{label} run {i}: {mapped - t0:.3f} s to map")
@@ -924,6 +929,19 @@ class BlankLinkDecision:
         self.ignored = True
 
 
+def shared_pair(w, to="page2.html", tag=""):
+    """A real opener and popup: a tab clicks a target=_blank link and WebKit
+    opens the popup in the opener's web process. Returns (opener, popup)."""
+    op = w.open_tab(f"{BASE}/opener.html?to={to}&{tag}", select=True)
+    yield ("until", loaded(op, "opener"), 10)
+    before = list(w.tabs)
+    yield ("js", op, "document.getElementById('link').click(); 1")
+    new = lambda: [t for t in w.tabs if t not in before]  # noqa: E731
+    yield ("until", lambda: new() and loaded(new()[0], to.split("?")[0])(), 10)
+    got = new()
+    return op, (got[0] if got else None)
+
+
 def lifecycle(app):
     w = app.new_window()
     w.field.close()
@@ -956,28 +974,46 @@ def lifecycle(app):
     check("views_are_freed", ok and woke and t1 not in w.tabs and not peek.is_open(),
           f"finalized / wrapper gone: {states}; slept tab wakes at {t2.url} with back history {woke}")
 
-    # -- closed_page_stops: a page ticking every 50 ms, then Ctrl+W
+    # -- closed_page_stops: a page ticking every 50 ms, then Ctrl+W; once
+    # on its own, once as a popup sharing its opener's web process (which
+    # is not ended on close: only freeing the view can stop that page)
+    def ticks_after_close(tab):
+        titles = []
+        tab.view.connect("notify::title", lambda *_: titles.append(1))
+        box = watch_view(tab.view)
+        yield ("wait", 600)
+        heard = yield ("js", a, "String(window.__ticks)")
+        key(w, Gdk.KEY_w, C)
+        gc.collect()
+        n0 = len(titles)
+        start = yield ("js", a, "String(window.__ticks)")
+        for _ in range(20):
+            gc.collect()
+            yield ("wait", 100)
+        end = yield ("js", a, "String(window.__ticks)")
+        try:
+            heard, start, end = int(heard.strip('"')), int(start.strip('"')), int(end.strip('"'))
+        except ValueError:
+            heard = start = end = None
+        ok = bool(heard and heard > 3 and start == end and len(titles) == n0 and tab not in w.tabs
+                  and box["gone"])
+        return ok, (f"ticks heard before the close {heard}; over the 2 s after it "
+                    f"{None if end is None else end - start}; title changes after it {len(titles) - n0}; "
+                    f"view disposed (GObject weak ref) {box['gone']}")
+
     t3 = w.open_tab(f"{BASE}/tick.html", select=True)
     yield ("until", lambda: loaded(t3)() and t3.title.startswith("tick "), 10)
-    titles = []
-    t3.view.connect("notify::title", lambda *_: titles.append(1))
-    yield ("wait", 600)
-    heard = yield ("js", a, "String(window.__ticks)")
-    key(w, Gdk.KEY_w, C)
-    gc.collect()
-    n0 = len(titles)
-    start = yield ("js", a, "String(window.__ticks)")
-    for _ in range(20):
-        gc.collect()
-        yield ("wait", 100)
-    end = yield ("js", a, "String(window.__ticks)")
-    try:
-        heard, start, end = int(heard.strip('"')), int(start.strip('"')), int(end.strip('"'))
-    except ValueError:
-        heard = start = end = None
-    check("closed_page_stops", heard and heard > 3 and start == end and len(titles) == n0,
-          f"ticks heard by another tab before the close {heard}; over the 2 s after it {None if end is None else end - start}; "
-          f"title changes after it {len(titles) - n0}")
+    alone, alone_detail = yield from ticks_after_close(t3)
+    op, pp = yield from shared_pair(w, "tick.html", "ticks")
+    yield ("until", lambda: pp is not None and pp.title.startswith("tick "), 10)
+    shared = bool(pp and op.shares_process and pp.shares_process)
+    if pp is not None:
+        popup, popup_detail = yield from ticks_after_close(pp)
+    else:
+        popup, popup_detail = False, "no popup opened"
+    check("closed_page_stops", alone and shared and popup and op in w.tabs,
+          f"alone: {alone_detail}. Popup sharing its opener's process ({shared}): {popup_detail}; "
+          f"opener kept {op in w.tabs}")
 
     # -- the field, toast and find bar stack above a Peek; keys act on the Peek
     order = overlay_children(w.card)
@@ -1192,6 +1228,103 @@ def lifecycle(app):
           and opened not in w.tabs and slept_one not in w.tabs,
           f"{waiting} waiting; views made for the closed tabs: {opened.view}, {slept_one.view}")
 
+    # -- tabs sharing a web process (an opener and its popup) are slept, put
+    # down and rebuilt like any other, never closed
+    op, pp = yield from shared_pair(w, "page2.html?popup1", "sleep")
+    pair = [op, pp] if pp is not None else [op]
+    for t, more in zip(pair, ("opener2", "popup2")):  # one more history entry each
+        t.view.load_uri(f"{BASE}/page2.html?{more}")
+        yield ("until", loaded(t, more), 10)
+    precondition = pp is not None and op.shares_process and pp.shares_process
+    w.select(a)
+    for t in pair:
+        t.sleep()
+    yield ("until", lambda: all(t.view is None for t in pair), 5)
+    yield ("wait", 300)
+    kept = all(t in w.tabs for t in pair)
+    asleep = all(t.view is None for t in pair)
+    woke = []
+    for t in pair:
+        w.select(t)
+        yield ("until", lambda t=t: loaded(t)() and t.view.can_go_back(), 10)
+        woke.append(bool(t.view and t.view.can_go_back() and t in w.tabs))
+    check("shared_tab_sleeps_not_closes", precondition and kept and asleep and all(woke) and len(woke) == 2,
+          f"opener and popup share a process {precondition}; after sleep both in the column {kept}, "
+          f"asleep {asleep}; woke with back history {woke} at {[t.url for t in pair]}")
+
+    op, pp = yield from shared_pair(w, "page2.html?popup2", "pin")
+    precondition = pp is not None and op.shares_process
+    w.toggle_pin(op)
+    w.select(op)
+    key(w, Gdk.KEY_w, C)  # a pin is put down, not closed
+    yield ("wait", 500)
+    check("shared_pin_put_down", precondition and op in w.tabs and op.pinned and op.view is None
+          and (pp is None or pp in w.tabs),
+          f"shares a process {precondition}; after Ctrl+W: in the column {op in w.tabs}, pinned {op.pinned}, "
+          f"view {op.view}; its popup kept {pp in w.tabs}")
+
+    op, pp = yield from shared_pair(w, "page2.html?popup3", "block")
+    precondition = pp is not None and op.shares_process and pp.shares_process
+    on_host = [t for t in w.tabs if t.view is not None and "127.0.0.1" in t.url]
+    old_views = {t: weakref.ref(t.view) for t in on_host}  # weak: the check needs them gone
+    ended = set()
+    for t in on_host:  # noted by id: a strong ref here would keep the view
+        t.view.connect("web-process-terminated", lambda v, _r, i=id(t): ended.add(i))
+    boxes = [watch_view(t.view) for t in (op, pp) if t is not None and t.view is not None]
+    n = len(w.tabs)
+    w.set_blocking("127.0.0.1", False)
+    yield ("until", lambda: all(loaded(t)() for t in on_host if t in w.tabs), 10)
+    yield from collected(boxes, timeout=2.0)
+    # No orphan page: each old view of the pair is freed, blanked (cut off
+    # from its tab, its page stopped) or had its web process ended.
+    leftover = {t: old_views[t]() for t in (op, pp) if t is not None}
+    states = {("opener" if t is op else "popup"): ("freed" if v is None else "ended" if id(t) in ended
+              else v.get_uri() or "") for t, v in leftover.items()}
+    del leftover
+    freed = all(x in ("freed", "ended", "about:blank") for x in states.values())
+    stayed = op in w.tabs and pp in w.tabs and len(w.tabs) == n
+    rebuilt = [t.view is not None and t.view is not old_views[t]() and t.view.get_parent() is t.page for t in on_host]
+    w.set_blocking("127.0.0.1", True)
+    yield ("until", lambda: all(loaded(t)() for t in on_host if t in w.tabs), 10)
+    del old_views
+    check("set_blocking_shared_tab", precondition and stayed and freed and all(rebuilt),
+          f"shares a process {precondition}; tabs {n} -> {len(w.tabs)}, opener and popup kept {stayed}; "
+          f"their old views: {states}; every tab on the host rebuilt {sum(rebuilt)}/{len(rebuilt)}")
+
+    # -- closing a window with shared tabs: nothing comes back into close_tab,
+    # select or a wake, and no view is made after the tabs are let go
+    w2 = app.new_window()
+    w2.field.close()
+    op2, pp2 = yield from shared_pair(w2, "page2.html?popup4", "winclose")
+    lazy = w2.open_tab(f"{BASE}/page2.html?lazy", select=False, lazy=True)
+    precondition = pp2 is not None and op2.shares_process and pp2.shares_process
+    calls = []
+    for name in ("close_tab", "select"):
+        real = getattr(w2, name)
+        setattr(w2, name, lambda *a, real=real, name=name, **k: (calls.append(name), real(*a, **k))[1])
+    made = []
+    for t in list(w2.tabs):
+        real = t.make_view
+        t.make_view = lambda *a, real=real, t=t, **k: (made.append(t.url), real(*a, **k))[1]
+    sh = app.shield
+    sh.ready = False
+    try:
+        spy_select = w2.__dict__.pop("select")  # the class's own select, to queue the lazy tab's wake
+        w2.select(lazy)
+        w2.select = spy_select
+        calls.clear()
+        queued = len(sh._waiting)
+        w2.close()
+    finally:
+        sh._set_ready()
+    yield ("wait", 1500)
+    views = [t.view for t in (op2, pp2, lazy) if t is not None]
+    check("window_close_no_reentry", precondition and queued >= 1 and not calls and not made
+          and all(v is None for v in views) and w2 not in app.windows,
+          f"shares a process {precondition}; {queued} queued waiting for the rules; calls after close: {calls}; "
+          f"views made after: {made}; views left {[v is not None for v in views]}")
+    del w2, views
+
     w.close()
     yield ("wait", 500)
 
@@ -1351,4 +1484,6 @@ class Test(A.SeekApp):
 
 app = Test()
 app.run([sys.argv[0]])
+if os.environ.get("SEEK_TEST_ABORT") == PHASE:
+    os.abort()  # test-only: proves tests/run.sh fails a phase that crashes after its summary
 sys.exit(app.code)
