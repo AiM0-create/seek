@@ -246,31 +246,35 @@ class Tab:
         view.stop_loading()
         if view.get_parent() is self.page:
             self.page.remove(view)
-        self._retire(view, closing=True)
+        self._retire(view)
 
-    def _retire(self, view, closing=False):
+    def _retire(self, view):
         """A view this tab has just dropped (closed, slept or replaced).
 
-        On its own, a dropped view is freed and its page closed with it; a
-        closed tab's process is also ended at once, as a backstop. A view
+        A view with its own process has that process ended at once. A view
         that shares its process with a popup or opener is different: WebKit
         keeps a popup's view (and so its page) alive after it is dropped, and
         ending the process would end the other page too. While another page
         of the group still lives, the view is disposed, which closes its
-        page and drops its handlers; the last of the group ends the shared
-        process. Nothing here ever closes the tab (no try_close())."""
+        page and drops its handlers; otherwise the process is ended. Nothing
+        here ever closes the tab (no try_close())."""
         group, self.group = self.group, None
+        others = []
         if group is not None:
             group.discard(self)
-            if any(t.view is not None for t in group):
-                # Disposed, the view closes its page and drops its handlers
-                # (as GTK 3's destroy did); the process stays for the others.
-                view.run_dispose()
-                return
-            for t in group:
-                t.group = None  # the process goes: nobody shares it any more
-            view.terminate_web_process()
-        elif closing:
+            others = [t for t in group if t.view is not None]
+            if len(group) <= 1:
+                for t in group:
+                    t.group = None  # a lone survivor shares its process with nobody now
+        if others:
+            # Disposed, the view closes its page and drops its handlers (as
+            # GTK 3's destroy did); the process stays for the other page.
+            view.run_dispose()
+        else:
+            # Its own process, closed, slept or replaced alike: ended now, so
+            # a slept tab really gives its memory back (WebKit would keep the
+            # process cached). Ending a dropped view's process can't come
+            # back into this tab.
             view.terminate_web_process()
 
     def session_record(self):
