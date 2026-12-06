@@ -1464,11 +1464,20 @@ def frames(app):
     walls = {k: [] for k in out}
     per = {k: [] for k in out}
 
+    # The compositor stops a window it hides (covered, on another workspace)
+    # from painting, and says so: such a run has no frames to measure.
+    hidden = {k: 0 for k in out}
+
+    def suspended():
+        surface = w.get_surface()
+        return bool(surface is not None and surface.get_state() & Gdk.ToplevelState.SUSPENDED)
+
     def take(kind):
         g, wg = log.stop(), log.wall_gaps()
         out[kind] += g
         walls[kind] += wg
         per[kind].append([round(x, 1) for x in g])
+        hidden[kind] += suspended()
 
     timeouts = []
 
@@ -1513,6 +1522,7 @@ def frames(app):
             yield ("wait", 200)
             yield from wait_done("fold-in", lambda: bool(slid_in))
             g, wg = slid_in[0] if slid_in else ([], [])
+            hidden["fold-in"] += suspended()
             out["fold-in"] += g
             walls["fold-in"] += wg
             per["fold-in"].append([round(x, 1) for x in g])
@@ -1526,6 +1536,9 @@ def frames(app):
         info(f"frames {kind}: {len(g)} gaps, p95 {p95(g):.1f} ms, longest {max(g, default=0):.1f} ms; "
              f"wall clock at after-paint: p95 {p95(walls[kind]):.1f}, longest {max(walls[kind], default=0):.1f}")
         info(f"  per run: {per[kind]}")
+    if any(hidden.values()):
+        info(f"the compositor had the window hidden (suspended) at the end of {hidden} runs: "
+             "those painted no frames, or few")
     glide = out["glide"]
     fold = out["fold-out"] + out["fold-in"]
     # Enough frames in every run: a glide (~0.5 s) paints about 27, a fold
