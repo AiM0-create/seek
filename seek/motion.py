@@ -21,21 +21,26 @@ SPRINGS = {
 QUICK_MS = 140
 LIGHT_MS = 160
 
-# Seek counts as busy while an animation runs and for this long after the
-# last one ends: work that would hold up the main loop (handing new filter
-# rules to WebKit) waits for a quiet moment instead of dropping frames.
+# Work that holds up the main loop (handing new filter rules to WebKit)
+# waits for a quiet moment instead of dropping frames: busy() is true while
+# a Seek animation runs and for QUIET_S after the last one ends.
 QUIET_S = 1.5
-_busy_until = 0.0  # time.monotonic() when the last animation started ends, plus QUIET_S
+_ends = 0.0  # time.monotonic() when the last animation started is due to end
+
+
+def idle_for():
+    """Seconds since the last animation ended; 0 while one runs."""
+    return max(0.0, time.monotonic() - _ends)
 
 
 def busy():
     """Whether an animation is running, or one ended less than QUIET_S ago."""
-    return time.monotonic() < _busy_until
+    return idle_for() < QUIET_S
 
 
 def _note(ms):
-    global _busy_until
-    _busy_until = max(_busy_until, time.monotonic() + min(ms, 5000) / 1000.0 + QUIET_S)
+    global _ends
+    _ends = max(_ends, time.monotonic() + min(ms, 5000) / 1000.0)
 
 
 def stiffness(response):

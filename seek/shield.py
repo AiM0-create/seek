@@ -54,7 +54,12 @@ LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
-QUIET_POLL_MS = 250  # how often new rules look for a quiet moment to go to WebKit
+# WebKit reads a list on the main loop (half a second or more for the ads
+# list) and then compiles it on a thread for several seconds more: a list
+# goes to WebKit only after this long without an animation, and the compiled
+# list goes into the pages only between animations.
+HAND_OFF_IDLE_S = 10.0
+QUIET_POLL_MS = 250  # how often they look for that moment
 
 
 def filter_id(group):
@@ -238,11 +243,12 @@ class Shield:
         pending = list(outputs.items())
         total = sum(n for _, n in outputs.values())
 
+        def later(fn):
+            GLib.timeout_add(QUIET_POLL_MS, lambda: (fn(), False)[1])
+
         def next_one():
-            if pending and motion.busy():
-                # WebKit reads the rules on the main loop (most of a second
-                # for the ads list): not in the middle of an animation.
-                GLib.timeout_add(QUIET_POLL_MS, lambda: (next_one(), False)[1])
+            if pending and motion.idle_for() < HAND_OFF_IDLE_S:
+                later(next_one)
                 return
             if not pending:
                 self._apply()
@@ -254,11 +260,21 @@ class Shield:
 
             def done(store, result):
                 try:
-                    self.filters[group] = store.save_finish(result)
-                    self._apply()
+                    flt = store.save_finish(result)
                 except GLib.Error as e:
                     print(f"seek: WebKit refused the {group} rules: {e.message}")
-                next_one()
+                    flt = None
+
+                def put_in():
+                    if motion.busy():
+                        later(put_in)
+                        return
+                    if flt is not None:
+                        self.filters[group] = flt
+                        self._apply()
+                    next_one()
+
+                put_in()
 
             self.store.save(filter_id(group), GLib.Bytes.new(path.read_bytes()), None, done)
 
