@@ -32,6 +32,7 @@ class _Win:
     """Stands in for BrowserWindow (which needs a display) as `self`."""
     _toast_timer = None
     _dark_handler = None
+    _site_card = None  # never opened
     active = None
 
     class peek_panel:
@@ -50,6 +51,8 @@ class _Win:
         pass
 
     _let_go_of_tabs = BrowserWindow._let_go_of_tabs
+    site_card_open = BrowserWindow.site_card_open
+    close_site_card = BrowserWindow.close_site_card
 
 
 class CloseReleasesSlots(unittest.TestCase):
