@@ -163,6 +163,11 @@ class Shield:
         if self._stale() or len(self.filters) < len(GROUPS):
             self.refresh()
 
+    def rule_count(self):
+        """How many rules the lists last compiled to ("164,327"), or None."""
+        count = self._rule_count()
+        return count if self.filters and count[:1].isdigit() else None
+
     def _rule_count(self):
         try:
             return f"{int(STAMP.read_text().split()[1]):,}"

@@ -343,6 +343,7 @@ class Tab:
                 return
         if event == WebKit.LoadEvent.COMMITTED:
             self.reading = False
+            self.apply_zoom(v)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
             if not self.window.profile.private:
@@ -352,6 +353,16 @@ class Tab:
                 self.scroll = None
                 self.run(f"__seek.scrollTo({x},{y})")
             self.window.app.save_soon()
+
+    def apply_zoom(self, view=None):
+        """The zoom remembered for the site the page is on (zoom.json)."""
+        view = view or self.view
+        w = self.window
+        if view is None or w is None:
+            return
+        z = w.profile.zoom.get(host_of(view.get_uri() or self.url))
+        if abs(view.get_zoom_level() - z) > 1e-3:
+            view.set_zoom_level(z)
 
     def _on_load_failed(self, v, event, uri, error):
         self.release()

@@ -97,6 +97,46 @@
   }
   function stopPicker() { if (picker) { picker(); picker = null; post({ type: "picker-done" }); } }
 
+  // The site card's list of hidden things: the picker's own hiding (a
+  // style on the element) taken off, so that only the remembered rule
+  // hides it, and an outline drawn round it while Seek lets it show.
+  const findAll = (sel) => { try { return [...document.querySelectorAll(sel)]; } catch (e) { return []; } };
+  function unhide(sel) {
+    for (const el of findAll(sel)) {
+      if (el.style.getPropertyValue("display") === "none") el.style.removeProperty("display");
+    }
+    return true;
+  }
+  let outlined = null;
+  function outline(sel) {
+    if (outlined) { outlined.remove(); outlined = null; }
+    if (!sel) return false;
+    const els = findAll(sel);
+    if (!els.length) return false;
+    unhide(sel);
+    const layer = document.createElement("div");
+    layer.setAttribute("data-seek-outline", "");
+    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
+    document.documentElement.append(layer);
+    outlined = layer;
+    // Redrawn each frame: the element comes back once Seek lifts its rule,
+    // a moment after this, and the page can move under the pointer.
+    const draw = () => {
+      if (outlined !== layer) return;
+      layer.replaceChildren();
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height) continue;
+        const box = document.createElement("div");
+        box.style.cssText = `position:fixed;left:${r.left - 2}px;top:${r.top - 2}px;width:${r.width}px;height:${r.height}px;border:2px solid #e5484d;background:rgba(229,72,77,.12);border-radius:3px`;
+        layer.append(box);
+      }
+      requestAnimationFrame(draw);
+    };
+    draw();
+    return true;
+  }
+
   // ---- Reading mode ----------------------------------------------------------
   // The article is the part of the page carrying the most prose, punished for
   // every link in it: navigation, related-article rails and comment threads
@@ -199,6 +239,8 @@
   window.__seek = {
     picker: startPicker,
     stopPicker,
+    outline,
+    unhide,
     reader,
     float,
     hasVideo: () => !!bestVideo(),

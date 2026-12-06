@@ -86,6 +86,44 @@ def web_settings():
     return ws
 
 
+PERMISSION_KINDS = ("camera", "microphone", "location", "notifications")
+
+
+class SitePermissions:
+    """What each site was allowed or refused, for as long as Seek runs.
+
+    Asked once, a site isn't asked again until its answer is forgotten (the
+    site card's Forget)."""
+
+    def __init__(self):
+        self._given = {}  # host -> {kind: bool}
+
+    def of(self, host):
+        """[(kind, allowed)] for `host`, in PERMISSION_KINDS order."""
+        given = self._given.get(host or "", {})
+        return [(k, given[k]) for k in PERMISSION_KINDS if k in given]
+
+    def set(self, host, kind, allowed):
+        if host and kind in PERMISSION_KINDS:
+            self._given.setdefault(host, {})[kind] = bool(allowed)
+
+    def forget(self, host, kind):
+        given = self._given.get(host or "")
+        if given is not None:
+            given.pop(kind, None)
+            if not given:
+                del self._given[host]
+
+    def answer(self, host, kinds):
+        """True or False when every kind asked has the same stored answer;
+        None when any of them still has to be asked."""
+        given = self._given.get(host or "", {})
+        answers = {given.get(k) for k in kinds}
+        if not kinds or None in answers or len(answers) != 1:
+            return None
+        return answers.pop()
+
+
 class Profile:
     """A network session and what goes with it. The session is made the
     first time something asks for it: making it starts WebKit's networking,
@@ -95,6 +133,9 @@ class Profile:
         self.app = app
         self.private = private
         self._session = None
+        self.permissions = SitePermissions()
+        # A private window's zooms go with it; the others' are kept in zoom.json.
+        self.zoom = storage.ZoomStore(None if private else storage.ZOOM_FILE)
 
     @property
     def session(self):
@@ -158,12 +199,16 @@ class Content:
     def for_host(self, host):
         return self.plain if self.app.shield.is_allowed(host) else self.blocking
 
-    def apply_hidden(self, hidden):
+    def apply_hidden(self, hidden, reveal=None):
+        """Every remembered selector as a user style sheet; `reveal`, a
+        (host, selector), is left out (the site card shows it on hover)."""
         for ucm in (self.blocking, self.plain):
             ucm.remove_all_style_sheets()
             for host, selectors in hidden.items():
                 allow = [f"*://{host}/*", f"*://*.{host}/*"]
                 for sel in selectors:
+                    if reveal == (host, sel):
+                        continue
                     ucm.add_style_sheet(
                         WebKit.UserStyleSheet.new(
                             f"{sel} {{ display: none !important; }}",

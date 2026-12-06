@@ -245,23 +245,41 @@ class SeekApp(Adw.Application):
         elif msg.get("type") == "picker-done":
             self.picking = None
 
-    def unhide(self, host):
-        self.hidden.pop(host, None)
+    def unhide(self, host, selector=None):
+        """Bring back what was hidden on `host`: one selector, or all of them.
+        Open pages show it again at once, without a reload."""
+        selectors = self.hidden.get(host, [])
+        gone = [s for s in selectors if selector is None or s == selector]
+        if not gone:
+            return
+        left = [s for s in selectors if s not in gone]
+        if left:
+            self.hidden[host] = left
+        else:
+            self.hidden.pop(host, None)
         storage.write_json(storage.HIDDEN_FILE, self.hidden)
         self.content.apply_hidden(self.hidden)
+        script = ";".join(f"__seek.unhide({json.dumps(s)})" for s in gone)
+        for t in self.tabs_on(host):
+            t.run(script)
+
+    def tabs_on(self, host):
+        """Every open tab with a page on `host` or under it, Peeks included."""
         for w in self.windows:
-            for t in w.tabs:
-                if t.view and host_of(t.url) == host:
-                    t.view.reload()
+            peek = w.peek_panel.tab
+            for t in list(w.tabs) + ([peek] if peek is not None else []):
+                h = host_of(t.url)
+                if t.view is not None and host and (h == host or h.endswith("." + host)):
+                    yield t
 
     # -- floating video ---------------------------------------------------------------
 
-    def toggle_float(self):
+    def toggle_float(self, tab=None):
         if self.floating_tab:
             self.unfloat()
             return
-        w = self._front_window()
-        tab = w and w.active
+        w = tab.window if tab is not None else self._front_window()
+        tab = tab or (w and w.active)
         if not tab or not tab.view:
             return
 
