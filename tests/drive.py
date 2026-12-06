@@ -3,6 +3,7 @@
 usage: drive.py PHASE PORT
   first    every feature, from a fresh profile, then the layout, motion and lifecycle checks
   lifecycle  just the lifecycle checks (views freed, Peek on top, floating video, dialogs)
+  sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
   frames   frame gaps during selection glides and fold slides
@@ -228,7 +229,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Adw, Gdk, GLib, Gtk, WebKit  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -594,6 +595,7 @@ def first(app):
     # The new layout and motion checks, in a second ordinary window.
     yield from layout_and_motion(app)
     yield from lifecycle(app)
+    yield from site_card(app)
 
     # Private window keeps nothing.
     pw = app.new_window(private=True)
@@ -1522,6 +1524,332 @@ def lifecycle(app):
     yield ("wait", 500)
 
 
+# -- the site card ------------------------------------------------------------------
+
+def card_shot(w, card, name):
+    """The window with the open site card over it, where it is on screen."""
+    path = os.path.join(SHOTS, name + ".png")
+    snap = Gtk.Snapshot()
+    Gtk.WidgetPaintable.new(w).snapshot(snap, w.get_width(), w.get_height())
+    surf = card.get_surface()
+    wx, wy = w.get_surface_transform()
+    cx, cy = card.get_surface_transform()
+    snap.save()
+    snap.translate(Graphene.Point().init(surf.get_position_x() + cx - wx, surf.get_position_y() + cy - wy))
+    Gtk.WidgetPaintable.new(card).snapshot(snap, card.get_width(), card.get_height())
+    snap.restore()
+    node = snap.to_node()
+    tex = w.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w.get_width(), w.get_height()))
+    tex.save_to_png(path)
+    print("SHOT " + path, flush=True)
+    return path
+
+
+def menu_labels(model):
+    out = []
+    for i in range(model.get_n_items()):
+        section = model.get_item_link(i, "section")
+        for j in range(section.get_n_items() if section is not None else 0):
+            v = section.get_item_attribute_value(j, "label", None)
+            out.append(v.get_string() if v is not None else None)
+    return out
+
+
+def sitecard_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    yield ("until", lambda: app.shield.status.startswith("On"), 240)
+    info(f"filter lists: {app.shield.status}")
+    yield from site_card(app)
+
+
+def site_card(app):
+    style = Adw.StyleManager.get_default()
+    style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    w = app.new_window()
+    w.set_default_size(1280, 820)
+    w.field.close()
+    col = w.column
+    a = w.open_tab(f"{BASE}/article.html?card", select=True)
+    b = w.open_tab(f"{BASE}/page2.html?card", select=False)
+    yield ("until", lambda: loaded(a)() and loaded(b)(), 15)
+    yield ("wait", 600)
+    lazy = w._site_card is None
+
+    def is_open(tab=None):
+        c = w._site_card
+        return bool(c is not None and c.is_open() and c.get_mapped() and (tab is None or c.tab is tab))
+
+    # -- site_card_opens: the four ways, and the three ways it goes
+    ways, goes = {}, {}
+    col.site_button.emit("clicked")  # 1. the site at the column's foot
+    yield ("until", lambda: is_open(a), 3)
+    ways["foot"] = is_open(a)
+    key(w, Gdk.KEY_Escape)
+    goes["esc"] = not is_open()
+    sbin = col._slots[a].child  # 2. a click on the tab you're on
+    click = controller(sbin, Gtk.GestureClick)
+    click.get_current_button = lambda: 1
+    click.emit("pressed", 1, 20.0, 14.0)
+    click.emit("released", 1, 20.0, 14.0)
+    yield ("until", lambda: is_open(a), 3)
+    ways["row"] = is_open(a) and w.active is a
+    press = controller(w, Gtk.GestureClick)
+    w._on_window_press(press, 1, 900.0, 500.0)  # a press on the page
+    goes["outside"] = not is_open()
+    click.emit("pressed", 1, 20.0, 14.0)
+    click.emit("released", 1, 20.0, 14.0)
+    yield ("until", lambda: is_open(a), 3)
+    w._on_window_press(press, 1, *[v + 5 for v in bounds(sbin, w)[:2]])  # on the row that opened it:
+    kept = is_open(a)                                                   # its own click decides
+    click.emit("released", 1, 20.0, 14.0)
+    goes["row again"] = kept and not is_open()
+    del click.get_current_button
+    labels = menu_labels(col.tab_menu(b))  # 3. the tab menu's Site Information…
+    col._menu_tab = b
+    col._on_menu_action(None, GLib.Variant.new_string("site-info"))
+    yield ("until", lambda: is_open(b), 3)
+    ways["menu"] = labels[:1] == ["Site Information…"] and is_open(b) and w.active is b
+    key(w, Gdk.KEY_i, C)  # Ctrl+I again: it goes
+    goes["ctrl+i again"] = not is_open()
+    w.select(a)
+    key(w, Gdk.KEY_i, C)  # 4. Ctrl+I
+    yield ("until", lambda: is_open(a), 3)
+    ways["ctrl+i"] = is_open(a)
+    card = w._site_card
+    card.actions["find"].emit("clicked")  # an action runs: the card goes first
+    yield ("wait", 300)
+    goes["action"] = not is_open() and w.find_bar.get_visible()
+    w.close_find()
+    # The field keeps its caret while the card is up, and Escape is the card's first.
+    w.field.open("go")
+    yield ("wait", 200)
+    key(w, Gdk.KEY_i, C)
+    yield ("wait", 400)
+    focus = w.get_focus()
+    field_kept = bool(is_open(a) and w.field.get_visible() and focus is not None
+                      and (focus is w.field.entry or focus.is_ancestor(w.field.entry)))
+    key(w, Gdk.KEY_Escape)
+    field_kept = field_kept and not is_open() and w.field.get_visible()
+    w.field.close()
+    check("site_card_opens",
+          lazy and all(ways.values()) and len(ways) == 4 and all(goes.values()) and field_kept,
+          f"built at first open {lazy}; opened by {ways}; went on {goes}; tab menu {labels}; "
+          f"address field kept its focus {field_kept}")
+
+    # -- Ctrl+P: the print dialog, for the page (the card's Print too)
+    printed = []
+    w.print_page = lambda tab=None: printed.append(tab or w._page_tab())
+    key(w, Gdk.KEY_p, C)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.actions["print"].emit("clicked")
+    yield ("wait", 300)
+    del w.print_page
+    check("print_key", printed == [a, a] and not is_open(), f"printed {printed}")
+
+    # -- site_card_zoom_remembered
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.zoom_in.emit("clicked")
+    z1, label, still = round(a.view.get_zoom_level(), 2), card.zoom_reset.get_label(), is_open(a)
+    stored = storage.read_json(storage.ZOOM_FILE, {}).get("127.0.0.1")
+    key(w, Gdk.KEY_Escape)
+    a.view.reload()
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    z2 = round(a.view.get_zoom_level(), 2)
+    c = w.open_tab(f"{BASE}/page2.html?zoom2", select=True)
+    yield ("until", loaded(c), 10)
+    z3 = round(c.view.get_zoom_level(), 2)
+    d = w.open_tab(f"http://localhost:{PORT}/page2.html?zoom3", select=True)
+    yield ("until", loaded(d), 10)
+    z4 = round(d.view.get_zoom_level(), 2)
+    w.select(a)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.zoom_reset.emit("clicked")
+    z5, label5 = round(a.view.get_zoom_level(), 2), card.zoom_reset.get_label()
+    left = storage.read_json(storage.ZOOM_FILE, {})
+    key(w, Gdk.KEY_Escape)
+    w.close_tab(c)
+    w.close_tab(d)
+    check("site_card_zoom_remembered",
+          (z1, label, stored, z2, z3, z4, z5, label5) == (1.1, "110%", 1.1, 1.1, 1.1, 1.0, 1.0, "100%")
+          and still and "127.0.0.1" not in left,
+          f"+ gave {z1} ({label}, card still up {still}), zoom.json {stored}; after reload {z2}; "
+          f"another tab on the site {z3}; another site {z4}; the % reset it to {z5} ({label5}), zoom.json {left}")
+
+    # -- site_card_blocking_toggle
+    w.select(a)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    rules = card.rules_label.get_label()
+    was_on = card.blocking.get_active()
+    card.blocking.set_active(False)
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    yield ("wait", 600)
+    off_ad = yield ("js", a, "String(window.adLoaded)")
+    off = app.shield.is_allowed("127.0.0.1")
+    card_up = is_open(a)
+    card.blocking.set_active(True)
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    yield ("wait", 600)
+    on_ad = yield ("js", a, "String(window.adLoaded)")
+    on = not app.shield.is_allowed("127.0.0.1")
+    key(w, Gdk.KEY_Escape)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    shows_on = card.blocking.get_active()
+    key(w, Gdk.KEY_Escape)
+    check("site_card_blocking_toggle",
+          was_on and off and off_ad == '"true"' and card_up and on and on_ad == '"undefined"' and shows_on
+          and re.match(r"^[\d,]+ rules$", rules) is not None,
+          f"switch on at first {was_on}, rule count {rules!r}; off: site allowed {off}, ad {off_ad}, "
+          f"card still up {card_up}; on again: blocking {on}, ad {on_ad}, switch shows it {shows_on}")
+
+    # -- site_card_insecure_wording
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    http = (card.connection_label.get_label(), card.lock.has_css_class("unsafe"),
+            card.lock.get_icon_name(), card.name_label.get_label(), card.host_label.get_label())
+    key(w, Gdk.KEY_Escape)
+    f = w.open_tab(GLib.filename_to_uri(os.path.join(HERE, "site", "page2.html")), select=True)
+    yield ("until", loaded(f), 10)
+    foot = col.site_button.get_visible()
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(f), 3)
+    own = (card.connection_label.get_label(), card.lock.has_css_class("file"), "blocking" in card.sections,
+           card.name_label.get_label())
+    key(w, Gdk.KEY_Escape)
+    w.close_tab(f)
+    check("site_card_insecure_wording",
+          http == ("Not secure: anyone on the network can see what you send", True, "channel-insecure-symbolic",
+                   "The Quiet Article", f"127.0.0.1:{PORT}")
+          and own == ("Your own file", True, False, "page2.html") and foot,
+          f"http page: {http}; file page: {own}; the column's foot shows the file {foot}")
+
+    # -- site_card_permissions_forget (stand-in requests for localhost)
+    host = "localhost"
+    L = w.open_tab(f"http://{host}:{PORT}/article.html?perm", select=True)
+    yield ("until", loaded(L), 10)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    hidden_when_none = "permissions" not in card.sections
+    key(w, Gdk.KEY_Escape)
+    answers = []
+    store = w.profile.permissions
+
+    def ask(kind, what):
+        return w.ask_permission(host, what, [kind], lambda: answers.append(f"{kind} allow"),
+                                lambda: answers.append(f"{kind} deny"), L)
+
+    def respond(response):
+        dialog = w.get_visible_dialog()
+        if dialog is None:
+            return False
+        dialog.emit("response", response)  # as its button does; the button closes it too
+        dialog.force_close()
+        return True
+
+    ask("location", "know your location")
+    asked = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    respond("allow")
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    ask("location", "know your location")  # answered: not asked again
+    not_asked = w.get_visible_dialog() is None
+    ask("camera", "use your camera")
+    yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    respond("deny")
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    remembered = store.of(host)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    rows = list(card.forget_buttons) if "permissions" in card.sections else []
+    card.forget_buttons["location"].emit("clicked")
+    after_forget = (store.of(host), "permissions" in card.sections, list(card.forget_buttons), is_open(L))
+    key(w, Gdk.KEY_Escape)
+    ask("location", "know your location")  # forgotten: asked again
+    again = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    w.get_visible_dialog().force_close()  # dismissed: denied, not remembered
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    check("site_card_permissions_forget",
+          hidden_when_none and asked and not_asked and again
+          and remembered == [("camera", False), ("location", True)] and rows == ["camera", "location"]
+          and after_forget == ([("camera", False)], True, ["camera"], True)
+          and answers == ["location allow", "location allow", "camera deny", "location deny"]
+          and store.of(host) == [("camera", False)],
+          f"section hidden with none {hidden_when_none}; asked {asked}; second ask answered alone {not_asked}; "
+          f"remembered {remembered}; card rows {rows}; after Forget (store, section, rows, card up) {after_forget}; "
+          f"asked again {again}; answers {answers}; left {store.of(host)}")
+
+    # -- site_card_unhide_one (localhost: the other checks' hidden things stay as they are)
+    sels = ["nav", "h1", "aside"]
+    app.hidden[host] = list(sels)
+    storage.write_json(storage.HIDDEN_FILE, app.hidden)
+    app.content.apply_hidden(app.hidden)
+    L.view.reload()
+    yield ("wait", 300)
+    yield ("until", loaded(L), 10)
+    yield ("wait", 300)
+    shows = ("[" + ",".join(f"getComputedStyle(document.querySelector({json.dumps(x)})).display" for x in sels)
+             + "].join(' ')")
+    before = yield ("js", L, shows)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    count = card.hidden_label.get_label()
+    card.hidden_toggle.emit("clicked")
+    names = [r.get_first_child().get_label() for r in card.hidden_rows]
+    listed = card.hidden_list.get_visible()
+    hover = controller(card.hidden_rows[0], Gtk.EventControllerMotion)
+    hover.emit("enter", 10.0, 10.0)
+    yield ("wait", 500)
+    hovering = yield ("js", L, "getComputedStyle(document.querySelector('nav')).display + ' ' + "
+                               "(document.querySelector('[data-seek-outline]') || {children: []}).children.length")
+    hover.emit("leave")
+    yield ("wait", 400)
+    left_alone = yield ("js", L, "getComputedStyle(document.querySelector('nav')).display + ' ' + "
+                                 "!!document.querySelector('[data-seek-outline]')")
+    card.hidden_rows[1].back.emit("clicked")  # Bring back the heading
+    yield ("wait", 500)
+    after = yield ("js", L, shows)
+    kept = (app.hidden.get(host), storage.read_json(storage.HIDDEN_FILE, {}).get(host),
+            card.hidden_label.get_label(), is_open(L), card.hidden_list.get_visible())
+    check("site_card_unhide_one",
+          before == '"none none none"' and count == "3 things hidden on this site" and listed
+          and names == ["Navigation", "Heading", "Side panel"]
+          and hovering == '"block 1"' and left_alone == '"none false"'
+          and after == '"none block none"'
+          and kept == (["nav", "aside"], ["nav", "aside"], "2 things hidden on this site", True, True),
+          f"before {before}; card says {count!r}, lists {names} (open {listed}); hovering the first row: "
+          f"{hovering} (display, outlines); after: {left_alone}; after Bring back on the heading, no reload: "
+          f"{after}; kept {kept}")
+
+    # -- screenshots: the card with everything on it, light and dark
+    yield ("wait", 700)
+    card_shot(w, card, "site-card-light")
+    style.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    yield ("wait", 500)
+    card_shot(w, card, "site-card-dark")
+    style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    yield ("wait", 300)
+
+    # Bring back all: the rest come back, and the list goes.
+    card.bring_back_all.emit("clicked")
+    yield ("wait", 400)
+    all_back = yield ("js", L, shows)
+    gone = host not in app.hidden and "hidden" not in card.sections
+    key(w, Gdk.KEY_Escape)
+    store.forget(host, "camera")
+    check("site_card_bring_back_all", all_back == '"block block block"' and gone,
+          f"after Bring back all: {all_back}; list gone {gone}")
+    style.set_color_scheme(Adw.ColorScheme.DEFAULT)
+    w.close()
+    yield ("wait", 500)
+
+
 # -- restore ----------------------------------------------------------------------
 
 def restore(app):
@@ -1690,7 +2018,8 @@ class Test(A.SeekApp):
         A.SeekApp.do_activate(self)
         if not getattr(self, "_driving", False):
             self._driving = True
-            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle}[PHASE](self))
+            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
+                          "sitecard": sitecard_phase}[PHASE](self))
 
 
 app = Test()

@@ -119,6 +119,8 @@ class Column(Gtk.Box):
         "tab-closed": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "tab-moved": (GObject.SignalFlags.RUN_FIRST, None, (object, int)),
         "tab-action": (GObject.SignalFlags.RUN_FIRST, None, (object, str)),
+        # A click on the tab you're on: its site card, from the row.
+        "tab-card": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "new-tab": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
@@ -197,7 +199,7 @@ class Column(Gtk.Box):
         # -- foot: the site, then the menu
         foot = Gtk.Box(spacing=2)
         foot.add_css_class("column-foot")
-        self.site_button = Gtk.MenuButton()
+        self.site_button = Gtk.Button()
         self.site_button.add_css_class("flat")
         self.site_button.add_css_class("site")
         self.site_button.set_hexpand(True)
@@ -314,6 +316,19 @@ class Column(Gtk.Box):
     # -- the site at the foot -----------------------------------------------
 
     def set_site(self, url, secure):
+        url = url or ""
+        if url.startswith("file://"):
+            # Your own file: its name, and no lock (there's no connection).
+            path = GLib.filename_from_uri(url)[0] if url.startswith("file:///") else ""
+            name = path.rstrip("/").rsplit("/", 1)[-1] if path else bare(url)
+            self._host.set_label(name)
+            self._lock.set_from_icon_name("x-office-document-symbolic")
+            self._lock.remove_css_class("safe")
+            self._lock.remove_css_class("unsafe")
+            self.site_button.set_tooltip_text(f"{name} — your own file · Site Information (Ctrl+I)")
+            self.site_button.set_visible(True)
+            self._site_spacer.set_visible(False)
+            return
         host = host_of(url) or bare(url)
         if not host or not url.startswith(("http://", "https://")):
             self.site_button.set_visible(False)
@@ -325,9 +340,16 @@ class Column(Gtk.Box):
         self._lock.remove_css_class("safe" if not secure else "unsafe")
         self._lock.add_css_class("safe" if secure else "unsafe")
         self.site_button.set_tooltip_text(
-            f"{host} — {'secure connection' if secure else 'not secure'}")
+            f"{host} — {'secure connection' if secure else 'not secure'} · Site Information (Ctrl+I)")
         self.site_button.set_visible(True)
         self._site_spacer.set_visible(False)
+
+    def anchor_for(self, tab):
+        """What the site card hangs from for `tab`: its row or its pin."""
+        if tab in self._pins:
+            return self._pins[tab]
+        slot = self._slots.get(tab)
+        return slot.child if slot is not None else None
 
     # -- tabs ---------------------------------------------------------------
 
@@ -592,7 +614,8 @@ class Column(Gtk.Box):
             button = g.get_current_button()
             if button == 1 and primary:
                 _press(g.get_widget(), 1.0)
-                self.emit("tab-activated", tab)
+                # The tab you're on: a click shows its site card.
+                self.emit("tab-card" if tab is self._active else "tab-activated", tab)
             elif button == 2:
                 self.emit("tab-closed", tab)
 
@@ -620,9 +643,25 @@ class Column(Gtk.Box):
 
     def _popup_menu(self, widget, tab, x, y):
         self._menu_tab = tab
+        menu = self.tab_menu(tab)
+        pop = Gtk.PopoverMenu.new_from_model(menu)
+        pop.set_has_arrow(False)
+        pop.set_parent(widget)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+        pop.connect("closed", lambda p: GLib.idle_add(_unparent, p))
+        pop.popup()
+
+    def tab_menu(self, tab):
+        """The right-click menu's model for `tab`."""
         view = getattr(tab, "view", None)
         muted = bool(view is not None and view.get_is_muted())
         menu = Gio.Menu()
+        if tab.url:
+            info = Gio.Menu()
+            info.append("Site Information…", "column.act::site-info")
+            menu.append_section(None, info)
         first = Gio.Menu()
         first.append("Unpin" if tab.pinned else "Pin", "column.act::pin")
         first.append("Duplicate", "column.act::duplicate")
@@ -635,14 +674,7 @@ class Column(Gtk.Box):
             last.append("Close Tabs Below", "column.act::close-below")
         last.append("Close", "column.act::close")
         menu.append_section(None, last)
-        pop = Gtk.PopoverMenu.new_from_model(menu)
-        pop.set_has_arrow(False)
-        pop.set_parent(widget)
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        pop.set_pointing_to(rect)
-        pop.connect("closed", lambda p: GLib.idle_add(_unparent, p))
-        pop.popup()
+        return menu
 
     def _on_menu_action(self, _action, param):
         tab = self._menu_tab
