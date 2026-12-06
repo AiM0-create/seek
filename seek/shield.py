@@ -29,7 +29,7 @@ import gi
 gi.require_version("WebKit", "6.0")
 from gi.repository import GLib, WebKit  # noqa: E402
 
-from . import storage  # noqa: E402
+from . import motion, storage  # noqa: E402
 
 # Each group becomes one WebKit content filter.
 GROUPS = {
@@ -54,6 +54,7 @@ LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
+QUIET_POLL_MS = 250  # how often new rules look for a quiet moment to go to WebKit
 
 
 def filter_id(group):
@@ -238,6 +239,11 @@ class Shield:
         total = sum(n for _, n in outputs.values())
 
         def next_one():
+            if pending and motion.busy():
+                # WebKit reads the rules on the main loop (most of a second
+                # for the ads list): not in the middle of an animation.
+                GLib.timeout_add(QUIET_POLL_MS, lambda: (next_one(), False)[1])
+                return
             if not pending:
                 self._apply()
                 STAMP.write_text(f"{time.time()} {total}")

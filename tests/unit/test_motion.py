@@ -95,6 +95,21 @@ class MotionTest(unittest.TestCase):
         motion.animate(self.w, motion.prop(self.w, "opacity"), 0.5, "glide")
         self.assertTrue(r.paused)  # even an instant change stops a running one
 
+    def test_busy_while_animating_and_a_moment_after(self):
+        motion._busy_until = 0.0
+        self.assertFalse(motion.busy())
+        before = motion.time.monotonic()
+        a = motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "glide")
+        self.assertTrue(motion.busy())
+        ends = before + a.get_estimated_duration() / 1000.0 + motion.QUIET_S
+        self.assertAlmostEqual(motion._busy_until, ends, delta=0.05)
+
+    def test_reduced_motion_is_never_busy(self):
+        motion._busy_until = 0.0
+        os.environ["SEEK_REDUCE_MOTION"] = "1"
+        motion.animate(self.w, motion.prop(self.w, "opacity"), 0.3, "glide")
+        self.assertFalse(motion.busy())
+
 
 if __name__ == "__main__":
     unittest.main()
