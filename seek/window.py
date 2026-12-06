@@ -12,12 +12,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango, WebKit  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
 from . import motion, storage  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
 from .peek import Peek  # noqa: E402
+from .scalebin import ScaleBin  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .web import bare, host_of  # noqa: E402
 
@@ -48,6 +49,48 @@ Shift+click a link: peek at it
 Middle-click or Ctrl+click a link: open in background tab
 Ctrl+Shift+click a link: open in a new tab in front
 Alt+Enter in the field: open in a new tab"""
+
+
+def unplug(window):
+    """Cut every signal handler and controller inside a closed window.
+
+    Handlers on a child (a key controller, a button's lambda) hold the window
+    through C, where the garbage collector cannot see: window -> child ->
+    handler -> window. The window would never be freed. Once it is closed
+    nothing needs them."""
+    for button in (window.column.site_button, window.column.menu_button):
+        button.set_create_popup_func(None)  # a callback kept in C
+    todo = [window.get_child()]
+    for c in list(window.observe_controllers()):  # the window's own: keys
+        GObject.signal_handlers_destroy(c)
+        window.remove_controller(c)
+    while todo:
+        widget = todo.pop()
+        if widget is None:
+            continue
+        child = widget.get_first_child()
+        while child is not None:
+            todo.append(child)
+            child = child.get_next_sibling()
+        if isinstance(widget, Gtk.Window):  # a popover's or dialog's own window
+            todo.append(widget.get_child())
+        controllers = list(widget.observe_controllers())
+        for c in controllers:
+            GObject.signal_handlers_destroy(c)
+            widget.remove_controller(c)
+        if not isinstance(widget, ScaleBin):  # its handlers free its child; none point at the window
+            GObject.signal_handlers_destroy(widget)
+    # A widget held by its parent has a Python wrapper that is never collected
+    # (a root while C holds it), and the column's wrapper holds the tabs, which
+    # hold the window: take the column out and let the tree go, so the
+    # wrappers become garbage together with the window.
+    col = window.column
+    parent = col.get_parent()
+    if parent is window.root:
+        window.root.remove_overlay(col)
+    elif parent is window.box:
+        window.box.remove(col)
+    window.set_content(None)
 
 
 class BrowserWindow(Adw.ApplicationWindow):
@@ -594,9 +637,13 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     # -- finding in the page ----------------------------------------------------
 
+    def _page_tab(self):
+        """The tab the page shortcuts act on: the Peek's while one is open."""
+        return self.peek_panel.tab if self.peek_panel.is_open() else self.active
+
     def _find_view(self):
         """The page Ctrl+F searches: the Peek's when one is open."""
-        tab = self.peek_panel.tab if self.peek_panel.is_open() else self.active
+        tab = self._page_tab()
         return tab.view if tab is not None else None
 
     def open_find(self):
@@ -780,7 +827,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     # -- page actions ---------------------------------------------------------------
 
     def toggle_reader(self):
-        tab = self.active
+        tab = self._page_tab()
         if not tab or not tab.view:
             return
         if tab.reading:
@@ -797,19 +844,21 @@ class BrowserWindow(Adw.ApplicationWindow):
         tab.run("__seek.reader()", done)
 
     def start_hiding(self):
-        tab = self.active
+        tab = self._page_tab()
         if tab and tab.view:
             self.app.picking = tab
             tab.run("__seek.picker()")
             tab.view.grab_focus()
 
     def copy_url(self):
-        if self.active and self.active.url:
-            self.get_display().get_clipboard().set(self.active.url)
+        tab = self._page_tab()
+        if tab and tab.url:
+            self.get_display().get_clipboard().set(tab.url)
             self.toast("Address copied")
 
     def zoom(self, step):
-        v = self.active and self.active.view
+        tab = self._page_tab()
+        v = tab and tab.view
         if not v:
             return
         z = 1.0 if step == 0 else min(3.0, max(0.3, round(v.get_zoom_level() + step, 2)))
@@ -905,7 +954,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         if peek and k == Gdk.KEY_w and state == M.CONTROL_MASK:
             self.peek_panel.close()  # Ctrl+W puts the Peek away, not the tab under it
             return True
-        tab, v = self.active, self.active.view if self.active else None
+        tab = self.active
+        page = self._page_tab()  # reload, history, inspector: the Peek's page when one is open
+        v = page.view if page else None
         ctrl, shift, alt = state == M.CONTROL_MASK, state == M.CONTROL_MASK | M.SHIFT_MASK, state == M.ALT_MASK
         actions = {}
         if ctrl:
@@ -969,7 +1020,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_F11: lambda: self.unfullscreen() if self.is_fullscreen() else self.fullscreen(),
                 Gdk.KEY_F12: lambda: v and v.get_inspector().show(),
             }
-            if k == Gdk.KEY_Escape and v and tab.loading:
+            if k == Gdk.KEY_Escape and v and page.loading:
                 v.stop_loading()
         fn = actions.get(k) or actions.get(keyval)
         if fn:
@@ -981,6 +1032,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.closing = True  # nothing re-enters close_tab, select or a wake from here
         self._stop_grace()
         self.peek_panel.close(animate=False)
+        # A closed window keeps the widget that had the focus (a page's view)
+        # and, through its handlers, everything that view points back to.
+        self.set_focus(None)
         if self._toast_timer:
             GLib.source_remove(self._toast_timer)
             self._toast_timer = None
@@ -991,6 +1045,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         # and history; then the tabs give back their load slots for good.
         self.app.window_closing(self)
         self._let_go_of_tabs()
+        if isinstance(self, Gtk.Widget):
+            GLib.idle_add(lambda: (unplug(self), False)[1])  # after the close has finished
         return False
 
     def _let_go_of_tabs(self):

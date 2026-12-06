@@ -43,6 +43,9 @@ class _Win:
         self.app = app
         self.tabs = []
 
+    def set_focus(self, widget):
+        pass
+
     def _stop_grace(self):
         pass
 

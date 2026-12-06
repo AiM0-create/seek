@@ -607,6 +607,8 @@ def first(app):
     w.select(w.tabs[1])
     yield ("wait", 300)
     shot(w, "08-final")
+    w.fold(True)  # left folded: the relaunch (restore phase) must find it so
+    yield ("wait", 300)
     app.save_session()
     sess = json.load(open(storage.SESSION_FILE))
     urls = [t["url"] for t in sess["windows"][0]["tabs"]]
@@ -856,6 +858,34 @@ def watch_view(view):
     box["gref"] = view.weak_ref(lambda: box.__setitem__("gone", True))
     box["pyref"] = weakref.ref(view)
     return box
+
+
+def holders(obj):
+    """What still refers to obj, named (for a failed check's detail)."""
+    out = []
+    for r in gc.get_referrers(obj):
+        if type(r).__name__ == "frame":
+            continue
+        if isinstance(r, dict):
+            owners = [type(o).__name__ for o in gc.get_referrers(r) if getattr(o, "__dict__", None) is r]
+            keys = [k for k, v in r.items() if v is obj]
+            out.append(f"dict of {owners or '?'} key {keys}")
+        elif hasattr(r, "__self__"):
+            above = [type(x).__name__ for x in gc.get_referrers(r) if type(x).__name__ != "frame"]
+            out.append(f"{type(r).__name__} {getattr(r, '__name__', '?')} held by {above}")
+        elif type(r).__name__ == "Tab":
+            above = [type(x).__name__ + ":" + repr(x)[:260] for x in gc.get_referrers(r) if type(x).__name__ != "frame"]
+            above += ["via " + repr(y)[:90] for x in gc.get_referrers(r) if isinstance(x, (list, dict))
+                      for y in gc.get_referrers(x) if type(y).__name__ not in ("frame", "list", "dict")][:6]
+            out.append(f"Tab {r.url!r} dict-keys {[k for k, v in vars(r).items() if v is obj]} held by {above}")
+        elif type(r).__name__ == "cell":
+            fns = [x for x in gc.get_referrers(r) if type(x).__name__ == "tuple"]
+            names = [f"{f.__code__.co_filename.rsplit('/', 1)[-1]}:{f.__code__.co_firstlineno}"
+                     for t in fns for f in gc.get_referrers(t) if hasattr(f, "__code__")]
+            out.append(f"cell in functions at {names}")
+        else:
+            out.append(type(r).__name__)
+    return out
 
 
 def collected(boxes, timeout=3.0):
@@ -1218,6 +1248,71 @@ def lifecycle(app):
           f"asked {asked}; Ctrl+W ignored under the dialog {waited}; dialog gone with the tab {gone}; "
           f"answers {answers}")
 
+    # -- peek_keys_act_on_peek: page shortcuts go to the Peek's page, not the tab under it
+    w.select(a)
+    w.peek(f"{BASE}/page2.html?pk1", a)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "pk1")(), 10)
+    pv, av = peek.tab.view, a.view
+    pv.load_uri(f"{BASE}/page2.html?pk2")
+    yield ("until", loaded(peek.tab, "pk2"), 10)
+    calls = []
+    for tag, v in (("peek", pv), ("under", av)):
+        for name in ("reload", "go_back", "go_forward"):
+            real = getattr(v, name)
+            setattr(v, name, lambda real=real, tag=tag, name=name: (calls.append((tag, name)), real())[1])
+    a_url, a_zoom, p_zoom = a.url, av.get_zoom_level(), pv.get_zoom_level()
+    for kv, mods in ((Gdk.KEY_r, C), (Gdk.KEY_bracketleft, C), (Gdk.KEY_bracketright, C),
+                     (Gdk.KEY_Left, Gdk.ModifierType.ALT_MASK), (Gdk.KEY_Right, Gdk.ModifierType.ALT_MASK),
+                     (Gdk.KEY_F5, 0)):
+        key(w, kv, mods)
+    key(w, Gdk.KEY_equal, C)
+    zoomed = (round(pv.get_zoom_level(), 2), round(av.get_zoom_level(), 2))
+    key(w, Gdk.KEY_0, C)
+    key(w, Gdk.KEY_minus, C)
+    key(w, Gdk.KEY_0, C)
+    reset = pv.get_zoom_level() == p_zoom == 1.0 and av.get_zoom_level() == a_zoom
+    key(w, Gdk.KEY_h, C | S)
+    hiding = w.app.picking is peek.tab
+    w.app.picking = None
+    peeked_url = peek.tab.url
+    key(w, Gdk.KEY_c, C | S)
+    clip = w.get_display().get_clipboard()
+    copied = []
+    clip.read_text_async(None, lambda c, r: copied.append(c.read_text_finish(r)))
+    yield ("until", lambda: bool(copied), 3)
+    reader_ran = []
+    peek.tab.run = lambda script, cb=None: (reader_ran.append(script), None)[1]
+    a.run = lambda script, cb=None: (reader_ran.append("UNDER " + script), None)[1]
+    key(w, Gdk.KEY_r, C | S)
+    del peek.tab.run, a.run
+    peek.close()
+    for v in (pv, av):
+        for name in ("reload", "go_back", "go_forward"):
+            if name in v.__dict__:
+                del v.__dict__[name]
+    want = [("peek", "reload"), ("peek", "go_back"), ("peek", "go_forward"), ("peek", "go_back"),
+            ("peek", "go_forward"), ("peek", "reload")]
+    check("peek_keys_act_on_peek",
+          calls == want and zoomed == (1.1, 1.0) and reset and a.url == a_url and hiding
+          and copied == [peeked_url] and reader_ran == ["__seek.reader()"],
+          f"reload/back/forward/F5 went to {calls}; zoom (Peek, under) {zoomed}, reset {reset}; "
+          f"Ctrl+Shift+H picked in the Peek {hiding}; Ctrl+Shift+C copied {copied} (Peek {peeked_url}); "
+          f"reader ran {reader_ran}; tab under still at {a.url == a_url}")
+
+    # -- tls_dialog_closes_with_tab: the "isn't proving who it is" dialog goes with its tab
+    tt = w.open_tab(f"{BASE}/page2.html?tls", select=True)
+    yield ("until", loaded(tt), 10)
+    handled = tt._on_tls_error(tt.view, "https://bad.example:8443/x", None, 0)  # a stand-in certificate error
+    yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    shown = w.get_visible_dialog() is not None
+    held = len(tt.dialogs) == 1
+    w.close_tab(tt)
+    yield ("wait", 600)
+    gone = w.get_visible_dialog() is None
+    check("tls_dialog_closes_with_tab", handled and shown and held and gone and not tt.dialogs,
+          f"handled {handled}; dialog shown {shown}; registered on the tab {held}; "
+          f"gone when the tab closed {gone}")
+
     # -- no blue: the accent in the column's popovers and the find bar is grey
     probe = Gtk.CssProvider()
     probe.load_from_string(".seek-probe-fg { color: var(--accent-color); } "
@@ -1402,6 +1497,27 @@ def lifecycle(app):
           f"views made after: {made}; views left {[v is not None for v in views]}")
     del w2, views
 
+    # -- closed_window_is_freed: a closed window that isn't the last is not kept alive
+    fw = app.new_window()
+    fw.field.close()
+    fref = weakref.ref(fw)
+    ftab = fw.open_tab(f"{BASE}/page2.html?freew", select=True)
+    yield ("until", loaded(ftab), 10)
+    fw.peek(f"{BASE}/page2.html?freewp", ftab)
+    yield ("until", lambda: fw.peek_panel.tab is not None and loaded(fw.peek_panel.tab, "freewp")(), 10)
+    fw.field.open("go")
+    yield ("wait", 300)
+    fw.close()
+    del fw, ftab
+    start = time.time()
+    while fref() is not None and time.time() - start < 4:
+        gc.collect()
+        yield ("wait", 100)
+    freed = fref() is None
+    check("closed_window_is_freed", freed and w in app.windows,
+          f"weakref to the closed window dead {freed}" +
+          ("" if freed else f"; still held by {holders(fref())}"))
+
     w.close()
     yield ("wait", 500)
 
@@ -1413,6 +1529,11 @@ def restore(app):
     check("session restored", len(w.tabs) == 3, str([t.url for t in w.tabs]))
     check("pin restored as a pin", w.tabs[0].pinned)
     awake = [t for t in w.tabs if t.view is not None]
+    col = w.column
+    check("restore_keeps_fold",
+          w.folded and col.get_parent() is w.root and col.props.offset == -col.width and col.has_css_class("over"),
+          f"folded {w.folded}; column in the overlay {col.get_parent() is w.root}; "
+          f"offset {col.props.offset} (width {col.width})")
     check("only the front tab loads at launch", len(awake) == 1 and awake[0] is w.active,
           f"{len(awake)} awake: {[t.url for t in awake]}; front {w.active.url}")
     yield ("until", loaded(w.active), 10)

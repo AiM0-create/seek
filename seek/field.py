@@ -3,6 +3,8 @@
 Nothing typed here goes anywhere until Return: completions come only from
 your own history and open tabs."""
 
+import weakref
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -34,12 +36,16 @@ class Field(Gtk.Box):
         self._fade = value
         self.set_opacity(max(0.0, min(1.0, value)))
 
+    @property
+    def window(self):
+        return self._window()
+
     def __init__(self, window):
         # Field is the overlay child: placed 48 from the top, centred, and
         # faded in. Inside it a ScaleBin scales the visible box.
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._fade = 1.0
-        self.window = window
+        self._window = weakref.ref(window)  # the window owns this widget: a strong ref is a cycle through C
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
         self.set_margin_top(48)

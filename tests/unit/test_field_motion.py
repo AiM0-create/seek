@@ -54,7 +54,8 @@ class FieldMotion(unittest.TestCase):
     def _field(self):
         # Adw animations skip to their end on an unmapped widget, so the
         # field lives in a shown window.
-        f = Field(_Win())
+        self.window = _Win()  # the field holds its window weakly
+        f = Field(self.window)
         win = Gtk.Window()
         win.set_child(f)
         win.present()
