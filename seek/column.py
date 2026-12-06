@@ -17,7 +17,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
-from .web import bare, host_of  # noqa: E402
+from .web import bare, host_of, pin_letter  # noqa: E402
 
 ROW_H = 28        # a tab row
 ROW_GAP = 2       # between rows
@@ -37,8 +37,8 @@ def clamp_width(w):
 
 
 def _letter(tab):
-    name = host_of(tab.url) or bare(tab.url) or tab.display_title or "?"
-    return name[:1].upper()
+    """The tab's letter, or None when a globe should stand in for it."""
+    return pin_letter(tab.url, tab.title)
 
 
 def _overshoot(start, to, kind):
@@ -484,7 +484,14 @@ class Column(Gtk.Box):
             img.set_pixel_size(16)
             holder.append(img)
         else:
-            letter = Gtk.Label(label=_letter(tab))
+            text = _letter(tab)
+            if text is None:
+                globe = Gtk.Image.new_from_icon_name("network-workgroup-symbolic")
+                globe.set_pixel_size(16)
+                globe.add_css_class("pin-globe" if pin else "letter-globe")
+                holder.append(globe)
+                return
+            letter = Gtk.Label(label=text)
             letter.add_css_class("pin-letter" if pin else "letter")
             if not pin:
                 letter.set_size_request(16, 16)

@@ -139,6 +139,8 @@ class SeekApp(Adw.Application):
         self._restoring = True
         try:
             for wd in windows:
+                if not wd["tabs"]:
+                    continue  # nothing to open: no window, no IndexError below
                 # Sized, folded and filled before it's shown: the first frame
                 # is the window as it was left.
                 w = self._window()

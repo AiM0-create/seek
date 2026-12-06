@@ -79,6 +79,16 @@ class Malformed(unittest.TestCase):
         self.assertEqual(w["size"], [900, 600])
 
 
+class EmptyWindows(unittest.TestCase):
+    def test_windows_without_tabs_are_skipped(self):
+        good = {"tabs": [{"url": "http://a/"}]}
+        for empty in ({"tabs": []}, {}, {"tabs": None}, {"tabs": "x"}, {"tabs": [None, 3, {"title": "t"}]}, 7, None):
+            got = session.parse_session({"windows": [empty, good, empty]})
+            self.assertEqual(len(got), 1, empty)
+            self.assertEqual(got[0]["tabs"][0]["url"], "http://a/")
+        self.assertEqual(session.parse_session({"windows": [{"tabs": []}]}), [])
+
+
 class DownloadPath(unittest.TestCase):
     def test_numbers_a_taken_name(self):
         os.environ.setdefault("SEEK_PROFILE", tempfile.mkdtemp())

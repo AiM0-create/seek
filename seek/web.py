@@ -50,6 +50,24 @@ def host_of(url):
         return ""
 
 
+_IP_HOST = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)$", re.I)
+
+
+def pin_letter(url, title):
+    """The letter a tab shows without a favicon, or None for a globe icon.
+
+    A site's own name gives it; an IP address or localhost has no name worth
+    a letter, so the page title does, and with none the caller draws a globe."""
+    host = host_of(url)
+    if host and host != "localhost" and not _IP_HOST.match(host):
+        return host[:1].upper()
+    if not host and url:
+        host = bare(url)
+        if host and host[:1].isalpha():
+            return host[:1].upper()
+    return next((c.upper() for c in (title or "") if c.isalpha()), None)
+
+
 def bare(url):
     """The address as people say it: no scheme, no www."""
     return re.sub(r"^[a-z]+://(www\.)?", "", url or "", flags=re.I)
