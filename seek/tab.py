@@ -3,6 +3,7 @@
 import base64
 import binascii
 import time
+import weakref
 from urllib.parse import urlparse
 
 import gi
@@ -31,8 +32,14 @@ class Tab:
     its back/forward history and scroll position, so waking it puts you back
     where you were."""
 
+    @property
+    def window(self):
+        # Held weakly: the window holds its tabs, and a view's handlers hold
+        # the tab through C, so a strong ref back would keep a closed window.
+        return self._window()
+
     def __init__(self, window, url="", title="", pinned=False, state=None, home=None):
-        self.window = window
+        self._window = weakref.ref(window)
         self.url = url
         self.title = title
         self.pinned = pinned
@@ -336,6 +343,7 @@ class Tab:
                 return
         if event == WebKit.LoadEvent.COMMITTED:
             self.reading = False
+            self.apply_zoom(v)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
             if not self.window.profile.private:
@@ -345,6 +353,16 @@ class Tab:
                 self.scroll = None
                 self.run(f"__seek.scrollTo({x},{y})")
             self.window.app.save_soon()
+
+    def apply_zoom(self, view=None):
+        """The zoom remembered for the site the page is on (zoom.json)."""
+        view = view or self.view
+        w = self.window
+        if view is None or w is None:
+            return
+        z = w.profile.zoom.get(host_of(view.get_uri() or self.url))
+        if abs(view.get_zoom_level() - z) > 1e-3:
+            view.set_zoom_level(z)
 
     def _on_load_failed(self, v, event, uri, error):
         self.release()
@@ -364,10 +382,18 @@ class Tab:
         d.set_close_response("back")
         d.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)
 
-        d.choose(
-            self.window, None,
-            lambda dialog, res: self._tls_answer(v, cert, host, failing_uri, dialog.choose_finish(res)),
-        )
+        def answered(dialog, res):
+            try:
+                answer = dialog.choose_finish(res)
+            except GLib.Error:
+                answer = "back"
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self._tls_answer(v, cert, host, failing_uri, answer)
+
+        # Closed with the tab like the permission dialogs (Tab.close_dialogs).
+        self.dialogs.append(d)
+        d.choose(self.window, None, answered)
         return True
 
     def _tls_answer(self, v, cert, host, failing_uri, answer):

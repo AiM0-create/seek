@@ -5,7 +5,26 @@ import unittest
 os.environ["SEEK_PROFILE"] = tempfile.mkdtemp()
 
 from seek import storage  # noqa: E402
-from seek.web import address_for, bare, host_of, web_settings  # noqa: E402
+from seek.web import address_for, bare, host_of, pin_letter, web_settings  # noqa: E402
+
+
+class PinLetterTests(unittest.TestCase):
+    def test_site_uses_its_host(self):
+        self.assertEqual(pin_letter("https://www.example.com/a", "Whatever"), "E")
+
+    def test_ip_and_localhost_use_the_title(self):
+        for url in ("http://127.0.0.1:8765/", "http://localhost:3000/x", "http://[::1]:80/", "http://192.168.1.5/"):
+            self.assertEqual(pin_letter(url, "  dashboard"), "D", url)
+            self.assertEqual(pin_letter(url, '"Admin" panel'), "A", url)
+
+    def test_ip_without_a_title_is_a_globe(self):
+        self.assertIsNone(pin_letter("http://127.0.0.1/", ""))
+        self.assertIsNone(pin_letter("http://localhost/", "   "))
+        self.assertIsNone(pin_letter("http://localhost/", "127.0.0.1:8765"))  # not a letter
+
+    def test_no_address_uses_title_then_globe(self):
+        self.assertEqual(pin_letter("", "new page"), "N")
+        self.assertIsNone(pin_letter("", ""))
 
 
 class AddressTests(unittest.TestCase):

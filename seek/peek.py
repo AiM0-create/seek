@@ -2,6 +2,8 @@
 reading. Esc, a click outside, or × puts it away; "Open as Tab" moves the very
 same page into the column, already loaded."""
 
+import weakref
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -32,10 +34,14 @@ class Peek(Gtk.Box):
         self._fade = value
         self.set_opacity(max(0.0, min(1.0, value)))
 
+    @property
+    def window(self):
+        return self._window()
+
     def __init__(self, window):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._fade = 1.0
-        self.window = window
+        self._window = weakref.ref(window)  # the window owns this widget: a strong ref is a cycle through C
         self.tab = None
         self.origin = None
         self.add_css_class("peek-backdrop")

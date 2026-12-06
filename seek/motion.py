@@ -1,6 +1,7 @@
 """Springs and timed animations that move like the macOS browser Search."""
 import math
 import os
+import time
 
 import gi
 
@@ -19,6 +20,27 @@ SPRINGS = {
 
 QUICK_MS = 140
 LIGHT_MS = 160
+
+# Work that holds up the main loop (handing new filter rules to WebKit)
+# waits for a quiet moment instead of dropping frames: busy() is true while
+# a Seek animation runs and for QUIET_S after the last one ends.
+QUIET_S = 1.5
+_ends = 0.0  # time.monotonic() when the last animation started is due to end
+
+
+def idle_for():
+    """Seconds since the last animation ended; 0 while one runs."""
+    return max(0.0, time.monotonic() - _ends)
+
+
+def busy():
+    """Whether an animation is running, or one ended less than QUIET_S ago."""
+    return idle_for() < QUIET_S
+
+
+def _note(ms):
+    global _ends
+    _ends = max(_ends, time.monotonic() + min(ms, 5000) / 1000.0)
 
 
 def stiffness(response):
@@ -80,6 +102,7 @@ def animate(widget, target, to, kind, start=None, done=None):
         anim = Adw.SpringAnimation.new(widget, start, to, params, target)
 
     running[name] = anim
+    _note(anim.get_estimated_duration() if isinstance(anim, Adw.SpringAnimation) else anim.get_duration())
 
     def finished(_a):
         if running.get(name) is anim:

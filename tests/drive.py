@@ -3,6 +3,7 @@
 usage: drive.py PHASE PORT
   first    every feature, from a fresh profile, then the layout, motion and lifecycle checks
   lifecycle  just the lifecycle checks (views freed, Peek on top, floating video, dialogs)
+  sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
   frames   frame gaps during selection glides and fold slides
@@ -228,7 +229,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Adw, Gdk, GLib, Gtk, WebKit  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -594,6 +595,7 @@ def first(app):
     # The new layout and motion checks, in a second ordinary window.
     yield from layout_and_motion(app)
     yield from lifecycle(app)
+    yield from site_card(app)
 
     # Private window keeps nothing.
     pw = app.new_window(private=True)
@@ -607,6 +609,8 @@ def first(app):
     w.select(w.tabs[1])
     yield ("wait", 300)
     shot(w, "08-final")
+    w.fold(True)  # left folded: the relaunch (restore phase) must find it so
+    yield ("wait", 300)
     app.save_session()
     sess = json.load(open(storage.SESSION_FILE))
     urls = [t["url"] for t in sess["windows"][0]["tabs"]]
@@ -856,6 +860,34 @@ def watch_view(view):
     box["gref"] = view.weak_ref(lambda: box.__setitem__("gone", True))
     box["pyref"] = weakref.ref(view)
     return box
+
+
+def holders(obj):
+    """What still refers to obj, named (for a failed check's detail)."""
+    out = []
+    for r in gc.get_referrers(obj):
+        if type(r).__name__ == "frame":
+            continue
+        if isinstance(r, dict):
+            owners = [type(o).__name__ for o in gc.get_referrers(r) if getattr(o, "__dict__", None) is r]
+            keys = [k for k, v in r.items() if v is obj]
+            out.append(f"dict of {owners or '?'} key {keys}")
+        elif hasattr(r, "__self__"):
+            above = [type(x).__name__ for x in gc.get_referrers(r) if type(x).__name__ != "frame"]
+            out.append(f"{type(r).__name__} {getattr(r, '__name__', '?')} held by {above}")
+        elif type(r).__name__ == "Tab":
+            above = [type(x).__name__ + ":" + repr(x)[:260] for x in gc.get_referrers(r) if type(x).__name__ != "frame"]
+            above += ["via " + repr(y)[:90] for x in gc.get_referrers(r) if isinstance(x, (list, dict))
+                      for y in gc.get_referrers(x) if type(y).__name__ not in ("frame", "list", "dict")][:6]
+            out.append(f"Tab {r.url!r} dict-keys {[k for k, v in vars(r).items() if v is obj]} held by {above}")
+        elif type(r).__name__ == "cell":
+            fns = [x for x in gc.get_referrers(r) if type(x).__name__ == "tuple"]
+            names = [f"{f.__code__.co_filename.rsplit('/', 1)[-1]}:{f.__code__.co_firstlineno}"
+                     for t in fns for f in gc.get_referrers(t) if hasattr(f, "__code__")]
+            out.append(f"cell in functions at {names}")
+        else:
+            out.append(type(r).__name__)
+    return out
 
 
 def collected(boxes, timeout=3.0):
@@ -1218,6 +1250,71 @@ def lifecycle(app):
           f"asked {asked}; Ctrl+W ignored under the dialog {waited}; dialog gone with the tab {gone}; "
           f"answers {answers}")
 
+    # -- peek_keys_act_on_peek: page shortcuts go to the Peek's page, not the tab under it
+    w.select(a)
+    w.peek(f"{BASE}/page2.html?pk1", a)
+    yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "pk1")(), 10)
+    pv, av = peek.tab.view, a.view
+    pv.load_uri(f"{BASE}/page2.html?pk2")
+    yield ("until", loaded(peek.tab, "pk2"), 10)
+    calls = []
+    for tag, v in (("peek", pv), ("under", av)):
+        for name in ("reload", "go_back", "go_forward"):
+            real = getattr(v, name)
+            setattr(v, name, lambda real=real, tag=tag, name=name: (calls.append((tag, name)), real())[1])
+    a_url, a_zoom, p_zoom = a.url, av.get_zoom_level(), pv.get_zoom_level()
+    for kv, mods in ((Gdk.KEY_r, C), (Gdk.KEY_bracketleft, C), (Gdk.KEY_bracketright, C),
+                     (Gdk.KEY_Left, Gdk.ModifierType.ALT_MASK), (Gdk.KEY_Right, Gdk.ModifierType.ALT_MASK),
+                     (Gdk.KEY_F5, 0)):
+        key(w, kv, mods)
+    key(w, Gdk.KEY_equal, C)
+    zoomed = (round(pv.get_zoom_level(), 2), round(av.get_zoom_level(), 2))
+    key(w, Gdk.KEY_0, C)
+    key(w, Gdk.KEY_minus, C)
+    key(w, Gdk.KEY_0, C)
+    reset = pv.get_zoom_level() == p_zoom == 1.0 and av.get_zoom_level() == a_zoom
+    key(w, Gdk.KEY_h, C | S)
+    hiding = w.app.picking is peek.tab
+    w.app.picking = None
+    peeked_url = peek.tab.url
+    key(w, Gdk.KEY_c, C | S)
+    clip = w.get_display().get_clipboard()
+    copied = []
+    clip.read_text_async(None, lambda c, r: copied.append(c.read_text_finish(r)))
+    yield ("until", lambda: bool(copied), 3)
+    reader_ran = []
+    peek.tab.run = lambda script, cb=None: (reader_ran.append(script), None)[1]
+    a.run = lambda script, cb=None: (reader_ran.append("UNDER " + script), None)[1]
+    key(w, Gdk.KEY_r, C | S)
+    del peek.tab.run, a.run
+    peek.close()
+    for v in (pv, av):
+        for name in ("reload", "go_back", "go_forward"):
+            if name in v.__dict__:
+                del v.__dict__[name]
+    want = [("peek", "reload"), ("peek", "go_back"), ("peek", "go_forward"), ("peek", "go_back"),
+            ("peek", "go_forward"), ("peek", "reload")]
+    check("peek_keys_act_on_peek",
+          calls == want and zoomed == (1.1, 1.0) and reset and a.url == a_url and hiding
+          and copied == [peeked_url] and reader_ran == ["__seek.reader()"],
+          f"reload/back/forward/F5 went to {calls}; zoom (Peek, under) {zoomed}, reset {reset}; "
+          f"Ctrl+Shift+H picked in the Peek {hiding}; Ctrl+Shift+C copied {copied} (Peek {peeked_url}); "
+          f"reader ran {reader_ran}; tab under still at {a.url == a_url}")
+
+    # -- tls_dialog_closes_with_tab: the "isn't proving who it is" dialog goes with its tab
+    tt = w.open_tab(f"{BASE}/page2.html?tls", select=True)
+    yield ("until", loaded(tt), 10)
+    handled = tt._on_tls_error(tt.view, "https://bad.example:8443/x", None, 0)  # a stand-in certificate error
+    yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    shown = w.get_visible_dialog() is not None
+    held = len(tt.dialogs) == 1
+    w.close_tab(tt)
+    yield ("wait", 600)
+    gone = w.get_visible_dialog() is None
+    check("tls_dialog_closes_with_tab", handled and shown and held and gone and not tt.dialogs,
+          f"handled {handled}; dialog shown {shown}; registered on the tab {held}; "
+          f"gone when the tab closed {gone}")
+
     # -- no blue: the accent in the column's popovers and the find bar is grey
     probe = Gtk.CssProvider()
     probe.load_from_string(".seek-probe-fg { color: var(--accent-color); } "
@@ -1402,6 +1499,353 @@ def lifecycle(app):
           f"views made after: {made}; views left {[v is not None for v in views]}")
     del w2, views
 
+    # -- closed_window_is_freed: a closed window that isn't the last is not kept alive
+    fw = app.new_window()
+    fw.field.close()
+    fref = weakref.ref(fw)
+    ftab = fw.open_tab(f"{BASE}/page2.html?freew", select=True)
+    yield ("until", loaded(ftab), 10)
+    fw.peek(f"{BASE}/page2.html?freewp", ftab)
+    yield ("until", lambda: fw.peek_panel.tab is not None and loaded(fw.peek_panel.tab, "freewp")(), 10)
+    fw.field.open("go")
+    yield ("wait", 300)
+    fw.close()
+    del fw, ftab
+    start = time.time()
+    while fref() is not None and time.time() - start < 4:
+        gc.collect()
+        yield ("wait", 100)
+    freed = fref() is None
+    check("closed_window_is_freed", freed and w in app.windows,
+          f"weakref to the closed window dead {freed}" +
+          ("" if freed else f"; still held by {holders(fref())}"))
+
+    w.close()
+    yield ("wait", 500)
+
+
+# -- the site card ------------------------------------------------------------------
+
+def card_shot(w, card, name):
+    """The window with the open site card over it, where it is on screen."""
+    path = os.path.join(SHOTS, name + ".png")
+    snap = Gtk.Snapshot()
+    Gtk.WidgetPaintable.new(w).snapshot(snap, w.get_width(), w.get_height())
+    surf = card.get_surface()
+    wx, wy = w.get_surface_transform()
+    cx, cy = card.get_surface_transform()
+    snap.save()
+    snap.translate(Graphene.Point().init(surf.get_position_x() + cx - wx, surf.get_position_y() + cy - wy))
+    Gtk.WidgetPaintable.new(card).snapshot(snap, card.get_width(), card.get_height())
+    snap.restore()
+    node = snap.to_node()
+    tex = w.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w.get_width(), w.get_height()))
+    tex.save_to_png(path)
+    print("SHOT " + path, flush=True)
+    return path
+
+
+def menu_labels(model):
+    out = []
+    for i in range(model.get_n_items()):
+        section = model.get_item_link(i, "section")
+        for j in range(section.get_n_items() if section is not None else 0):
+            v = section.get_item_attribute_value(j, "label", None)
+            out.append(v.get_string() if v is not None else None)
+    return out
+
+
+def sitecard_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    yield ("until", lambda: app.shield.status.startswith("On"), 240)
+    info(f"filter lists: {app.shield.status}")
+    yield from site_card(app)
+
+
+def site_card(app):
+    style = Adw.StyleManager.get_default()
+    style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    w = app.new_window()
+    w.set_default_size(1280, 820)
+    w.field.close()
+    col = w.column
+    a = w.open_tab(f"{BASE}/article.html?card", select=True)
+    b = w.open_tab(f"{BASE}/page2.html?card", select=False)
+    yield ("until", lambda: loaded(a)() and loaded(b)(), 15)
+    yield ("wait", 600)
+    lazy = w._site_card is None
+
+    def is_open(tab=None):
+        c = w._site_card
+        return bool(c is not None and c.is_open() and c.get_mapped() and (tab is None or c.tab is tab))
+
+    # -- site_card_opens: the four ways, and the three ways it goes
+    ways, goes = {}, {}
+    col.site_button.emit("clicked")  # 1. the site at the column's foot
+    yield ("until", lambda: is_open(a), 3)
+    ways["foot"] = is_open(a)
+    key(w, Gdk.KEY_Escape)
+    goes["esc"] = not is_open()
+    sbin = col._slots[a].child  # 2. a click on the tab you're on
+    click = controller(sbin, Gtk.GestureClick)
+    click.get_current_button = lambda: 1
+    click.emit("pressed", 1, 20.0, 14.0)
+    click.emit("released", 1, 20.0, 14.0)
+    yield ("until", lambda: is_open(a), 3)
+    ways["row"] = is_open(a) and w.active is a
+    press = controller(w, Gtk.GestureClick)
+    w._on_window_press(press, 1, 900.0, 500.0)  # a press on the page
+    goes["outside"] = not is_open()
+    click.emit("pressed", 1, 20.0, 14.0)
+    click.emit("released", 1, 20.0, 14.0)
+    yield ("until", lambda: is_open(a), 3)
+    w._on_window_press(press, 1, *[v + 5 for v in bounds(sbin, w)[:2]])  # on the row that opened it:
+    kept = is_open(a)                                                   # its own click decides
+    click.emit("released", 1, 20.0, 14.0)
+    goes["row again"] = kept and not is_open()
+    del click.get_current_button
+    labels = menu_labels(col.tab_menu(b))  # 3. the tab menu's Site Information…
+    col._menu_tab = b
+    col._on_menu_action(None, GLib.Variant.new_string("site-info"))
+    yield ("until", lambda: is_open(b), 3)
+    ways["menu"] = labels[:1] == ["Site Information…"] and is_open(b) and w.active is b
+    key(w, Gdk.KEY_i, C)  # Ctrl+I again: it goes
+    goes["ctrl+i again"] = not is_open()
+    w.select(a)
+    key(w, Gdk.KEY_i, C)  # 4. Ctrl+I
+    yield ("until", lambda: is_open(a), 3)
+    ways["ctrl+i"] = is_open(a)
+    card = w._site_card
+    card.actions["find"].emit("clicked")  # an action runs: the card goes first
+    yield ("wait", 300)
+    goes["action"] = not is_open() and w.find_bar.get_visible()
+    w.close_find()
+    # The field keeps its caret while the card is up, and Escape is the card's first.
+    w.field.open("go")
+    yield ("wait", 200)
+    key(w, Gdk.KEY_i, C)
+    yield ("wait", 400)
+    focus = w.get_focus()
+    field_kept = bool(is_open(a) and w.field.get_visible() and focus is not None
+                      and (focus is w.field.entry or focus.is_ancestor(w.field.entry)))
+    key(w, Gdk.KEY_Escape)
+    field_kept = field_kept and not is_open() and w.field.get_visible()
+    w.field.close()
+    check("site_card_opens",
+          lazy and all(ways.values()) and len(ways) == 4 and all(goes.values()) and field_kept,
+          f"built at first open {lazy}; opened by {ways}; went on {goes}; tab menu {labels}; "
+          f"address field kept its focus {field_kept}")
+
+    # -- Ctrl+P: the print dialog, for the page (the card's Print too)
+    printed = []
+    w.print_page = lambda tab=None: printed.append(tab or w._page_tab())
+    key(w, Gdk.KEY_p, C)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.actions["print"].emit("clicked")
+    yield ("wait", 300)
+    del w.print_page
+    check("print_key", printed == [a, a] and not is_open(), f"printed {printed}")
+
+    # -- site_card_zoom_remembered
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.zoom_in.emit("clicked")
+    z1, label, still = round(a.view.get_zoom_level(), 2), card.zoom_reset.get_label(), is_open(a)
+    stored = storage.read_json(storage.ZOOM_FILE, {}).get("127.0.0.1")
+    key(w, Gdk.KEY_Escape)
+    a.view.reload()
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    z2 = round(a.view.get_zoom_level(), 2)
+    c = w.open_tab(f"{BASE}/page2.html?zoom2", select=True)
+    yield ("until", loaded(c), 10)
+    z3 = round(c.view.get_zoom_level(), 2)
+    d = w.open_tab(f"http://localhost:{PORT}/page2.html?zoom3", select=True)
+    yield ("until", loaded(d), 10)
+    z4 = round(d.view.get_zoom_level(), 2)
+    w.select(a)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    card.zoom_reset.emit("clicked")
+    z5, label5 = round(a.view.get_zoom_level(), 2), card.zoom_reset.get_label()
+    left = storage.read_json(storage.ZOOM_FILE, {})
+    key(w, Gdk.KEY_Escape)
+    w.close_tab(c)
+    w.close_tab(d)
+    check("site_card_zoom_remembered",
+          (z1, label, stored, z2, z3, z4, z5, label5) == (1.1, "110%", 1.1, 1.1, 1.1, 1.0, 1.0, "100%")
+          and still and "127.0.0.1" not in left,
+          f"+ gave {z1} ({label}, card still up {still}), zoom.json {stored}; after reload {z2}; "
+          f"another tab on the site {z3}; another site {z4}; the % reset it to {z5} ({label5}), zoom.json {left}")
+
+    # -- site_card_blocking_toggle
+    w.select(a)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    rules = card.rules_label.get_label()
+    was_on = card.blocking.get_active()
+    card.blocking.set_active(False)
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    yield ("wait", 600)
+    off_ad = yield ("js", a, "String(window.adLoaded)")
+    off = app.shield.is_allowed("127.0.0.1")
+    card_up = is_open(a)
+    card.blocking.set_active(True)
+    yield ("wait", 300)
+    yield ("until", loaded(a), 10)
+    yield ("wait", 600)
+    on_ad = yield ("js", a, "String(window.adLoaded)")
+    on = not app.shield.is_allowed("127.0.0.1")
+    key(w, Gdk.KEY_Escape)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    shows_on = card.blocking.get_active()
+    key(w, Gdk.KEY_Escape)
+    check("site_card_blocking_toggle",
+          was_on and off and off_ad == '"true"' and card_up and on and on_ad == '"undefined"' and shows_on
+          and re.match(r"^[\d,]+ rules$", rules) is not None,
+          f"switch on at first {was_on}, rule count {rules!r}; off: site allowed {off}, ad {off_ad}, "
+          f"card still up {card_up}; on again: blocking {on}, ad {on_ad}, switch shows it {shows_on}")
+
+    # -- site_card_insecure_wording
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(a), 3)
+    http = (card.connection_label.get_label(), card.lock.has_css_class("unsafe"),
+            card.lock.get_icon_name(), card.name_label.get_label(), card.host_label.get_label())
+    key(w, Gdk.KEY_Escape)
+    f = w.open_tab(GLib.filename_to_uri(os.path.join(HERE, "site", "page2.html")), select=True)
+    yield ("until", loaded(f), 10)
+    foot = col.site_button.get_visible()
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(f), 3)
+    own = (card.connection_label.get_label(), card.lock.has_css_class("file"), "blocking" in card.sections,
+           card.name_label.get_label())
+    key(w, Gdk.KEY_Escape)
+    w.close_tab(f)
+    check("site_card_insecure_wording",
+          http == ("Not secure: anyone on the network can see what you send", True, "channel-insecure-symbolic",
+                   "The Quiet Article", f"127.0.0.1:{PORT}")
+          and own == ("Your own file", True, False, "page2.html") and foot,
+          f"http page: {http}; file page: {own}; the column's foot shows the file {foot}")
+
+    # -- site_card_permissions_forget (stand-in requests for localhost)
+    host = "localhost"
+    L = w.open_tab(f"http://{host}:{PORT}/article.html?perm", select=True)
+    yield ("until", loaded(L), 10)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    hidden_when_none = "permissions" not in card.sections
+    key(w, Gdk.KEY_Escape)
+    answers = []
+    store = w.profile.permissions
+
+    def ask(kind, what):
+        return w.ask_permission(host, what, [kind], lambda: answers.append(f"{kind} allow"),
+                                lambda: answers.append(f"{kind} deny"), L)
+
+    def respond(response):
+        dialog = w.get_visible_dialog()
+        if dialog is None:
+            return False
+        dialog.emit("response", response)  # as its button does; the button closes it too
+        dialog.force_close()
+        return True
+
+    ask("location", "know your location")
+    asked = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    respond("allow")
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    ask("location", "know your location")  # answered: not asked again
+    not_asked = w.get_visible_dialog() is None
+    ask("camera", "use your camera")
+    yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    respond("deny")
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    remembered = store.of(host)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    rows = list(card.forget_buttons) if "permissions" in card.sections else []
+    card.forget_buttons["location"].emit("clicked")
+    after_forget = (store.of(host), "permissions" in card.sections, list(card.forget_buttons), is_open(L))
+    key(w, Gdk.KEY_Escape)
+    ask("location", "know your location")  # forgotten: asked again
+    again = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    w.get_visible_dialog().force_close()  # dismissed: denied, not remembered
+    yield ("until", lambda: w.get_visible_dialog() is None, 3)
+    check("site_card_permissions_forget",
+          hidden_when_none and asked and not_asked and again
+          and remembered == [("camera", False), ("location", True)] and rows == ["camera", "location"]
+          and after_forget == ([("camera", False)], True, ["camera"], True)
+          and answers == ["location allow", "location allow", "camera deny", "location deny"]
+          and store.of(host) == [("camera", False)],
+          f"section hidden with none {hidden_when_none}; asked {asked}; second ask answered alone {not_asked}; "
+          f"remembered {remembered}; card rows {rows}; after Forget (store, section, rows, card up) {after_forget}; "
+          f"asked again {again}; answers {answers}; left {store.of(host)}")
+
+    # -- site_card_unhide_one (localhost: the other checks' hidden things stay as they are)
+    sels = ["nav", "h1", "aside"]
+    app.hidden[host] = list(sels)
+    storage.write_json(storage.HIDDEN_FILE, app.hidden)
+    app.content.apply_hidden(app.hidden)
+    L.view.reload()
+    yield ("wait", 300)
+    yield ("until", loaded(L), 10)
+    yield ("wait", 300)
+    shows = ("[" + ",".join(f"getComputedStyle(document.querySelector({json.dumps(x)})).display" for x in sels)
+             + "].join(' ')")
+    before = yield ("js", L, shows)
+    key(w, Gdk.KEY_i, C)
+    yield ("until", lambda: is_open(L), 3)
+    count = card.hidden_label.get_label()
+    card.hidden_toggle.emit("clicked")
+    names = [r.get_first_child().get_label() for r in card.hidden_rows]
+    listed = card.hidden_list.get_visible()
+    hover = controller(card.hidden_rows[0], Gtk.EventControllerMotion)
+    hover.emit("enter", 10.0, 10.0)
+    yield ("wait", 500)
+    hovering = yield ("js", L, "getComputedStyle(document.querySelector('nav')).display + ' ' + "
+                               "(document.querySelector('[data-seek-outline]') || {children: []}).children.length")
+    hover.emit("leave")
+    yield ("wait", 400)
+    left_alone = yield ("js", L, "getComputedStyle(document.querySelector('nav')).display + ' ' + "
+                                 "!!document.querySelector('[data-seek-outline]')")
+    card.hidden_rows[1].back.emit("clicked")  # Bring back the heading
+    yield ("wait", 500)
+    after = yield ("js", L, shows)
+    kept = (app.hidden.get(host), storage.read_json(storage.HIDDEN_FILE, {}).get(host),
+            card.hidden_label.get_label(), is_open(L), card.hidden_list.get_visible())
+    check("site_card_unhide_one",
+          before == '"none none none"' and count == "3 things hidden on this site" and listed
+          and names == ["Navigation", "Heading", "Side panel"]
+          and hovering == '"block 1"' and left_alone == '"none false"'
+          and after == '"none block none"'
+          and kept == (["nav", "aside"], ["nav", "aside"], "2 things hidden on this site", True, True),
+          f"before {before}; card says {count!r}, lists {names} (open {listed}); hovering the first row: "
+          f"{hovering} (display, outlines); after: {left_alone}; after Bring back on the heading, no reload: "
+          f"{after}; kept {kept}")
+
+    # -- screenshots: the card with everything on it, light and dark
+    yield ("wait", 700)
+    card_shot(w, card, "site-card-light")
+    style.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    yield ("wait", 500)
+    card_shot(w, card, "site-card-dark")
+    style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    yield ("wait", 300)
+
+    # Bring back all: the rest come back, and the list goes.
+    card.bring_back_all.emit("clicked")
+    yield ("wait", 400)
+    all_back = yield ("js", L, shows)
+    gone = host not in app.hidden and "hidden" not in card.sections
+    key(w, Gdk.KEY_Escape)
+    store.forget(host, "camera")
+    check("site_card_bring_back_all", all_back == '"block block block"' and gone,
+          f"after Bring back all: {all_back}; list gone {gone}")
+    style.set_color_scheme(Adw.ColorScheme.DEFAULT)
     w.close()
     yield ("wait", 500)
 
@@ -1413,6 +1857,11 @@ def restore(app):
     check("session restored", len(w.tabs) == 3, str([t.url for t in w.tabs]))
     check("pin restored as a pin", w.tabs[0].pinned)
     awake = [t for t in w.tabs if t.view is not None]
+    col = w.column
+    check("restore_keeps_fold",
+          w.folded and col.get_parent() is w.root and col.props.offset == -col.width and col.has_css_class("over"),
+          f"folded {w.folded}; column in the overlay {col.get_parent() is w.root}; "
+          f"offset {col.props.offset} (width {col.width})")
     check("only the front tab loads at launch", len(awake) == 1 and awake[0] is w.active,
           f"{len(awake)} awake: {[t.url for t in awake]}; front {w.active.url}")
     yield ("until", loaded(w.active), 10)
@@ -1464,11 +1913,20 @@ def frames(app):
     walls = {k: [] for k in out}
     per = {k: [] for k in out}
 
+    # The compositor stops a window it hides (covered, on another workspace)
+    # from painting, and says so: such a run has no frames to measure.
+    hidden = {k: 0 for k in out}
+
+    def suspended():
+        surface = w.get_surface()
+        return bool(surface is not None and surface.get_state() & Gdk.ToplevelState.SUSPENDED)
+
     def take(kind):
         g, wg = log.stop(), log.wall_gaps()
         out[kind] += g
         walls[kind] += wg
         per[kind].append([round(x, 1) for x in g])
+        hidden[kind] += suspended()
 
     timeouts = []
 
@@ -1513,6 +1971,7 @@ def frames(app):
             yield ("wait", 200)
             yield from wait_done("fold-in", lambda: bool(slid_in))
             g, wg = slid_in[0] if slid_in else ([], [])
+            hidden["fold-in"] += suspended()
             out["fold-in"] += g
             walls["fold-in"] += wg
             per["fold-in"].append([round(x, 1) for x in g])
@@ -1526,6 +1985,9 @@ def frames(app):
         info(f"frames {kind}: {len(g)} gaps, p95 {p95(g):.1f} ms, longest {max(g, default=0):.1f} ms; "
              f"wall clock at after-paint: p95 {p95(walls[kind]):.1f}, longest {max(walls[kind], default=0):.1f}")
         info(f"  per run: {per[kind]}")
+    if any(hidden.values()):
+        info(f"the compositor had the window hidden (suspended) at the end of {hidden} runs: "
+             "those painted no frames, or few")
     glide = out["glide"]
     fold = out["fold-out"] + out["fold-in"]
     # Enough frames in every run: a glide (~0.5 s) paints about 27, a fold
@@ -1556,7 +2018,8 @@ class Test(A.SeekApp):
         A.SeekApp.do_activate(self)
         if not getattr(self, "_driving", False):
             self._driving = True
-            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle}[PHASE](self))
+            Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
+                          "sitecard": sitecard_phase}[PHASE](self))
 
 
 app = Test()

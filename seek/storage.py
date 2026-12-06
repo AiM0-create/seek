@@ -28,6 +28,7 @@ for _d in (CONFIG, DATA, CACHE):
 
 SESSION_FILE = DATA / "session.json"
 HIDDEN_FILE = DATA / "hidden.json"
+ZOOM_FILE = DATA / "zoom.json"
 SETTINGS_FILE = CONFIG / "settings.json"
 HISTORY_DB = DATA / "history.sqlite"
 
@@ -46,6 +47,52 @@ def write_json(path, value):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
+
+
+ZOOM_MIN, ZOOM_MAX = 0.3, 3.0
+
+
+class ZoomStore:
+    """Each site's zoom, by host. A site at 100% isn't kept. With no path
+    (a private window) nothing is written: it lasts as long as the window."""
+
+    def __init__(self, path=None):
+        self.path = path
+        self._levels = None  # read the first time it's asked
+
+    @property
+    def levels(self):
+        if self._levels is None:
+            raw = read_json(self.path, {}) if self.path else {}
+            self._levels = {}
+            if isinstance(raw, dict):
+                for host, z in raw.items():
+                    if isinstance(host, str) and isinstance(z, (int, float)) and not isinstance(z, bool):
+                        self._levels[host] = self.clamp(z)
+        return self._levels
+
+    @staticmethod
+    def clamp(z):
+        return round(min(ZOOM_MAX, max(ZOOM_MIN, float(z))), 2)
+
+    def get(self, host):
+        return self.levels.get(host or "", 1.0) if host else 1.0
+
+    def set(self, host, z):
+        """Remember `z` for `host`; returns the level kept."""
+        z = self.clamp(z)
+        if not host:
+            return z
+        if abs(z - 1.0) < 1e-6:
+            if self.levels.pop(host, None) is None:
+                return 1.0
+        elif self.levels.get(host) == z:
+            return z
+        else:
+            self.levels[host] = z
+        if self.path:
+            write_json(self.path, dict(sorted(self.levels.items())))
+        return z
 
 
 SEARCH_ENGINES = {

@@ -29,7 +29,7 @@ import gi
 gi.require_version("WebKit", "6.0")
 from gi.repository import GLib, WebKit  # noqa: E402
 
-from . import storage  # noqa: E402
+from . import motion, storage  # noqa: E402
 
 # Each group becomes one WebKit content filter.
 GROUPS = {
@@ -54,6 +54,12 @@ LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
+# WebKit reads a list on the main loop (half a second or more for the ads
+# list) and then compiles it on a thread for several seconds more: a list
+# goes to WebKit only after this long without an animation, and the compiled
+# list goes into the pages only between animations.
+HAND_OFF_IDLE_S = 10.0
+QUIET_POLL_MS = 250  # how often they look for that moment
 
 
 def filter_id(group):
@@ -157,6 +163,11 @@ class Shield:
         if self._stale() or len(self.filters) < len(GROUPS):
             self.refresh()
 
+    def rule_count(self):
+        """How many rules the lists last compiled to ("164,327"), or None."""
+        count = self._rule_count()
+        return count if self.filters and count[:1].isdigit() else None
+
     def _rule_count(self):
         try:
             return f"{int(STAMP.read_text().split()[1]):,}"
@@ -237,7 +248,13 @@ class Shield:
         pending = list(outputs.items())
         total = sum(n for _, n in outputs.values())
 
+        def later(fn):
+            GLib.timeout_add(QUIET_POLL_MS, lambda: (fn(), False)[1])
+
         def next_one():
+            if pending and motion.idle_for() < HAND_OFF_IDLE_S:
+                later(next_one)
+                return
             if not pending:
                 self._apply()
                 STAMP.write_text(f"{time.time()} {total}")
@@ -248,11 +265,21 @@ class Shield:
 
             def done(store, result):
                 try:
-                    self.filters[group] = store.save_finish(result)
-                    self._apply()
+                    flt = store.save_finish(result)
                 except GLib.Error as e:
                     print(f"seek: WebKit refused the {group} rules: {e.message}")
-                next_one()
+                    flt = None
+
+                def put_in():
+                    if motion.busy():
+                        later(put_in)
+                        return
+                    if flt is not None:
+                        self.filters[group] = flt
+                        self._apply()
+                    next_one()
+
+                put_in()
 
             self.store.save(filter_id(group), GLib.Bytes.new(path.read_bytes()), None, done)
 
