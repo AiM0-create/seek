@@ -1,5 +1,7 @@
 # Seek: polish week, 7–11 December 2026
 
+> **Revised 7 Dec evening:** Tuesday onwards is replaced by [the revised plan](2026-12-07-polish-v2.md), which adds a day for page fidelity, memory and rough edges, and moves the release to Monday 14 Dec.
+
 The goal for the week: Seek feels like a finished everyday browser, not a port. Each day closes the visible gaps with Search and ends with something you can use, tested in the real window.
 
 ## Where Seek stands (1 December)
