@@ -15,7 +15,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
 from . import motion, pages, storage  # noqa: E402
-from . import pictures  # noqa: E402
+from . import covers, pictures  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
@@ -25,6 +25,8 @@ from .scalebin import cut  # noqa: E402
 from .split import Pair  # noqa: E402
 from .switcher import Switcher  # noqa: E402
 from .tab import Tab  # noqa: E402
+from .address import clean  # noqa: E402
+from .names import address as shown_address  # noqa: E402
 from .web import bare, host_of  # noqa: E402
 
 GAP = 8           # around the card
@@ -32,6 +34,7 @@ HOT_EDGE = 4      # the strip that brings a folded column out
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
+LINK_MS = 120     # a link's address goes this long after the pointer has left it
 DROP_EDGE = 120   # a tab dropped this close to the page's side opens beside it
 
 # (group, [(what it does, "keys / other keys")]), in two columns.
@@ -53,7 +56,7 @@ SHORTCUTS = (
     (
         ("Getting around", [
             ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
-            ("Copy the address", "Ctrl Shift C"), ("Bookmark this page", "Ctrl Shift D")]),
+            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D")]),
         ("On the page", [
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
@@ -135,6 +138,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._grace = None
         self._picture_timer = None
         self._toast_timer = None
+        self._link_timer = None
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
         self.set_default_size(1280, 820)
@@ -199,10 +203,15 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.empty.add_css_class("placeholder")
         self.stack.add_named(self.empty, "empty")
         self.stack.set_vexpand(True)
+        # Over a tab that is waking: its page as it was (covers.py).
+        self.cover = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_target=False, visible=False)
+        self._cover_of = self._cover_timer = None
+        pages_ = Gtk.Overlay(child=self.stack)
+        pages_.add_overlay(self.cover)
         self.bar = AddressBar(self)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self.bar)
-        page.append(self.stack)
+        page.append(pages_)
         self.card.set_child(page)
 
         self.progress = Gtk.ProgressBar()
@@ -226,6 +235,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.link_label.set_can_target(False)
         self.link_label.set_visible(False)
         self.card.add_overlay(self.link_label)
+        pointer = Gtk.EventControllerMotion()
+        pointer.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        pointer.connect("motion", self._mind_the_link)
+        self.card.add_controller(pointer)
 
         self.toast_label = Gtk.Label()
         self.toast_label.add_css_class("toast")
@@ -577,6 +590,8 @@ class BrowserWindow(Adw.ApplicationWindow):
             self._leave(prev)
             self.update_row(prev)
         self.preview.hide()
+        if tab is not self._cover_of:
+            (self._cover if tab.asleep else lambda _t: self._uncover())(tab)
         for t in tab.pair.tabs if tab.pair is not None else (tab,):
             self.app.load_queue.shown(id(t))
             if t.asleep and (t.state or t.url):
@@ -637,6 +652,9 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _remove(self, tab, close):
         partner = tab.pair.other(tab) if tab.pair is not None else None
         self.separate(tab, refresh=False)
+        covers.forget(tab)
+        if tab is self._cover_of:
+            self._uncover()
         i = self.tabs.index(tab)
         self.tabs.remove(tab)
         for t in self.tabs:
@@ -902,11 +920,63 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.progress.set_visible(False)
 
     def show_link(self, uri):
-        if uri:
-            self.link_label.set_label(bare(uri) if len(uri) < 400 else uri[:400])
+        if self._link_timer is not None:
+            GLib.source_remove(self._link_timer)
+            self._link_timer = None
+        if uri and self.app.settings["status_line"]:
+            self.link_label.set_label(bare(shown_address(uri[:400])))
             self.link_label.set_visible(True)
+        elif self.link_label.get_visible():
+            self._link_timer = GLib.timeout_add(LINK_MS, self._hide_link)
+
+    def _hide_link(self):
+        self._link_timer = None
+        self.link_label.set_visible(False)
+        self.link_label.set_halign(Gtk.Align.START)
+        return False
+
+    def _mind_the_link(self, _ctrl, x, y):
+        """The link's address steps aside when the pointer comes to it."""
+        label = self.link_label
+        if not label.get_visible() or label.get_halign() != Gtk.Align.START:
+            return
+        ok, b = label.compute_bounds(self.card)
+        if ok and x < b.get_x() + b.get_width() + 24 and y > b.get_y() - 24:
+            label.set_halign(Gtk.Align.END)
+
+    # -- the picture over a waking tab ---------------------------------------------------
+
+    def _uncover(self, after=0):
+        """Take it off, at once or in a moment."""
+        if self._cover_timer is not None:
+            GLib.source_remove(self._cover_timer)
+            self._cover_timer = None
+        if after:
+            self._cover_timer = GLib.timeout_add(after, self._cover_over)
         else:
-            self.link_label.set_visible(False)
+            self._cover_of = None
+            self.cover.set_visible(False)
+            self.cover.set_paintable(None)
+
+    def _cover_over(self):
+        self._cover_timer = None
+        self._uncover()
+        return False
+
+    def _cover(self, tab):
+        self._uncover()
+        path = covers.path_of(tab)
+        if tab.pair is None and path.exists():
+            self.cover.set_filename(str(path))
+            self.cover.set_visible(True)
+            self._cover_of = tab
+            self._uncover(covers.LONGEST_MS)
+
+    def page_came(self, tab, after=0):
+        """The tab's page has something to show, or never will."""
+        covers.forget(tab)
+        if tab is self._cover_of:
+            self._uncover(after)
 
     def toast(self, text):
         self.toast_label.set_label(text)
@@ -1109,6 +1179,14 @@ class BrowserWindow(Adw.ApplicationWindow):
         if tab and tab.url:
             self.get_display().get_clipboard().set(tab.url)
             self.toast("Address copied")
+
+    def copy_clean(self, url=None):
+        """The address without what only tells the site who shared it."""
+        tab = self._page_tab()
+        url = url or (tab.url if tab is not None else "")
+        if url:
+            self.get_display().get_clipboard().set(clean(url))
+            self.toast("Clean link copied")
 
     def zoom(self, step, tab=None):
         """Zoom the page in or out by `step`, or back to 100% for 0. The
@@ -1386,7 +1464,10 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_question: self.show_shortcuts,
             }
         elif state == M.CONTROL_MASK | M.ALT_MASK:
-            actions = {Gdk.KEY_n: lambda: self.field.open("beside" if tab else "new")}
+            actions = {
+                Gdk.KEY_n: lambda: self.field.open("beside" if tab else "new"),
+                Gdk.KEY_c: self.copy_clean,
+            }
         elif alt:
             actions = {
                 Gdk.KEY_Left: lambda: v and v.go_back(),
@@ -1425,6 +1506,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self._toast_timer:
             GLib.source_remove(self._toast_timer)
             self._toast_timer = None
+        self._uncover()
+        if self._link_timer:
+            GLib.source_remove(self._link_timer)
+            self._link_timer = None
         if self._picture_timer:
             GLib.source_remove(self._picture_timer)
             self._picture_timer = None

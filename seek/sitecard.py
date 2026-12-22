@@ -27,6 +27,7 @@ from gi.repository import GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
+from .names import display  # noqa: E402
 from .web import host_of  # noqa: E402
 
 WIDTH = 320
@@ -321,7 +322,7 @@ class SiteCard(Gtk.Popover):
         if w is None or tab is None:
             return
         url = tab.url or ""
-        host = host_of(url)
+        host = display(host_of(url))
         web = url.startswith(("http://", "https://"))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.add_css_class("site-card-box")

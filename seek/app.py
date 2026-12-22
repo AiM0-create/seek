@@ -22,7 +22,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import early, memory, news, session, storage  # noqa: E402
+from . import covers, early, memory, news, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
@@ -80,6 +80,7 @@ class SeekApp(Adw.Application):
         early.start()  # done already when started as `python3 -m seek`
         display = Gdk.Display.get_default()
         self.settings = storage.Settings()
+        covers.start()
         self.apply_theme()  # each window adds .dark itself
         self.history = History()
         self.downloads = Downloads(self)

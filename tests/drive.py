@@ -9,6 +9,7 @@ usage: drive.py PHASE PORT
   gtk3     a profile holding a session.json written by the GTK 3 build
   field    the field, the bar above the page, bookmarks, import and the welcome
   tabs     Ctrl+Tab, side by side, the little window, previews, the player, tabs that close
+  touches  a waking tab's picture, the link's address, clean links, the news
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -2735,6 +2736,62 @@ def tabs_phase(app):
     check("Ctrl+W closes it", lw not in app.windows and w in app.windows)
 
 
+# -- the finishing touches: a waking tab's picture, the link's address, clean links -------
+
+def touches(app):
+    from seek import covers
+    w = app.windows[0]
+    w.field.close()
+    a = w.open_tab(f"{BASE}/article.html?cover")
+    yield ("until", loaded(a), 15)
+    b = w.open_tab(f"{BASE}/page2.html")
+    yield ("until", loaded(b), 15)
+    a.sleep()
+    yield ("until", lambda: a.view is None, 5)
+    yield ("until", lambda: covers.path_of(a).exists(), 5)
+    check("a tab is pictured as it falls asleep", covers.path_of(a).exists())
+    w.select(a)
+    shown = w.cover.get_visible() and w.cover.get_paintable() is not None
+    yield ("until", loaded(a, "cover"), 15)
+    yield ("wait", 700)
+    check("the picture covers it as it wakes, then goes", shown and not w.cover.get_visible()
+          and not covers.path_of(a).exists())
+    w.select(b)
+    a.sleep()
+    yield ("until", lambda: a.view is None, 5)
+    w.select(a)
+    w.select(b)
+    check("it never covers another tab", not w.cover.get_visible())
+
+    w.show_link("https://example.com/somewhere")
+    yield ("wait", 100)
+    at = bounds(w.link_label, w.card)
+    w._mind_the_link(None, at[0] + 5, at[1] + 5)
+    yield ("wait", 100)
+    moved = bounds(w.link_label, w.card)
+    check("the link's address steps aside", moved[0] > at[0] + at[2], f"{at} {moved}")
+    w.show_link(None)
+    still = w.link_label.get_visible()
+    yield ("wait", 250)
+    check("and goes a moment after", still and not w.link_label.get_visible())
+
+    w.copy_clean("https://example.com/a?id=3&utm_source=x&fbclid=y")
+    got = []
+    w.get_display().get_clipboard().read_text_async(None, lambda c, r: got.append(c.read_text_finish(r)))
+    yield ("until", lambda: got, 5)
+    check("a clean link is copied", got == ["https://example.com/a?id=3"], str(got))
+    d = w.show_shortcuts()
+    yield ("wait", 500)
+    shot(w, "50-shortcuts")
+    d.force_close()
+    from seek import news
+    d = news.show(w)
+    yield ("wait", 500)
+    check("this version has its news", len(texts(d)) > 6, str(texts(d)[:3]))
+    shot(w, "51-news")
+    d.force_close()
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2743,7 +2800,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

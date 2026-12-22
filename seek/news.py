@@ -9,6 +9,15 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from . import __version__, plate  # noqa: E402
 
 NEWS = {
+    "0.2": [
+        ("Bring your things over", "Bookmarks, history and open tabs from Brave, Chrome, Edge or Chromium: "
+         "Settings, General."),
+        ("Bookmarks", "Ctrl+Shift+D keeps a page. A folder named Home fills the new tab's grid."),
+        ("Two pages side by side", "Drag a tab to the page's edge, or press Ctrl+Alt+N."),
+        ("Ctrl+Tab", "Goes back to the last used tab. Hold it to see them all."),
+        ("Links from other apps", "Open in a small window. Keep moves the page into Seek."),
+        ("The address above the page", "If you'd like it there: Settings, Appearance."),
+    ],
     "0.1": [
         ("Pages keep their icons", "Ad blocking no longer hides things that aren't ads."),
         ("Ads on YouTube", "Skipped, along with SoundCloud's."),

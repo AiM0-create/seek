@@ -118,6 +118,8 @@ DEFAULT_SETTINGS = {
     "smooth_scrolling": False,
     # Shift-click opens a link in a panel over the page.
     "peek": True,
+    # Where a link goes, at the foot of the page while the pointer is on it.
+    "status_line": True,
     # http:// pages are asked for over https:// first.
     "https_first": True,
     "block_ads": True,

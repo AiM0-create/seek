@@ -14,7 +14,8 @@ gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import pages  # noqa: E402
+from . import covers, pages  # noqa: E402
+from .address import clean  # noqa: E402
 from .web import WORLD, bare, host_of, is_local, web_context  # noqa: E402
 
 HTTPS_WAIT_S = 4  # for a site that never answers over https
@@ -305,7 +306,8 @@ class Tab:
             self.state = _encode_state(view)
         except (GLib.Error, AttributeError):
             self.state = None
-        view.evaluate_javascript("[...__seek.scroll(), __seek.typed()].join(',')", -1, WORLD, None, None, got_scroll)
+        ask = "[...__seek.scroll(), __seek.typed()].join(',')"
+        covers.save(self, lambda: view.evaluate_javascript(ask, -1, WORLD, None, None, got_scroll))
 
     def _drop_view(self, view):
         if self.view is not view:
@@ -452,8 +454,10 @@ class Tab:
             self.upgraded = None
             self._posting = False
             self.apply_zoom(v)
+            self.window.page_came(self, covers.AFTER_COMMIT_MS)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
+            self.window.page_came(self)
             if self.title != (v.get_title() or ""):
                 self.title = v.get_title() or ""
                 self.window.tab_changed(self)
@@ -515,6 +519,7 @@ class Tab:
                 return True
         elif self.upgraded is not None and uri == self.upgraded:
             return True  # stopped by _try_https: https is on its way
+        self.window.page_came(self)
         self.release()
         return False
 
@@ -694,6 +699,11 @@ class Tab:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
+    def _add_clean_link(self, menu, i, link):
+        action = Gio.SimpleAction.new("copy-clean", None)
+        action.connect("activate", lambda *_: self.window.copy_clean(link))
+        menu.insert(WebKit.ContextMenuItem.new_from_gaction(action, "Copy Clean Link", None), i + 1)
+
     def _on_context_menu(self, v, menu, hit):
         A = WebKit.ContextMenuAction
         for i, item in enumerate(list(menu.get_items())):
@@ -704,6 +714,8 @@ class Tab:
                 gaction.connect("activate", lambda *_: self.window.open_tab(link, after=self, select=False))
                 menu.remove(item)
                 menu.insert(WebKit.ContextMenuItem.new_from_gaction(gaction, "Open Link in New Tab", None), i)
+            elif act == A.COPY_LINK_TO_CLIPBOARD and hit.context_is_link() and clean(hit.get_link_uri()) != hit.get_link_uri():
+                self._add_clean_link(menu, i, hit.get_link_uri())
             elif act in (
                 A.OPEN_IMAGE_IN_NEW_WINDOW,
                 A.OPEN_VIDEO_IN_NEW_WINDOW,

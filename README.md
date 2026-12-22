@@ -2,7 +2,7 @@
 
 A small, quiet web browser for Linux, after the idea of
 [Search](https://github.com/driceroland/Search) for the Mac: a column of tabs,
-the page, and one field. No toolbar, start page or account.
+the page, and one field. No account, and a toolbar only if you ask for one.
 
 It runs on **WebKitGTK**, the engine GNOME Web uses and the Linux version of
 the engine inside Safari. It's already on your system, so Seek adds no
@@ -37,6 +37,15 @@ second copy of Chromium.
   it. "Open as Tab" keeps it without reloading. `Ctrl+F` searches the page in
   the Peek; `Ctrl+L`, `Ctrl+T` and `Ctrl+K` open the field over it, and going
   somewhere from the field puts the Peek away.
+- **Many tabs.**
+  - `Ctrl+Tab` goes back to the last used tab; hold it to see them as cards.
+  - Two pages side by side: drag a tab to the page's edge, `Alt+click` a link,
+    or press `Ctrl+Alt+N`. Drag a tab out of the window to give it its own.
+  - Links from other apps open in a small window. Keep moves the page into Seek.
+  - What plays out of sight has a row at the foot of the column.
+  - Old tabs can close themselves (off by default).
+- **Bookmarks, history and downloads** each have a page you can search.
+  Settings, General brings them over from Brave, Chrome, Edge or Chromium.
 - **Links.** Middle-click or `Ctrl+click` opens a link in a background tab;
   `Ctrl+Shift+click` opens it in front.
 - **Back and forward.** `Alt+←`/`Alt+→`, `Ctrl+[`/`Ctrl+]`, the mouse's side
@@ -159,6 +168,12 @@ this, so they never touch your real browser.
 | `seek/bookmarks.py`, `seek/bookmarks_page.py` | Bookmarks, their HTML file, and `seek://bookmarks` |
 | `seek/importer.py`, `seek/import_page.py` | Bringing bookmarks, history and tabs from Brave, Chrome, Edge or Chromium |
 | `seek/welcome.py` | The first run |
+| `seek/split.py` | Two tabs side by side, and the divider |
+| `seek/switcher.py`, `seek/preview.py`, `seek/pictures.py` | The `Ctrl+Tab` cards, a pin's preview, and their pictures |
+| `seek/little.py` | The small window for links from other apps |
+| `seek/archive.py` | The tabs that closed themselves |
+| `seek/covers.py` | The picture over a waking tab |
+| `seek/names.py` | Host names as they're safe to show (pure Python) |
 | `seek/news.py` | What's new, shown once after an update |
 | `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread; opens only the desktop GPU's drivers |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
@@ -175,7 +190,7 @@ tests/run.sh
 (needs the internet).
 
 The suite runs the unit tests, then the checks against the real app in phases (`first`,
-`restore`, `gtk3`, `pages`, `field`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
+`restore`, `gtk3`, `pages`, `field`, `tabs`, `touches`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
 on X11 so screenshots work; frame timing and launch timing run on native

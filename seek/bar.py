@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from .web import at_rest  # noqa: E402
+from .web import at_rest, host_of, is_local  # noqa: E402
 
 DIM = 0.55  # of the address, all but the name
 
@@ -68,7 +68,9 @@ class AddressBar(Gtk.WindowHandle):
         if url and url != "about:blank":
             before, name, after = (GLib.markup_escape_text(p) for p in at_rest(url))
             dim = lambda t: f'<span alpha="{int(DIM * 100)}%">{t}</span>' if t else ""  # noqa: E731
-            self.label.set_markup(dim(before) + name + dim(after))
+            plain = url.startswith("http://") and not is_local(host_of(url))
+            self.label.set_markup(dim("Not secure — " if plain else "") + dim(before)
+                                  + f'<span weight="500">{name}</span>' + dim(after))
         else:
             self.label.set_markup(f'<span alpha="{int(DIM * 100)}%">Search or enter address</span>')
         web = url.startswith(("http://", "https://"))

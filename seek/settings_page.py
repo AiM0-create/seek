@@ -216,6 +216,8 @@ SECTIONS = [
         ("Links", [
             Row("Links from other apps in a small window", "Keep moves the page to the main window. Off, they open as tabs",
                 toggle("little_window"), "little external mail popup"),
+            Row("Show where a link goes", "At the foot of the page, while the pointer is on it", toggle("status_line"),
+                "status bar hover url preview"),
             Row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front",
                 toggle("peek"), "preview panel"),
         ]),

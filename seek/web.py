@@ -15,6 +15,7 @@ from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
 from . import address, storage  # noqa: E402
 from .address import is_local  # noqa: E402, F401
+from .names import ascii_of, display  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAGE_JS = (HERE / "page.js").read_text()
@@ -59,15 +60,18 @@ def at_rest(url):
     name is the part that says whose it is."""
     try:
         p = urlparse(url or "")
-        host, port = p.hostname or "", p.port
+        host, port = ascii_of(p.hostname or ""), p.port
     except ValueError:
         return "", bare(url), ""
     if p.scheme not in ("http", "https") or not host:
         return "", bare(url), ""
     host = host.removeprefix("www.") if host.count(".") >= 2 else host
-    name = base_domain(host)
+    # The same labels as shown: the name is the last few, in any alphabet.
+    count = base_domain(host).count(".") + 1
+    labels = display(host).split(".")
+    before, name = ".".join(labels[:-count]), ".".join(labels[-count:])
     after = (f":{port}" if port else "") + (p.path if p.path != "/" else "") + (f"?{p.query}" if p.query else "")
-    return host.removesuffix(name), name, after
+    return before + "." if before else "", name, after
 
 
 def host_of(url):

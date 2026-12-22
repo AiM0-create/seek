@@ -18,6 +18,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 from . import motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .pages import icon_of  # noqa: E402
+from .names import display  # noqa: E402
 from .web import bare, host_of, pin_letter  # noqa: E402
 
 ROW_H = 28        # a tab row
@@ -350,6 +351,7 @@ class Column(Gtk.Box):
             self.site_button.set_visible(False)
             self._site_spacer.set_visible(True)
             return
+        host = display(host)
         self._host.set_label(host)
         self._lock.set_from_icon_name(
             "channel-secure-symbolic" if secure else "channel-insecure-symbolic")

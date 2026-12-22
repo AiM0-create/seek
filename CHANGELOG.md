@@ -1,0 +1,41 @@
+# Changelog
+
+## 0.2 (23 December 2026)
+
+### New
+
+- **Seek's own pages:** Settings (`Ctrl+,`), History (`Ctrl+H`), Downloads (`Ctrl+J`), Bookmarks (`Ctrl+Shift+O`) and
+  Closed Tabs, each with a search.
+- **Bring things over** from Brave, Chrome, Edge or Chromium: bookmarks, history and open tabs. It counts first, and
+  only reads the other browser's files. No passwords yet.
+- **Bookmarks** (`Ctrl+Shift+D`), with folders and an HTML file in and out. A folder named Home fills the new tab's grid.
+- **The field:** finishes an address from one letter, forgives a slip, searches a site (`Tab`, or `yt cats`), and finds
+  bookmarks and Seek's own pages. `Ctrl+K` lists the last used tabs first.
+- **The address above the page**, if you want it (Settings, Appearance).
+- **Two pages side by side:** drag a tab to the page's edge, `Alt`-click a link, or press `Ctrl+Alt+N`.
+- **`Ctrl+Tab`** goes back to the last used tab; held, it shows them as cards. `Ctrl+PgDn` still goes to the next one.
+- **A small window for links from other apps.** Keep moves the page into Seek without loading it again.
+- **A tab dragged out of the window** gets a window of its own.
+- **A row for what plays out of sight,** with play and pause, and a preview when you rest on a pin.
+- **Tabs that close themselves** after 12 hours to a month, if you ask for it. They're listed for 30 days.
+- **Copy Clean Link** (`Ctrl+Alt+C`) leaves the trackers out.
+- A welcome on the first start, and a logo.
+
+### Better
+
+- **Pages keep their icons and pictures.** Ad blocking no longer hides things that aren't ads.
+- **Ads on YouTube** are skipped.
+- **Less memory:** new filter lists are prepared outside the window's process, and idle tabs sleep sooner when the system
+  runs short.
+- **http pages** are asked for over https first.
+- **Look-alike names** in other alphabets are shown as what they are.
+- A waking tab shows its page as it was until it's back.
+
+### Fixed
+
+- A crash as Seek started, when two threads opened the graphics drivers at once.
+- A tab lost its name when it went to sleep.
+
+## 0.1
+
+The first version: a column of tabs, one field, and Brave's ad blocking.
