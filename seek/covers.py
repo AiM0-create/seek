@@ -8,8 +8,9 @@ import threading
 import gi
 
 gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Gdk, GLib, WebKit  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, WebKit  # noqa: E402
 
 from . import storage  # noqa: E402
 
@@ -44,7 +45,12 @@ def save(tab, then):
             def write():
                 try:
                     DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    Gdk.pixbuf_get_from_texture(texture).savev(str(path), "jpeg", ["quality"], ["80"])
+                    page = Gdk.pixbuf_get_from_texture(texture)
+                    w, h = page.get_width(), page.get_height()
+                    solid = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)  # JPEG has no clear pixels
+                    solid.fill(0xFFFFFFFF)
+                    page.composite(solid, 0, 0, w, h, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+                    solid.savev(str(path), "jpeg", ["quality"], ["80"])
                 except (GLib.Error, OSError, AttributeError):
                     path.unlink(missing_ok=True)
 

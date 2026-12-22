@@ -1,3 +1,4 @@
+/* Font sizes are in pt so that they follow the desktop's text size: 0.75pt is 1px. */
 /* Seek's chrome, in Search's greys. Light first; the window gets .dark in dark mode.
    Points are pixels one to one: 12.5 pt in Search is 12.5px here. */
 
@@ -40,7 +41,7 @@ button.pin { min-width: 30px; min-height: 30px; padding: 0; border-radius: 8px;
 button.pin:hover { background: @hairline; }
 button.pin.active { background: @hairline; color: @ink; }
 button.pin.asleep { color: @muted; }
-.pin-letter { font-size: 12px; }
+.pin-letter { font-size: 9pt; }
 
 .highlight { background: @wash; border-radius: 9px; }
 
@@ -48,13 +49,13 @@ button.pin.asleep { color: @muted; }
   transition: background-color 140ms ease-out; }
 .tab-row:hover { background: @hover; }
 .tab-row.selected, .tab-row.selected:hover { background: transparent; }
-.tab-row .title { font-size: 12.5px; color: @ink; }
+.tab-row .title { font-size: 9.375pt; color: @ink; }
 .tab-row.asleep .title { color: @asleep; }
-.tab-row .letter { font-size: 8px; font-weight: 600; color: @muted; background: @wash;
+.tab-row .letter { font-size: 6pt; font-weight: 600; color: @muted; background: @wash;
   border-radius: 4px; }
 .tab-row.selected .letter { background: @ground; }
 .tab-row .audio { color: @muted; }
-.tab-row.new-tab, .tab-row.new-tab label { color: @faint; font-size: 12.5px; }
+.tab-row.new-tab, .tab-row.new-tab label { color: @faint; font-size: 9.375pt; }
 .tab-row.new-tab:hover, .tab-row.new-tab:hover label { color: @muted; }
 
 button.tab-close { min-width: 18px; min-height: 18px; padding: 0; border-radius: 6px;
@@ -69,7 +70,7 @@ button.tab-close:hover { background: @hairline; color: @ink; }
 .column-foot { padding: 4px 6px 6px 6px; }
 .column-foot button { min-height: 26px; padding: 0 8px; border-radius: 8px; color: @muted; }
 .column-foot button:hover { background: @hover; }
-.column-foot .host { font-size: 12px; color: @muted; }
+.column-foot .host { font-size: 9pt; color: @muted; }
 .column-foot image.safe { color: @safe; }
 .column-foot image.unsafe { color: @unsafe; }
 
@@ -103,7 +104,7 @@ button.tab-close:hover { background: @hairline; color: @ink; }
 window.seek-window, window.seek-window.background { background: @frame; color: @ink; }
 .card { background: @ground; border-radius: 10px; border: 1px solid @hairline; }
 .card.bare { border-radius: 0; border: none; }
-.card .placeholder { color: @faint; font-size: 13px; }
+.card .placeholder { color: @faint; font-size: 9.75pt; }
 
 /* the folded column, slid out over the page */
 .column.over { border-right: 1px solid @hairline; box-shadow: 0 0 24px rgba(0, 0, 0, 0.10); }
@@ -113,25 +114,25 @@ window.seek-window, window.seek-window.background { background: @frame; color: @
 .loading-line trough { background: transparent; border: none; box-shadow: none; }
 .loading-line progress { background: @muted; border-radius: 0; }
 
-.status-line { margin: 0 0 6px 6px; padding: 3px 8px; border-radius: 6px; font-size: 11.5px;
+.status-line { margin: 0 0 6px 6px; padding: 3px 8px; border-radius: 6px; font-size: 8.625pt;
   background: @ground; color: @muted; border: 1px solid @hairline; }
-.toast { padding: 7px 14px; border-radius: 9px; font-size: 12.5px; background: @ink; color: @ground; }
+.toast { padding: 7px 14px; border-radius: 9px; font-size: 9.375pt; background: @ink; color: @ground; }
 
 .find-bar { padding: 4px 4px 4px 6px; border-radius: 10px; background: @ground;
   border: 1px solid @hairline; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10); }
 .find-bar button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px; color: @muted; }
-.find-bar .dim, .menu-box .dim, .field .dim { color: @muted; font-size: 12px; }
+.find-bar .dim, .menu-box .dim, .field .dim { color: @muted; font-size: 9pt; }
 
 /* -- the field ---------------------------------------------------------------- */
 
 .field { padding: 6px; border-radius: 12px; background: @ground; color: @ink;
   border: 1px solid @hairline; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16); }
-entry.field-entry { min-height: 38px; padding: 0 10px; font-size: 15px; background: transparent;
+entry.field-entry { min-height: 38px; padding: 0 10px; font-size: 11.25pt; background: transparent;
   border: none; box-shadow: none; outline: none; color: @ink; }
 .field-list { background: transparent; margin-top: 4px; }
 .field-list row { min-height: 0; padding: 0; border-radius: 8px; background: transparent; }
 .field-list row:selected { background: @wash; color: @ink; }
-.field-row { min-height: 30px; padding: 0 10px; font-size: 13px; }
+.field-row { min-height: 30px; padding: 0 10px; font-size: 9.75pt; }
 .field-row image { color: @muted; }
 
 /* -- menus ----------------------------------------------------------------------- */
@@ -169,8 +170,8 @@ window.seek-window.dark, window.seek-window.dark.background { background: @frame
 .peek { background: @ground; border-radius: 10px; border: 1px solid @hairline;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); }
 .peek-bar { padding: 6px 6px 6px 14px; border-bottom: 1px solid @hairline; }
-.peek-host { color: @muted; font-size: 12.5px; }
-.peek-bar button { min-height: 24px; padding: 0 10px; border-radius: 7px; color: @ink; font-size: 12.5px; font-weight: normal; }
+.peek-host { color: @muted; font-size: 9.375pt; }
+.peek-bar button { min-height: 24px; padding: 0 10px; border-radius: 7px; color: @ink; font-size: 9.375pt; font-weight: normal; }
 .peek-bar button.peek-close { min-width: 24px; padding: 0; color: @muted; }
 .dark .peek { background: @ground_dark; border-color: @hairline_dark; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
 .dark .peek-bar { border-color: @hairline_dark; }
@@ -186,24 +187,24 @@ popover.site-card > contents { padding: 0; border-radius: 12px; background: @gro
 .site-card-box > .card-row { padding: 10px 14px; border-top: 1px solid @hairline; }
 .site-card-box > .card-row:first-child { border-top: none; }
 .site-card-box > .card-head { padding: 14px 16px 12px 16px; }
-.card-name { font-size: 14px; font-weight: 600; color: @ink; }
-.card-host, .card-dim { font-size: 12px; color: @muted; }
-.card-text { font-size: 12.5px; color: @ink; }
-.card-address { font-size: 12px; color: @muted; }
-.card-section-title { font-size: 11px; font-weight: 600; color: @muted; margin-bottom: 2px; }
+.card-name { font-size: 10.5pt; font-weight: 600; color: @ink; }
+.card-host, .card-dim { font-size: 9pt; color: @muted; }
+.card-text { font-size: 9.375pt; color: @ink; }
+.card-address { font-size: 9pt; color: @muted; }
+.card-section-title { font-size: 8.25pt; font-weight: 600; color: @muted; margin-bottom: 2px; }
 .site-card image.lock { margin-top: 1px; }
 .site-card image.lock.safe { color: @safe; }
 .site-card image.lock.unsafe { color: @unsafe; }
 .site-card image.lock.file { color: @muted; }
 .card-line { min-height: 30px; }
 .site-card button { font-weight: normal; box-shadow: none; }
-.site-card button.card-pill { min-height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px;
+.site-card button.card-pill { min-height: 24px; padding: 0 10px; border-radius: 7px; font-size: 9pt;
   background: @wash; color: @ink; transition: background-color 140ms ease-out; }
 .site-card button.card-pill:hover { background: @hairline; }
 .site-card button.card-step { min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px; color: @ink; }
 .site-card button.card-step image { -gtk-icon-size: 12px; }
 .site-card button.card-percent { min-width: 52px; min-height: 26px; padding: 0 4px; border-radius: 7px;
-  font-size: 12.5px; color: @muted; font-feature-settings: "tnum"; }
+  font-size: 9.375pt; color: @muted; font-feature-settings: "tnum"; }
 .site-card button.card-step:hover, .site-card button.card-percent:hover { background: @hover; }
 .site-card button.card-disclosure { padding: 0; min-height: 26px; background: none; }
 .site-card button.card-disclosure image { -gtk-icon-size: 12px; }
@@ -215,7 +216,7 @@ popover.site-card > contents { padding: 0; border-radius: 12px; background: @gro
 .site-card button.card-action { padding: 7px 0 6px 0; border-radius: 8px; color: @ink;
   transition: background-color 140ms ease-out; }
 .site-card button.card-action:hover { background: @hover; }
-.card-action-label { font-size: 11px; color: @muted; }
+.card-action-label { font-size: 8.25pt; color: @muted; }
 
 .dark popover.site-card > contents { background: @ground_dark; color: @ink_dark; border-color: @hairline_dark;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); }
@@ -244,14 +245,14 @@ window.seek-window.dark popover, window.seek-window.dark .find-bar {
 /* -- keyboard shortcuts ------------------------------------------------------ */
 
 .shortcuts { padding: 4px 20px 24px 20px; }
-.shortcuts label { font-size: 12.5px; color: @ink; }
-.shortcuts label.shortcuts-title { font-size: 11px; font-weight: 600; color: @muted; margin-left: 2px; }
+.shortcuts label { font-size: 9.375pt; color: @ink; }
+.shortcuts label.shortcuts-title { font-size: 8.25pt; font-weight: 600; color: @muted; margin-left: 2px; }
 .shortcuts-card { border: 1px solid @hairline; border-radius: 12px; background: @ground; }
 .shortcuts-card > box { padding: 7px 10px 7px 12px; border-top: 1px solid @hairline; }
 .shortcuts-card > box:first-child { border-top: none; }
-.shortcuts label.keycap { font-size: 11px; color: @muted; background: @wash; border-radius: 5px;
+.shortcuts label.keycap { font-size: 8.25pt; color: @muted; background: @wash; border-radius: 5px;
   padding: 2px 6px; min-width: 10px; }
-.shortcuts label.shortcuts-or { font-size: 11px; color: @muted; }
+.shortcuts label.shortcuts-or { font-size: 8.25pt; color: @muted; }
 .dark .shortcuts label { color: @ink_dark; }
 .dark .shortcuts label.shortcuts-title, .dark .shortcuts label.shortcuts-or { color: @muted_dark; }
 .dark .shortcuts-card { border-color: @hairline_dark; background: @ground_dark; }
@@ -260,16 +261,16 @@ window.seek-window.dark popover, window.seek-window.dark .find-bar {
 
 /* -- the field: a site's chip, the hint, the Home tiles; the bar above the page -------- */
 
-.field-chip { font-size: 12px; font-weight: 500; color: @ink; background: @wash; border-radius: 7px;
+.field-chip { font-size: 9pt; font-weight: 500; color: @ink; background: @wash; border-radius: 7px;
   min-height: 22px; padding: 0 8px; margin-left: 8px; }
-.field-hint { font-size: 11.5px; color: @muted; padding: 0 10px; }
+.field-hint { font-size: 8.625pt; color: @muted; padding: 0 10px; }
 .field-home { padding: 8px 4px 4px 4px; }
 button.home-tile { min-height: 50px; padding: 0 12px; border-radius: 14px; background: @wash; color: @ink;
-  font-size: 12.5px; font-weight: normal; box-shadow: none; transition: background-color 140ms ease-out; }
+  font-size: 9.375pt; font-weight: normal; box-shadow: none; transition: background-color 140ms ease-out; }
 button.home-tile:hover { background: @hairline; }
 .home-letter { min-width: 20px; min-height: 20px; border-radius: 6px; background: @ground; color: @muted;
-  font-size: 10px; font-weight: 600; }
-.in-bar entry.field-entry { min-height: 28px; font-size: 12px; background: @wash; border-radius: 9px; }
+  font-size: 7.5pt; font-weight: 600; }
+.in-bar entry.field-entry { min-height: 28px; font-size: 9pt; background: @wash; border-radius: 9px; }
 .in-bar .field-list { margin-top: 6px; }
 
 .address-bar { min-height: 44px; padding: 0 8px; background: @ground; border-bottom: 1px solid @hairline; }
@@ -278,7 +279,7 @@ button.home-tile:hover { background: @hairline; }
 .address-bar button:hover { background: @hover; color: @ink; }
 .address-bar button:disabled { opacity: 0.5; }
 .address-bar button:disabled:hover { background: none; color: @muted; }
-.address-bar button.address { padding: 0 10px; border-radius: 9px; background: @hover; font-size: 12px; font-weight: normal; }
+.address-bar button.address { padding: 0 10px; border-radius: 9px; background: @hover; font-size: 9pt; font-weight: normal; }
 .address-bar button.address:hover { background: @wash; }
 .address-bar image.safe { color: @safe; }
 .address-bar image.unsafe { color: @unsafe; }
@@ -307,24 +308,24 @@ button.home-tile:hover { background: @hairline; }
 .switcher { background: rgba(0, 0, 0, 0.12); }
 .switcher-cards { padding: 12px; border-radius: 18px; background: @ground; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18); }
 button.switcher-card { padding: 7px; border: 1px solid transparent; border-radius: 12px; background: none; box-shadow: none;
-  color: @ink; font-size: 12px; font-weight: normal; }
+  color: @ink; font-size: 9pt; font-weight: normal; }
 button.switcher-card.on { background: @wash; border-color: @hairline; }
 .switcher-picture { border-radius: 7px; background: @wash; }
-.switcher .letter, .players .letter { font-size: 8px; font-weight: 600; color: @muted; background: @wash; border-radius: 4px; }
+.switcher .letter, .players .letter { font-size: 6pt; font-weight: 600; color: @muted; background: @wash; border-radius: 4px; }
 
 .preview { background: @ground; border: 1px solid @hairline; border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16); }
 .preview-words { padding: 9px 12px 10px 12px; }
-.preview-title { font-size: 12.5px; font-weight: 500; color: @ink; }
-.preview-detail { font-size: 11.5px; color: @muted; }
+.preview-title { font-size: 9.375pt; font-weight: 500; color: @ink; }
+.preview-detail { font-size: 8.625pt; color: @muted; }
 
 .players { padding: 4px 10px 0 10px; }
 .players button { min-height: 28px; padding: 0 7px; border-radius: 9px; background: none; box-shadow: none; color: @ink;
-  font-size: 12px; font-weight: normal; }
+  font-size: 9pt; font-weight: normal; }
 .players button:hover { background: @hover; }
 .players button.play-pause { min-width: 28px; padding: 0; color: @muted; }
 .players button.play-pause image { -gtk-icon-size: 12px; }
 
-.address-bar button.keep { padding: 0 12px; margin: 0 4px; border-radius: 9px; background: @ink; color: @ground; font-size: 12px; }
+.address-bar button.keep { padding: 0 12px; margin: 0 4px; border-radius: 9px; background: @ink; color: @ground; font-size: 9pt; }
 .address-bar button.keep:hover { background: @ink; color: @ground; opacity: 0.86; }
 
 .dark .split-divider { background: @frame_dark; border-color: @hairline_dark; }

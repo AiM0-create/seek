@@ -97,6 +97,18 @@ class Brave(unittest.TestCase):
         self.assertEqual([(p.browser, p.name) for p in I.profiles(self.home)], [("Brave", "Work"), ("Brave", "Default")])
         self.assertEqual(I.profiles(tempfile.mkdtemp()), [])
 
+    def test_a_snap_beside_an_empty_folder(self):
+        home = Path(tempfile.mkdtemp())
+        (home / ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts").mkdir(parents=True)
+        real = home / "snap/brave/current/.config/BraveSoftware/Brave-Browser/Default"
+        real.mkdir(parents=True)
+        (real / "Bookmarks").write_text("{}")
+        self.assertEqual([p.path for p in I.profiles(home)], [real])
+        usual = home / ".config/BraveSoftware/Brave-Browser/Default"
+        usual.mkdir()
+        (usual / "Bookmarks").write_text("{}")
+        self.assertEqual(len({p.key for p in I.profiles(home)}), 2)
+
     def test_bookmarks(self):
         got = I.read_bookmarks(I.profiles(self.home)[0])
         self.assertEqual(shape(got), [("A", "https://a.com/"), ("Other", [("F", [("B", "https://b.com/")])])])

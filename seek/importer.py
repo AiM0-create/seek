@@ -36,10 +36,7 @@ SINCE_1601 = 11644473600
 class Profile:
     def __init__(self, browser, root, path, name):
         self.browser, self.root, self.path, self.name = browser, root, path, name
-
-    @property
-    def key(self):
-        return f"{self.browser}/{self.path.name}"
+        self.key = f"{browser}/{path.name}"  # what was brought from it is remembered by
 
 
 def _safe(root, path, most=None):
@@ -70,28 +67,35 @@ def profiles(home=None):
     home = Path(home or Path.home())
     out = []
     for browser, places in BROWSERS:
-        root = next((home / p for p in places if (home / p).is_dir()), None)
-        if root is None:
-            continue
-        state = _json(root, root / "Local State")
-        info = state.get("profile") if isinstance(state, dict) else None
-        info = info if isinstance(info, dict) else {}
-        names = info.get("info_cache") if isinstance(info.get("info_cache"), dict) else {}
-        found = []
-        try:
-            folders = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink())
-        except OSError:
-            continue
-        for p in folders:
-            if p.name in ("Guest Profile", "System Profile") or not any((p / f).exists() for f in ("Bookmarks", "History")):
-                continue
-            meta = names.get(p.name)
-            name = meta.get("name") if isinstance(meta, dict) else None
-            found.append(Profile(browser, root, p, name if isinstance(name, str) and name else p.name))
-        last = info.get("last_used")
-        found.sort(key=lambda p: p.path.name != last)
-        out += found
+        # Every place it may be: a snap or Flatpak browser can leave an empty
+        # folder where the ordinary one would keep its profiles.
+        for place in places:
+            if (home / place).is_dir():
+                out += _profiles_in(browser, home / place, {p.key for p in out})
     return out
+
+
+def _profiles_in(browser, root, taken):
+    state = _json(root, root / "Local State")
+    info = state.get("profile") if isinstance(state, dict) else None
+    info = info if isinstance(info, dict) else {}
+    names = info.get("info_cache") if isinstance(info.get("info_cache"), dict) else {}
+    found = []
+    try:
+        folders = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        return []
+    for p in folders:
+        if p.name in ("Guest Profile", "System Profile") or not any((p / f).exists() for f in ("Bookmarks", "History")):
+            continue
+        meta = names.get(p.name)
+        name = meta.get("name") if isinstance(meta, dict) else None
+        found.append(Profile(browser, root, p, name if isinstance(name, str) and name else p.name))
+        if found[-1].key in taken:
+            found[-1].key += f" ({root})"  # the same browser, installed twice
+    last = info.get("last_used")
+    found.sort(key=lambda p: p.path.name != last)
+    return found
 
 
 def read_bookmarks(profile):

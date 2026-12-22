@@ -9,20 +9,20 @@
 
 .plate { background: var(--ground); color: var(--ink); }
 .plate-column { padding: 44px 22px 40px 22px; }
-.plate-heading { font-size: 22px; font-weight: 600; color: var(--ink); }
-.plate-group { font-size: 11.5px; font-weight: 600; color: alpha(var(--ink), 0.62); margin: 0 2px; }
+.plate-heading { font-size: 16.5pt; font-weight: 600; color: var(--ink); }
+.plate-group { font-size: 8.625pt; font-weight: 600; color: alpha(var(--ink), 0.62); margin: 0 2px; }
 .plate-card { border: 1px solid var(--hairline); border-radius: 11px; }
 .plate-card > * { border-top: 1px solid var(--hairline); }
 .plate-card > *:first-child { border-top: none; }
 .plate-line { padding: 11px 14px; min-height: 26px; }
-.plate-title { font-size: 13px; color: var(--ink); }
-.plate-detail { font-size: 11.5px; color: var(--muted); }
-.plate-nothing { font-size: 13px; color: var(--muted); padding: 40px 0; }
-.plate-time { font-size: 11.5px; color: var(--muted); font-feature-settings: "tnum"; }
+.plate-title { font-size: 9.75pt; color: var(--ink); }
+.plate-detail { font-size: 8.625pt; color: var(--muted); }
+.plate-nothing { font-size: 9.75pt; color: var(--muted); padding: 40px 0; }
+.plate-time { font-size: 8.625pt; color: var(--muted); font-feature-settings: "tnum"; }
 .plate .dimmed { opacity: 0.5; }
 
 .plate button { font-weight: normal; box-shadow: none; color: var(--ink); }
-.plate button.plate-pill, .news button.plate-pill { min-height: 24px; padding: 0 11px; border-radius: 13px; font-size: 11.5px;
+.plate button.plate-pill, .news button.plate-pill { min-height: 24px; padding: 0 11px; border-radius: 13px; font-size: 8.625pt;
   background: none; border: 1px solid var(--hairline); font-weight: normal; box-shadow: none; color: var(--ink);
   transition: background-color 140ms ease-out; }
 .plate button.plate-pill:hover { background: var(--hover); }
@@ -41,42 +41,42 @@
 .plate switch > image { min-width: 0; min-height: 0; -gtk-icon-size: 1px; opacity: 0; }
 
 .plate toggle-group { background: var(--wash); border-radius: 9px; padding: 2px; min-height: 0; }
-.plate toggle-group > toggle { font-size: 11.5px; font-weight: normal; min-height: 20px; padding: 0 12px; border-radius: 7px;
+.plate toggle-group > toggle { font-size: 8.625pt; font-weight: normal; min-height: 20px; padding: 0 12px; border-radius: 7px;
   color: var(--muted); }
 .plate toggle-group > toggle:checked { background: var(--ground); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10); }
 
 .plate-steps { background: var(--wash); border-radius: 12px; }
-.plate-steps button { min-height: 24px; min-width: 26px; padding: 0; border-radius: 12px; background: none; font-size: 12px; }
-.plate-steps button.value { min-width: 62px; font-size: 11.5px; font-feature-settings: "tnum"; }
+.plate-steps button { min-height: 24px; min-width: 26px; padding: 0; border-radius: 12px; background: none; font-size: 9pt; }
+.plate-steps button.value { min-width: 62px; font-size: 8.625pt; font-feature-settings: "tnum"; }
 .plate-steps button:hover { background: var(--hairline); }
 
-.plate dropdown > button { min-height: 24px; padding: 0 9px; border-radius: 8px; background: var(--wash); font-size: 12px; }
-.plate entry.plate-hunt, .plate .plate-hunt { min-height: 32px; border-radius: 10px; background: var(--wash); font-size: 13px;
+.plate dropdown > button { min-height: 24px; padding: 0 9px; border-radius: 8px; background: var(--wash); font-size: 9pt; }
+.plate entry.plate-hunt, .plate .plate-hunt { min-height: 32px; border-radius: 10px; background: var(--wash); font-size: 9.75pt;
   color: var(--ink); border: none; box-shadow: none; outline-width: 0; }
 .plate .plate-hunt image { color: var(--muted); -gtk-icon-size: 13px; }
 
 .plate-letter { min-width: 18px; min-height: 18px; border-radius: 5px; background: var(--wash); color: var(--muted);
-  font-size: 9px; font-weight: 600; }
+  font-size: 6.75pt; font-weight: 600; }
 .plate progressbar, .plate progressbar trough, .plate progressbar progress { min-height: 3px; border-radius: 2px; }
 .plate progressbar trough { background: var(--wash); }
 .plate progressbar progress { background: var(--ink); }
 
 /* settings: the rail */
 .plate-rail { background: alpha(var(--wash), 0.45); border-right: 1px solid var(--hairline); padding: 14px 10px; }
-.plate-rail .plate-hunt { min-height: 28px; font-size: 12px; margin-bottom: 10px; }
-.plate-rail button.section { min-height: 30px; padding: 0 9px; border-radius: 8px; background: none; font-size: 12.5px; }
+.plate-rail .plate-hunt { min-height: 28px; font-size: 9pt; margin-bottom: 10px; }
+.plate-rail button.section { min-height: 30px; padding: 0 9px; border-radius: 8px; background: none; font-size: 9.375pt; }
 .plate-rail button.section image { color: var(--muted); -gtk-icon-size: 14px; }
 .plate-rail button.section.none { opacity: 0.4; }
-.plate-rail .count { font-size: 11px; color: var(--muted); }
+.plate-rail .count { font-size: 8.25pt; color: var(--muted); }
 .plate-rail .chosen { background: var(--ground); border-radius: 8px; box-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgba(0, 0, 0, 0.06); }
 .dark .plate-rail .chosen { background: @hairline_dark; }
-.plate button.advanced { min-height: 26px; padding: 0 6px; background: none; font-size: 11.5px; color: var(--muted); }
+.plate button.advanced { min-height: 26px; padding: 0 6px; background: none; font-size: 8.625pt; color: var(--muted); }
 
 .news { background: var(--ground); color: var(--ink); padding: 22px; }
-.news .plate-detail { font-size: 12.5px; }
+.news .plate-detail { font-size: 9.375pt; }
 
 .plate-edit { padding: 10px; }
-.welcome-text { font-size: 14px; color: var(--muted); }
+.welcome-text { font-size: 10.5pt; color: var(--muted); }
 .welcome-foot { padding: 0 22px 28px 22px; }
 .welcome-foot .dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: var(--faint); }
 .welcome-foot .dot.on { background: var(--ink); }

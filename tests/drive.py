@@ -2767,7 +2767,7 @@ def touches(app):
     yield ("wait", 100)
     at = bounds(w.link_label, w.card)
     w._mind_the_link(None, at[0] + 5, at[1] + 5)
-    yield ("wait", 100)
+    yield ("until", lambda: bounds(w.link_label, w.card)[0] > at[0], 3)
     moved = bounds(w.link_label, w.card)
     check("the link's address steps aside", moved[0] > at[0] + at[2], f"{at} {moved}")
     w.show_link(None)

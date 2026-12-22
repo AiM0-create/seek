@@ -787,6 +787,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         if side is not None:
             self.drop_hint.set_halign(Gtk.Align.START if side == "left" else Gtk.Align.END)
             self.drop_hint.set_size_request(self.card.get_width() // 2, -1)
+            self.card.queue_allocate()
         return Gdk.DragAction.MOVE
 
     def _on_card_drop(self, _target, _value, x, _y):
@@ -943,6 +944,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         ok, b = label.compute_bounds(self.card)
         if ok and x < b.get_x() + b.get_width() + 24 and y > b.get_y() - 24:
             label.set_halign(Gtk.Align.END)
+            self.card.queue_allocate()  # which places it; the label alone wouldn't move
 
     # -- the picture over a waking tab ---------------------------------------------------
 
