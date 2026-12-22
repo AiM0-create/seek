@@ -21,17 +21,18 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import early, session, storage  # noqa: E402
-from .loadqueue import LoadQueue  # noqa: E402
+from . import early, memory, session, storage  # noqa: E402
+from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 STYLE = HERE / "style.css"
-LOAD_AT_ONCE = 6
 SAVE_DELAY_MS = 1500
 SLEEP_CHECK_S = 60
+LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory
+SLEEP_ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
 FLOAT_SIZE = (480, 270)
 FLOAT_NOTE = "Playing in a floating window · Ctrl+Shift+P to bring it back"
 
@@ -44,7 +45,8 @@ class SeekApp(Adw.Application):
         # loaded and loading it again in front of the first frame.
         self.set_resource_base_path(None)
         self.windows = []
-        self.load_queue = LoadQueue(LOAD_AT_ONCE)
+        self.load_queue = LoadQueue(turns(), lambda s, fn: GLib.timeout_add_seconds(s, lambda: (fn(), False)[1]))
+        self._sleeping = False  # going through the tabs, one at a time
         self.float_window = None
         self.floating_tab = None
         self.picking = None
@@ -89,6 +91,8 @@ class SeekApp(Adw.Application):
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._css = css
         GLib.timeout_add_seconds(SLEEP_CHECK_S, self._sleep_tabs)
+        self._memory_monitor = Gio.MemoryMonitor.dup_default()
+        self._memory_monitor.connect("low-memory-warning", self._on_low_memory)
 
     def do_activate(self):
         if self.windows:
@@ -122,6 +126,7 @@ class SeekApp(Adw.Application):
             profile = self.profile
             self._quitting = False  # an ordinary window again: keep saving
         w = BrowserWindow(self, profile)
+        w.connect("notify::is-active", self._on_window_active)
         self.windows.append(w)
         return w
 
@@ -211,18 +216,55 @@ class SeekApp(Adw.Application):
 
     # -- sleeping ----------------------------------------------------------------
 
-    def _sleep_tabs(self):
-        minutes = self.settings["sleep_after_minutes"]
-        if minutes > 0:
-            cutoff = time.time() - minutes * 60
-            for w in self.windows:
-                peek = w.peek_panel.tab
-                for t in w.tabs:  # the peek's tab is never in w.tabs; skip it anyway
-                    if (t is not w.active and t is not peek and t is not self.floating_tab
-                            and not t.pinned and t.view is not None and not t.floating
-                            and not t.view.is_playing_audio() and t.last_active < cutoff):
-                        t.sleep()
+    def _sleep_tabs(self, wait=None):
+        """Put to sleep the tabs left alone for `wait` seconds (or as long as
+        Settings says), the longest left first and one at a time: together,
+        they would ask for the most memory just when there is least."""
+        if wait is None:
+            wait = self.settings["sleep_after_minutes"] * 60
+            if wait <= 0:
+                return True  # never
+        if self._sleeping:
+            return True
+        cutoff = time.time() - wait
+        idle = [t for w in self.windows for t in w.tabs
+                if t.view is not None and t.last_active <= cutoff and not t.keeps_awake()]
+        idle.sort(key=lambda t: t.last_active)
+        if idle:
+            self._sleeping = True
+            self._sleep_next(idle)
         return True
+
+    def _sleep_next(self, idle):
+        if not idle:
+            self._sleeping = False
+            memory.trim_if_grown()
+            return
+        tab = idle.pop(0)
+        went_on = False
+
+        def go_on():
+            nonlocal went_on
+            if not went_on:
+                went_on = True
+                self._sleep_next(idle)
+            return False
+
+        if tab.alive and tab.view is not None and not tab.keeps_awake():
+            GLib.timeout_add_seconds(SLEEP_ANSWER_S, go_on)
+            tab.sleep(if_idle=True, done=go_on)
+        else:
+            go_on()
+
+    def _on_low_memory(self, _monitor, level):
+        if self.settings["sleep_after_minutes"] <= 0:
+            return  # never means never
+        critical = level >= Gio.MemoryMonitorWarningLevel.CRITICAL
+        self._sleep_tabs(0 if critical else min(LOW_MEMORY_WAIT_S, self.settings["sleep_after_minutes"] * 60))
+
+    def _on_window_active(self, window, _pspec):
+        if not window.is_active():
+            memory.trim_if_grown()
 
     # -- page script messages ------------------------------------------------------
 

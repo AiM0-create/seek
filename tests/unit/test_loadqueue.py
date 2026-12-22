@@ -1,6 +1,6 @@
 import unittest
 
-from seek.loadqueue import LoadQueue
+from seek.loadqueue import LIMIT_S, LoadQueue
 
 
 class LoadQueueTests(unittest.TestCase):
@@ -35,6 +35,17 @@ class LoadQueueTests(unittest.TestCase):
         self.q.done(0)
         self.q.done(1)
         self.assertEqual(self.started[-1], 6)
+
+    def test_a_page_that_never_finishes_loses_its_turn(self):
+        timers = []
+        self.q = LoadQueue(1, lambda s, fn: timers.append((s, fn)))
+        self.ask("stuck")
+        self.ask("next")
+        self.assertEqual((self.started, timers[0][0]), (["stuck"], LIMIT_S))
+        timers[0][1]()
+        self.assertEqual(self.started, ["stuck", "next"])
+        timers[0][1]()  # late, for a turn already over
+        self.assertEqual(self.q.running, {"next"})
 
 
 if __name__ == "__main__":

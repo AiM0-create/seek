@@ -23,6 +23,7 @@ down, so a process that exits early never leaves it mid-call.
 import ctypes
 import os
 import threading
+from pathlib import Path
 
 import gi
 
@@ -30,6 +31,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gtk  # noqa: E402
+
+ICONS = Path(__file__).resolve().parent.parent / "data" / "icons"
 
 _started = False
 
@@ -46,6 +49,10 @@ def start():
     if display is None:
         return
     theme = Gtk.IconTheme.get_for_display(display)
+    # Seek's own icon, for a Seek run from its folder without install.sh.
+    # Before the load below: adding a path throws away a theme already loaded.
+    theme.add_search_path(str(ICONS))
+    Gtk.Window.set_default_icon_name("io.github.seek.Browser")
     threading.Thread(target=theme.has_icon, args=("open-menu-symbolic",), daemon=True).start()
     if type(display).__name__ == "GdkWaylandDisplay" and os.environ.get("GSK_RENDERER", "vulkan") == "vulkan":
         # Not a daemon: Python waits for it (a tenth of a second at most)

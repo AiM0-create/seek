@@ -6,6 +6,7 @@
 @define-color ink rgb(23, 23, 23);              /* 0.09  */
 @define-color muted rgb(140, 140, 140);         /* 0.55  */
 @define-color faint rgb(212, 212, 212);         /* 0.83  */
+@define-color asleep rgb(110, 110, 110);         /* 0.43  */
 @define-color hairline rgb(232, 232, 232);      /* 0.91  */
 @define-color wash rgb(239, 239, 239);          /* 0.937 */
 @define-color hover rgb(246, 246, 246);         /* 0.965 */
@@ -17,6 +18,7 @@
 @define-color ink_dark rgb(237, 237, 237);      /* 0.93  */
 @define-color muted_dark rgb(148, 148, 148);    /* 0.58  */
 @define-color faint_dark rgb(82, 82, 82);       /* 0.32  */
+@define-color asleep_dark rgb(168, 168, 168);    /* 0.66  */
 @define-color hairline_dark rgb(51, 51, 51);    /* 0.20  */
 @define-color wash_dark rgb(45, 45, 45);        /* 0.175 */
 @define-color hover_dark rgb(38, 38, 38);       /* 0.15  */
@@ -37,7 +39,7 @@ button.pin { min-width: 30px; min-height: 30px; padding: 0; border-radius: 8px;
   transition: background-color 140ms ease-out; }
 button.pin:hover { background: @hairline; }
 button.pin.active { background: @hairline; color: @ink; }
-button.pin.asleep { color: @faint; }
+button.pin.asleep { color: @muted; }
 .pin-letter { font-size: 12px; }
 
 .highlight { background: @wash; border-radius: 9px; }
@@ -47,7 +49,7 @@ button.pin.asleep { color: @faint; }
 .tab-row:hover { background: @hover; }
 .tab-row.selected, .tab-row.selected:hover { background: transparent; }
 .tab-row .title { font-size: 12.5px; color: @ink; }
-.tab-row.asleep .title { color: @faint; }
+.tab-row.asleep .title { color: @asleep; }
 .tab-row .letter { font-size: 8px; font-weight: 600; color: @muted; background: @wash;
   border-radius: 4px; }
 .tab-row.selected .letter { background: @ground; }
@@ -77,12 +79,12 @@ button.tab-close:hover { background: @hairline; color: @ink; }
 .dark button.pin { background: @wash_dark; color: @muted_dark; }
 .dark button.pin:hover, .dark button.pin.active { background: @hairline_dark; }
 .dark button.pin.active { color: @ink_dark; }
-.dark button.pin.asleep { color: @faint_dark; }
+.dark button.pin.asleep { color: @muted_dark; }
 .dark .highlight { background: @wash_dark; }
 .dark .tab-row:hover { background: @hover_dark; }
 .dark .tab-row.selected, .dark .tab-row.selected:hover { background: transparent; }
 .dark .tab-row .title { color: @ink_dark; }
-.dark .tab-row.asleep .title { color: @faint_dark; }
+.dark .tab-row.asleep .title { color: @asleep_dark; }
 .dark .tab-row .letter { color: @muted_dark; background: @wash_dark; }
 .dark .tab-row.selected .letter { background: @ground_dark; }
 .dark .tab-row .audio { color: @muted_dark; }
@@ -238,3 +240,20 @@ window.seek-window popover, window.seek-window .find-bar {
   --accent-bg-color: @ink; --accent-fg-color: @ground; --accent-color: @muted; }
 window.seek-window.dark popover, window.seek-window.dark .find-bar {
   --accent-bg-color: @ink_dark; --accent-fg-color: @ground_dark; --accent-color: @muted_dark; }
+
+/* -- keyboard shortcuts ------------------------------------------------------ */
+
+.shortcuts { padding: 4px 20px 24px 20px; }
+.shortcuts label { font-size: 12.5px; color: @ink; }
+.shortcuts label.shortcuts-title { font-size: 11px; font-weight: 600; color: @muted; margin-left: 2px; }
+.shortcuts-card { border: 1px solid @hairline; border-radius: 12px; background: @ground; }
+.shortcuts-card > box { padding: 7px 10px 7px 12px; border-top: 1px solid @hairline; }
+.shortcuts-card > box:first-child { border-top: none; }
+.shortcuts label.keycap { font-size: 11px; color: @muted; background: @wash; border-radius: 5px;
+  padding: 2px 6px; min-width: 10px; }
+.shortcuts label.shortcuts-or { font-size: 11px; color: @muted; }
+.dark .shortcuts label { color: @ink_dark; }
+.dark .shortcuts label.shortcuts-title, .dark .shortcuts label.shortcuts-or { color: @muted_dark; }
+.dark .shortcuts-card { border-color: @hairline_dark; background: @ground_dark; }
+.dark .shortcuts-card > box { border-color: @hairline_dark; }
+.dark .shortcuts label.keycap { color: @muted_dark; background: @wash_dark; }

@@ -1,5 +1,5 @@
-"""New filter rules go to WebKit only after a while with nothing animating,
-and into the pages only between animations."""
+"""New filter rules, compiled elsewhere, go into the pages only between
+animations; and the lists are fingerprinted so nothing is compiled twice."""
 import os
 import tempfile
 import unittest
@@ -20,68 +20,82 @@ from seek import motion, shield  # noqa: E402
 
 class _Store:
     def __init__(self):
-        self.saved = []
+        self.waiting, self.removed = [], []
 
-    def save(self, name, data, _cancellable, done):
-        self.saved.append(name)
-        self.done = lambda: done(self, None)
+    def load(self, name, _cancellable, done, group):
+        self.waiting.append(lambda: done(self, None, group))
 
-    def save_finish(self, _result):
+    def load_finish(self, _result):
         return object()
 
+    def remove(self, name, _cancellable, _done):
+        self.removed.append(name)
 
-class QuietCompile(unittest.TestCase):
+
+class QuietHandOff(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-        self.rules = self.dir / "rules-ads.json"
-        self.rules.write_text("[]")
         self.sh = object.__new__(shield.Shield)
         self.sh.store = _Store()
         self.sh.filters, self.sh.managers = {}, []
         self.sh.status, self.sh.on_status, self.sh._refreshing = "", None, True
         self.timers = []
-        self._saved = (shield.STAMP, shield.GLib.timeout_add, motion.busy, motion.idle_for)
-        shield.STAMP = self.dir / "updated"
+        self._saved = (shield.GLib.timeout_add, motion.busy)
         shield.GLib.timeout_add = lambda ms, fn: self.timers.append((ms, fn))
 
     def tearDown(self):
-        shield.STAMP, shield.GLib.timeout_add, motion.busy, motion.idle_for = self._saved
+        shield.GLib.timeout_add, motion.busy = self._saved
 
-    def quiet(self, idle):
-        motion.idle_for = lambda: idle
-        motion.busy = lambda: idle < motion.QUIET_S
-
-    def test_waits_for_a_long_quiet_moment(self):
-        self.quiet(shield.HAND_OFF_IDLE_S - 1)  # between animations, but not for long
-        self.sh._compile({"ads": (self.rules, 5)})
-        self.assertEqual(self.sh.store.saved, [])
-        self.assertEqual(len(self.timers), 1)
-        self.assertEqual(self.timers[0][0], shield.QUIET_POLL_MS)
-        self.quiet(shield.HAND_OFF_IDLE_S)
+    def test_waits_for_the_animation_to_end(self):
+        motion.busy = lambda: True
+        self.sh._load_new()
+        for load in self.sh.store.waiting:
+            load()
+        self.assertEqual(self.sh.filters, {})
+        self.assertEqual([ms for ms, _ in self.timers], [shield.QUIET_POLL_MS])
+        motion.busy = lambda: False
         self.timers.pop()[1]()
-        self.assertEqual(self.sh.store.saved, [shield.filter_id("ads")])
-        self.assertEqual(self.timers, [])
-
-    def test_compiled_list_goes_in_between_animations(self):
-        self.quiet(shield.HAND_OFF_IDLE_S)
-        self.sh._compile({"ads": (self.rules, 5)})
-        self.quiet(0.0)  # an animation started while WebKit compiled
-        self.sh.store.done()
-        self.assertNotIn("ads", self.sh.filters)
-        self.assertEqual(len(self.timers), 1)
-        self.quiet(motion.QUIET_S)
-        self.timers.pop()[1]()
-        self.assertIn("ads", self.sh.filters)
+        self.assertEqual(set(self.sh.filters), set(shield.GROUPS))
         self.assertFalse(self.sh._refreshing)
         self.assertEqual(self.timers, [])
 
-    def test_straight_away_when_quiet(self):
-        self.quiet(shield.HAND_OFF_IDLE_S)
-        self.sh._compile({"ads": (self.rules, 5)})
-        self.assertEqual(self.sh.store.saved, [shield.filter_id("ads")])
-        self.sh.store.done()
-        self.assertIn("ads", self.sh.filters)
-        self.assertEqual(self.timers, [])
+    def test_straight_in_when_quiet_and_both_at_once(self):
+        motion.busy = lambda: False
+        self.sh._load_new()
+        self.sh.store.waiting[0]()
+        self.assertEqual(self.sh.filters, {})  # never half of the new rules
+        self.sh.store.waiting[1]()
+        self.assertEqual(set(self.sh.filters), set(shield.GROUPS))
+        self.assertEqual(self.sh.store.removed, list(shield.OLD_FILTERS))
+
+
+class Fingerprint(unittest.TestCase):
+    def test_changes_with_the_rules_not_the_comments(self):
+        compiler = Path(tempfile.mkdtemp()) / "seek-adblock"
+        compiler.write_bytes(b"one")
+        path = shield.LIST_DIR / "a.txt"
+        shield.LIST_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text("! Last modified: Monday\n||ads.com^\n")
+        first = shield.fingerprint(compiler)
+        path.write_text("! Last modified: Tuesday\n||ads.com^\n")
+        self.assertEqual(shield.fingerprint(compiler), first)
+        path.write_text("||ads.com^\n||more.com^\n")
+        second = shield.fingerprint(compiler)
+        self.assertNotEqual(second, first)
+        compiler.write_bytes(b"two")
+        self.assertNotEqual(shield.fingerprint(compiler), second)
+
+    def test_includes_are_kept_beside_the_list(self):
+        served = {"https://x/f/main.txt": b"!#include more.txt\n!#include ../up.txt\n" + b"||a.com^\n" * 20,
+                  "https://x/f/more.txt": b"||b.com^\n"}
+        real, shield.download = shield.download, lambda url: served[url]
+        shield.LIST_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            dest = shield.fetch_list("main", "https://x/f/main.txt")
+        finally:
+            shield.download = real
+        self.assertTrue(dest.exists())
+        self.assertEqual((shield.LIST_DIR / "main--more.txt").read_bytes(), served["https://x/f/more.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from .web import WORLD, bare, host_of  # noqa: E402
+from .web import WORLD, bare, host_of, web_context  # noqa: E402
 
 WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "webkit", "view-source")
 
@@ -92,7 +92,10 @@ class Tab:
 
     @property
     def display_title(self):
-        return self.title or bare(self.url) or "New Tab"
+        address = bare(self.url)
+        if address.count("/") == 1:
+            address = address.rstrip("/")  # google.com, not google.com/
+        return self.title or address or "New Tab"
 
     # -- the web view -------------------------------------------------------
 
@@ -113,6 +116,7 @@ class Tab:
             props["related_view"] = related  # inherits the session
         else:
             props["network_session"] = w.profile.session
+            props["web_context"] = web_context()
         view = WebKit.WebView(**props)
         view.set_vexpand(True)
         self._connect(view)
@@ -200,28 +204,64 @@ class Tab:
         self.state = None
         view.load_uri(self.url)
 
-    def sleep(self):
-        """Give the web process back; keep what it takes to come back."""
+    def keeps_awake(self):
+        """Why this tab can't be put to sleep by itself, or None. Waking it
+        couldn't give back what it is in the middle of."""
+        v = self.view
+        if self.window.active is self:
+            return "on screen"
+        if self.pinned:
+            return "pinned"
+        if self.floating:
+            return "floating"
+        if self.dialogs:
+            return "asking something"
+        if v.is_playing_audio():
+            return "playing"
+        off = WebKit.MediaCaptureState.NONE
+        if any(state != off for state in (v.get_camera_capture_state(), v.get_microphone_capture_state(),
+                                          v.get_display_capture_state())):
+            return "in a call"
+        if self.loading:
+            return "still loading"
+        front = self.window.active
+        if self.group is not None and front in self.group:
+            return "opened the page on screen"
+        return None
+
+    def sleep(self, if_idle=False, done=None):
+        """Give the web process back; keep what it takes to come back. With
+        if_idle, not when something was typed into the page, or something
+        else keeps it awake by now. done() is called once either way."""
+        done = done or (lambda: None)
         if self.view is None:
             self.release()  # a queued, never-started tab must leave the queue
+            done()
             return
         if self.floating:
+            done()
             return
         view = self.view
 
         def got_scroll(v, res):
+            typed = False
             try:
-                val = v.evaluate_javascript_finish(res)
-                self.scroll = [int(x) for x in val.to_string().split(",")]
+                x, y, typed = v.evaluate_javascript_finish(res).to_string().split(",")
+                self.scroll, typed = [int(float(x)), int(float(y))], typed == "true"
             except Exception:  # noqa: BLE001
                 self.scroll = None
-            self._drop_view(view)
+            if if_idle and (typed or self.view is not view or self.keeps_awake()):
+                self.scroll = None
+                self.state = None
+            else:
+                self._drop_view(view)
+            done()
 
         try:
             self.state = _encode_state(view)
         except (GLib.Error, AttributeError):
             self.state = None
-        view.evaluate_javascript("__seek.scroll().join(',')", -1, WORLD, None, None, got_scroll)
+        view.evaluate_javascript("[...__seek.scroll(), __seek.typed()].join(',')", -1, WORLD, None, None, got_scroll)
 
     def _drop_view(self, view):
         if self.view is not view:
@@ -314,7 +354,10 @@ class Tab:
         self.window.tab_changed(self)
 
     def _on_title(self, v, _):
-        self.title = v.get_title() or ""
+        title = v.get_title() or ""
+        if not title and self.title and v.is_loading():
+            return  # a new page is on its way: the old name until it has one
+        self.title = title
         if self.title and not self.window.profile.private:
             self.window.app.history.set_title(self.url, self.title)
         self.window.tab_changed(self)
@@ -346,6 +389,9 @@ class Tab:
             self.apply_zoom(v)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
+            if self.title != (v.get_title() or ""):
+                self.title = v.get_title() or ""
+                self.window.tab_changed(self)
             if not self.window.profile.private:
                 self.window.app.history.visit(v.get_uri(), v.get_title() or "")
             if self.scroll:

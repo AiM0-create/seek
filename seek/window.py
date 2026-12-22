@@ -27,29 +27,43 @@ HOT_EDGE = 4      # the strip that brings a folded column out
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
 
-SHORTCUTS = """Ctrl+T  new tab          Ctrl+L  address field
-Ctrl+K  find an open tab Ctrl+W  close tab
-Ctrl+Shift+T  reopen closed tab
-Ctrl+Tab / Ctrl+PgUp/PgDn  next / previous tab
-Ctrl+1…8  go to tab, Ctrl+9  last tab
-Ctrl+Shift+PgUp/PgDn  move tab
-Ctrl+D  pin / unpin      Ctrl+S  fold the tab column
-Ctrl+I  site information Ctrl+P  print
-Alt+←/→, Ctrl+[ ]  back / forward
-Ctrl+R, F5  reload       Ctrl+F  find on page
-Ctrl+G / Ctrl+Shift+G  next / previous match
-Mouse buttons 8 / 9  back / forward
-Ctrl+Shift+R  reading mode
-Ctrl+Shift+H  hide elements on this site
-Ctrl+Shift+P  float the video
-Ctrl+Shift+C  copy address
-Ctrl+ + / − / 0  zoom
-Ctrl+N  new window       Ctrl+Shift+N  private window
-F11  full screen         F12  web inspector
-Shift+click a link: peek at it
-Middle-click or Ctrl+click a link: open in background tab
-Ctrl+Shift+click a link: open in a new tab in front
-Alt+Enter in the field: open in a new tab"""
+# (group, [(what it does, "keys / other keys")]), in two columns.
+SHORTCUTS = (
+    (
+        ("Tabs", [
+            ("New tab", "Ctrl T"), ("Close tab", "Ctrl W"), ("Reopen closed tab", "Ctrl Shift T"),
+            ("Find an open tab", "Ctrl K"), ("Next / previous tab", "Ctrl Tab / Ctrl Shift Tab"),
+            ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"), ("Move tab", "Ctrl Shift PgUp / PgDn"),
+            ("Pin or unpin", "Ctrl D"), ("Fold the tab column", "Ctrl S")]),
+        ("Links", [
+            ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
+            ("Open in front", "Ctrl Shift click"), ("From the address field", "Alt Enter")]),
+        ("Windows", [
+            ("New window", "Ctrl N"), ("New private window", "Ctrl Shift N"), ("Full screen", "F11"),
+            ("Quit", "Ctrl Q")]),
+    ),
+    (
+        ("Getting around", [
+            ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
+            ("Copy the address", "Ctrl Shift C")]),
+        ("On the page", [
+            ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
+            ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
+            ("Hide elements", "Ctrl Shift H"), ("Float the video", "Ctrl Shift P"),
+            ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
+        ("Help", [("This list", "Ctrl ?")]),
+    ),
+)
+
+
+def _key_caps(keys):
+    """"Ctrl G / Ctrl Shift G" as keycaps, with a slash between the two."""
+    box = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
+    for key in keys.split():
+        cap = Gtk.Label(label=key)
+        cap.add_css_class("shortcuts-or" if key == "/" else "keycap")
+        box.append(cap)
+    return box
 
 
 def unplug(window):
@@ -800,12 +814,34 @@ class BrowserWindow(Adw.ApplicationWindow):
         pop.set_child(box)
 
     def show_shortcuts(self):
-        d = Adw.AlertDialog.new("Keyboard shortcuts", None)
-        d.set_body_use_markup(True)
-        d.set_body(f"<tt>{GLib.markup_escape_text(SHORTCUTS)}</tt>")
-        d.add_response("close", "Close")
-        d.set_close_response("close")
+        page = Gtk.Box(spacing=16, homogeneous=True)
+        page.add_css_class("shortcuts")
+        for groups in SHORTCUTS:
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+            for title, rows in groups:
+                group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                name = Gtk.Label(label=title, xalign=0)
+                name.add_css_class("shortcuts-title")
+                group.append(name)
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                card.add_css_class("shortcuts-card")
+                for what, keys in rows:
+                    row = Gtk.Box(spacing=12)
+                    row.append(Gtk.Label(label=what, xalign=0, hexpand=True))
+                    row.append(_key_caps(keys))
+                    card.append(row)
+                group.append(card)
+                column.append(group)
+            page.append(column)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+        scroller.set_child(page)
+        view = Adw.ToolbarView(content=scroller)
+        view.add_top_bar(Adw.HeaderBar())
+        d = Adw.Dialog(title="Keyboard Shortcuts", child=view, content_width=780)
+        if self.has_css_class("dark"):
+            d.add_css_class("dark")
         d.present(self)
+        return d
 
     # -- page actions ---------------------------------------------------------------
 

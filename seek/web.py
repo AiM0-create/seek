@@ -17,6 +17,10 @@ from . import storage  # noqa: E402
 HERE = Path(__file__).resolve().parent
 PAGE_JS = (HERE / "page.js").read_text()
 WORLD = "seek"
+YOUTUBE = ("*://*.youtube.com/*", "*://*.youtube-nocookie.com/*")
+# A page process starts giving memory back past a third of this, and gives
+# all it can past half (WebKit's own figure is 3 GB). Never killed for it.
+PAGE_MEMORY_MB = 1024
 
 _DOMAIN = re.compile(r"^([a-z0-9-]+\.)+[a-z]{2,63}(:\d+)?([/?#].*)?$", re.I)
 _LOCAL = re.compile(r"^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?([/?#].*)?$", re.I)
@@ -84,6 +88,24 @@ def web_settings():
     ws.set_enable_encrypted_media(True)
     ws.set_media_playback_requires_user_gesture(False)
     return ws
+
+
+_context = None
+
+
+def web_context():
+    """The WebKit context every view shares, with a limit on page memory
+    (which can only be given as it is made)."""
+    global _context
+    if _context is None:
+        limits = WebKit.MemoryPressureSettings.new()
+        limits.set_memory_limit(PAGE_MEMORY_MB)
+        _context = WebKit.WebContext(memory_pressure_settings=limits)
+        _context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
+        _context.set_spell_checking_enabled(True)
+        langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]
+        _context.set_spell_checking_languages(langs or ["en_US"])
+    return _context
 
 
 PERMISSION_KINDS = ("camera", "microphone", "location", "notifications")
@@ -160,11 +182,6 @@ class Profile:
         session.get_website_data_manager().set_favicons_enabled(True)
         if app.settings["block_third_party_cookies"]:
             session.get_cookie_manager().set_accept_policy(WebKit.CookieAcceptPolicy.NO_THIRD_PARTY)
-        context = WebKit.WebContext.get_default()
-        context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
-        context.set_spell_checking_enabled(True)
-        langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]
-        context.set_spell_checking_languages(langs or ["en_US"])
         session.connect("download-started", app.on_download)
         return session
 
@@ -179,6 +196,12 @@ class Content:
         self.blocking = self._make()
         self.plain = self._make()
         app.shield.attach(self.blocking)
+        # YouTube serves its ads itself, so no rule can stop them (youtube.js).
+        F, T = WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserScriptInjectionTime.START
+        self.blocking.add_script(WebKit.UserScript.new(
+            (HERE / "youtube.js").read_text(), F, T, YOUTUBE, None))
+        self.blocking.add_script(WebKit.UserScript.new_for_world(
+            (HERE / "youtube-mute.js").read_text(), F, T, WORLD, YOUTUBE, None))
 
     def _make(self):
         ucm = WebKit.UserContentManager()

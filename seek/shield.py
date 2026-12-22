@@ -7,18 +7,22 @@ applies those rules in its network stack, before a request is made and before
 a stylesheet is applied -- so an ad never downloads and there is nothing for
 JavaScript to do while the page runs.
 
-WebKit takes at most 150,000 rules in one list, so the rules are kept as two
-lists: ads and trackers, and cookie notices (Brave's "block cookie consent
-notices"). Each list's exceptions sit with the rules they undo.
+The rules are two WebKit lists: "ads" (requests) and "hides" (elements), each
+under WebKit's limit of 150,000. They are separate because an exception in
+WebKit undoes everything before it in its list, and one that lets a request
+through must not bring back what is hidden (see adblock-compiler).
 
-Compiling ~140k rules takes WebKit about ten seconds, so it happens only when
-the lists are refreshed, in the background; at launch the compiled copy is
-loaded from disk in a few milliseconds.
+Compiling them takes WebKit several seconds and hundreds of megabytes, so it is
+done in a process of its own (compile.py) and only when a list has changed; at
+launch the compiled copy is loaded from disk in a few milliseconds.
 """
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -29,37 +33,31 @@ import gi
 gi.require_version("WebKit", "6.0")
 from gi.repository import GLib, WebKit  # noqa: E402
 
-from . import motion, storage  # noqa: E402
+from . import memory, motion, storage  # noqa: E402
 
-# Each group becomes one WebKit content filter.
-GROUPS = {
-    "ads": {
-        "easylist": "https://easylist.to/easylist/easylist.txt",
-        "easyprivacy": "https://easylist.to/easylist/easyprivacy.txt",
-        "ublock-filters": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
-        "ublock-privacy": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
-        "ublock-quick-fixes": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
-        "ublock-unbreak": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
-        "brave-specific": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
-        "brave-unbreak": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt",
-    },
-    "cookies": {
-        "easylist-cookie": "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
-        "ublock-cookies": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
-    },
+LISTS = {
+    "easylist": "https://easylist.to/easylist/easylist.txt",
+    "easyprivacy": "https://easylist.to/easylist/easyprivacy.txt",
+    "ublock-filters": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+    "ublock-privacy": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+    "ublock-quick-fixes": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+    "ublock-unbreak": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+    "brave-specific": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
+    "brave-unbreak": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt",
+    "easylist-cookie": "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+    "ublock-cookies": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
 }
+GROUPS = ("ads", "hides")  # what seek-adblock writes: rules-<group>.json
+OLD_FILTERS = ("seek-shield-cookies",)  # from a Seek that split the lists another way
+# Raised when the same lists would give other rules.
+FORMAT = 2
 
 ROOT = storage.DATA / "adblock"
 LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
-# WebKit reads a list on the main loop (half a second or more for the ads
-# list) and then compiles it on a thread for several seconds more: a list
-# goes to WebKit only after this long without an animation, and the compiled
-# list goes into the pages only between animations.
-HAND_OFF_IDLE_S = 10.0
-QUIET_POLL_MS = 250  # how often they look for that moment
+QUIET_POLL_MS = 250  # how often new rules look for a moment between animations
 
 
 def filter_id(group):
@@ -76,6 +74,63 @@ def compiler_path():
         if candidate and Path(candidate).is_file():
             return str(candidate)
     return None
+
+
+def download(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Seek/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def keep(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def fetch_list(name, url):
+    """One list into LIST_DIR, with the files it includes beside it (most of
+    uBlock's filters are in those) as NAME--FILE. Offline, or answered with
+    something that isn't a list, the copy from last time stays."""
+    dest = LIST_DIR / f"{name}.txt"
+    try:
+        data = download(url)
+        if len(data) > 100 and not data.lstrip()[:1] == b"<":
+            keep(dest, data)
+    except OSError:
+        pass
+    if not dest.exists():
+        return None
+    for inner in re.findall(r"^!#include (\S+)\s*$", dest.read_text(errors="replace"), re.M):
+        if "://" in inner or ".." in inner:
+            continue
+        try:
+            data = download(url.rsplit("/", 1)[0] + "/" + inner)
+            if data.lstrip()[:1] != b"<":
+                keep(LIST_DIR / f"{name}--{inner.replace('/', '_')}", data)
+        except OSError:
+            pass
+    return dest
+
+
+def fingerprint(compiler):
+    """Changes when the compiled rules would: the lists, or what converts them."""
+    h = hashlib.sha256(f"{FORMAT}".encode())
+    h.update(Path(compiler).read_bytes())
+    for path in sorted(LIST_DIR.glob("*.txt")):
+        h.update(path.name.encode())
+        # Without the comments: every list has the time it was made in one.
+        h.update(re.sub(rb"(?m)^! .*\n?", b"", path.read_bytes()))
+    return h.hexdigest()[:16]
+
+
+def read_stamp():
+    """(when the lists were last refreshed, rules, fingerprint), or None."""
+    try:
+        when, total, mark = STAMP.read_text().split()[:3]
+        return float(when), int(total), mark
+    except (OSError, ValueError):
+        return None
 
 
 class Shield:
@@ -169,17 +224,12 @@ class Shield:
         return count if self.filters and count[:1].isdigit() else None
 
     def _rule_count(self):
-        try:
-            return f"{int(STAMP.read_text().split()[1]):,}"
-        except (OSError, ValueError, IndexError):
-            return "Brave"
+        stamp = read_stamp()
+        return f"{stamp[1]:,}" if stamp else "Brave"
 
     def _stale(self):
-        try:
-            when = float(STAMP.read_text().split()[0])
-        except (OSError, ValueError, IndexError):
-            return True
-        return time.time() - when > self.settings["adblock_refresh_days"] * 86400
+        stamp = read_stamp()
+        return stamp is None or time.time() - stamp[0] > self.settings["adblock_refresh_days"] * 86400
 
     def _apply(self):
         for m in self.managers:
@@ -205,83 +255,80 @@ class Shield:
         return False
 
     def _download_and_convert(self):
+        """On a thread: everything but putting the new rules into the pages."""
         compiler = compiler_path()
         if not compiler:
             GLib.idle_add(self._fail, "Off: seek-adblock not built (see README)")
             return
-        outputs = {}
-        for group, lists in GROUPS.items():
-            paths = []
-            for name, url in lists.items():
-                dest = LIST_DIR / f"{name}.txt"
-                try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "Seek/0.1"})
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        data = r.read()
-                    if len(data) > 100:
-                        tmp = dest.with_suffix(".tmp")
-                        tmp.write_bytes(data)
-                        os.replace(tmp, dest)
-                except OSError:
-                    pass  # offline: keep using the copy from last time, if any
-                if dest.exists():
-                    paths.append(str(dest))
-            if not paths:
-                continue
-            out_json = ROOT / f"rules-{group}.json"
-            try:
-                out = subprocess.run(
-                    [compiler, str(out_json), *paths], capture_output=True, text=True, timeout=300
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if out.returncode == 0 and out.stdout:
-                outputs[group] = (out_json, int(out.stdout.split()[0]))
-        if not outputs:
+        paths = [p for p in (fetch_list(*item) for item in LISTS.items()) if p]
+        if not paths:
             GLib.idle_add(self._fail, "Off: couldn't download filter lists")
             return
-        GLib.idle_add(self._compile, outputs)
+        mark, stamp = fingerprint(compiler), read_stamp()
+        if stamp and stamp[2] == mark and len(self.filters) == len(GROUPS):
+            STAMP.write_text(f"{time.time()} {stamp[1]} {mark}")
+            GLib.idle_add(self._unchanged)
+            return
+        rules = [ROOT / f"rules-{group}.json" for group in GROUPS]
+        try:
+            out = subprocess.run([compiler, str(ROOT), *map(str, paths)],
+                                 capture_output=True, text=True, timeout=300)
+            if out.returncode:
+                raise subprocess.SubprocessError(out.stderr)
+            total = sum(map(int, out.stdout.split()))
+            GLib.idle_add(self._set_status, "Compiling rules…")
+            done = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("compile.py")), str(STORE_DIR),
+                 *(f"{filter_id(g)}={r}" for g, r in zip(GROUPS, rules))],
+                capture_output=True, text=True, timeout=600)
+            if done.returncode:
+                raise subprocess.SubprocessError(done.stderr)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            print(f"seek: the filter rules could not be made: {e}", file=sys.stderr)
+            GLib.idle_add(self._fail, "Off: the filter lists couldn't be compiled")
+            return
+        finally:
+            for path in rules:  # 20 MB of JSON nothing reads again
+                path.unlink(missing_ok=True)
+        STAMP.write_text(f"{time.time()} {total} {mark}")
+        GLib.idle_add(self._load_new)
 
-    def _compile(self, outputs):
-        """Hand each group's rules to WebKit, one after the other."""
-        self._set_status("Compiling rules…")
-        pending = list(outputs.items())
-        total = sum(n for _, n in outputs.values())
+    def _unchanged(self):
+        self._refreshing = False
+        self._set_status(f"On · {self._rule_count()} rules")
+        return False
 
-        def later(fn):
-            GLib.timeout_add(QUIET_POLL_MS, lambda: (fn(), False)[1])
+    def _load_new(self):
+        """The new rules, compiled on disk: into the pages between animations."""
+        new, left = {}, list(GROUPS)
 
-        def next_one():
-            if pending and motion.idle_for() < HAND_OFF_IDLE_S:
-                later(next_one)
+        def put_in():
+            if motion.busy():
+                GLib.timeout_add(QUIET_POLL_MS, lambda: (put_in(), False)[1])
                 return
-            if not pending:
-                self._apply()
-                STAMP.write_text(f"{time.time()} {total}")
-                self._set_status(f"On · {total:,} rules")
-                self._refreshing = False
-                return
-            group, (path, _n) = pending.pop(0)
+            self.filters.update(new)
+            self._apply()
+            memory.trim()
+            for old in OLD_FILTERS:
+                self.store.remove(old, None, lambda store, res: _quietly(store.remove_finish, res))
+            self._unchanged()
 
-            def done(store, result):
-                try:
-                    flt = store.save_finish(result)
-                except GLib.Error as e:
-                    print(f"seek: WebKit refused the {group} rules: {e.message}")
-                    flt = None
-
-                def put_in():
-                    if motion.busy():
-                        later(put_in)
-                        return
-                    if flt is not None:
-                        self.filters[group] = flt
-                        self._apply()
-                    next_one()
-
+        def loaded(store, result, group):
+            try:
+                new[group] = store.load_finish(result)
+            except GLib.Error as e:
+                print(f"seek: the new {group} rules didn't load: {e.message}", file=sys.stderr)
+            left.remove(group)
+            if not left:
                 put_in()
 
-            self.store.save(filter_id(group), GLib.Bytes.new(path.read_bytes()), None, done)
-
-        next_one()
+        for group in GROUPS:
+            self.store.load(filter_id(group), None, loaded, group)
         return False
+
+
+def _quietly(finish, result):
+    try:
+        finish(result)
+    except GLib.Error:
+        pass

@@ -236,7 +236,22 @@
     return true;
   }
 
+  // ---- Something typed ---------------------------------------------------------
+  // A tab with words typed into it and not sent isn't put to sleep: they would
+  // be lost. Forgotten once the form is sent or the field is empty again.
+
+  const typedIn = new Set();
+  addEventListener("input", (e) => {
+    const el = e.composedPath()[0];
+    if (e.isTrusted && el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName))) typedIn.add(el);
+  }, true);
+  addEventListener("submit", () => typedIn.clear(), true);
+  const typed = () => [...typedIn].some((el) =>
+    el.isConnected && !/^(checkbox|radio|range|color|search)$/.test(el.type || "")
+    && String(el.isContentEditable ? el.textContent : el.value).trim() !== "");
+
   window.__seek = {
+    typed,
     picker: startPicker,
     stopPicker,
     outline,
