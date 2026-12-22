@@ -3,6 +3,7 @@
 usage: drive.py PHASE PORT
   first    every feature, from a fresh profile, then the layout, motion and lifecycle checks
   lifecycle  just the lifecycle checks (views freed, Peek on top, floating video, dialogs)
+  layout   just the layout and motion checks (they need the window uncovered)
   sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
@@ -1565,6 +1566,27 @@ def sitecard_phase(app):
     yield from site_card(app)
 
 
+def layout_phase(app):
+    """The layout and motion checks alone, and what else needs its window seen."""
+    w = app.windows[0]
+    w.field.close()
+    vt = w.open_tab(f"{BASE}/video.html", select=True)
+    yield ("until", loaded(vt), 15)
+    yield ("wait", 1500)
+    key(w, Gdk.KEY_p, C | S)
+    yield ("until", lambda: app.float_window is not None, 5)
+    check("video floats into its own window", app.float_window is not None and vt.floating)
+    app.unfloat()
+    t = w.open_tab(f"{BASE}/page2.html", select=True)
+    yield ("until", loaded(t), 15)
+    key(w, Gdk.KEY_f, C)
+    w.find_entry.set_text("again")
+    yield ("until", lambda: bool(w.find_count.get_label()), 5)
+    check("find on page counts matches", "1 match" in w.find_count.get_label(), w.find_count.get_label())
+    w.close_find()
+    yield from layout_and_motion(app)
+
+
 def site_card(app):
     style = Adw.StyleManager.get_default()
     style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
@@ -2272,7 +2294,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()
