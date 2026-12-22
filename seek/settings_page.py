@@ -256,6 +256,7 @@ class SettingsPage(plate.Page):
 
     def gone(self):
         self.app.shield.on_status = lambda _t: None
+        super().gone()
 
     # -- the rail ----------------------------------------------------------------
 

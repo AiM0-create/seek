@@ -9,6 +9,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from .scalebin import cut  # noqa: E402
+
 FIND_MS = 120  # after typing stops
 _css = None
 
@@ -198,3 +200,4 @@ class Page(Gtk.Box):
 
     def gone(self):
         """The tab closed or went elsewhere."""
+        cut(self)

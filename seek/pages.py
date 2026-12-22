@@ -232,6 +232,7 @@ class DownloadsPage(_Listed):
         self._stop()
         if self.fill in self.app.downloads.watchers:
             self.app.downloads.watchers.remove(self.fill)
+        super().gone()
 
     def _stop(self):
         if self._timer is not None:

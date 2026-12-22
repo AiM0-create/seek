@@ -67,3 +67,27 @@ class ScaleBin(Gtk.Widget):
             transform = transform.scale(s, s)
             transform = transform.translate(Graphene.Point().init(-width / 2, -height / 2))
         child.allocate(width, height, baseline, transform)
+
+
+def cut(root):
+    """Take every signal handler and controller off a widget and all in it.
+
+    For a tree that is going: its handlers hold what made it through C, where
+    the garbage collector can't see, and neither would ever be freed."""
+    todo = [root]
+    while todo:
+        widget = todo.pop()
+        if widget is None:
+            continue
+        child = widget.get_first_child()
+        while child is not None:
+            todo.append(child)
+            child = child.get_next_sibling()
+        if isinstance(widget, Gtk.Window):  # a popover's or dialog's own window
+            todo.append(widget.get_child())
+        controllers = list(widget.observe_controllers())
+        for c in controllers:
+            GObject.signal_handlers_destroy(c)
+            widget.remove_controller(c)
+        if not isinstance(widget, ScaleBin):  # its handlers free its child; none point at the window
+            GObject.signal_handlers_destroy(widget)

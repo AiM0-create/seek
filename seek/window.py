@@ -18,7 +18,7 @@ from . import motion, pages, storage  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
 from .peek import Peek  # noqa: E402
-from .scalebin import ScaleBin  # noqa: E402
+from .scalebin import cut  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .web import bare, host_of  # noqa: E402
 
@@ -84,22 +84,8 @@ def unplug(window):
     for c in list(window.observe_controllers()):  # the window's own: keys
         GObject.signal_handlers_destroy(c)
         window.remove_controller(c)
-    while todo:
-        widget = todo.pop()
-        if widget is None:
-            continue
-        child = widget.get_first_child()
-        while child is not None:
-            todo.append(child)
-            child = child.get_next_sibling()
-        if isinstance(widget, Gtk.Window):  # a popover's or dialog's own window
-            todo.append(widget.get_child())
-        controllers = list(widget.observe_controllers())
-        for c in controllers:
-            GObject.signal_handlers_destroy(c)
-            widget.remove_controller(c)
-        if not isinstance(widget, ScaleBin):  # its handlers free its child; none point at the window
-            GObject.signal_handlers_destroy(widget)
+    for widget in todo:
+        cut(widget)
     # A widget held by its parent has a Python wrapper that is never collected
     # (a root while C holds it), and the column's wrapper holds the tabs, which
     # hold the window: take the column out and let the tree go, so the
