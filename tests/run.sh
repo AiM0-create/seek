@@ -88,6 +88,8 @@ phase restore 120 x11
 new_profile
 python3 "$HERE/drive.py" session "$PORT" "$PROFILE/data/session.json"
 phase gtk3 120 x11
+new_profile
+phase pages 120 x11
 # memory: at rest, after new filter lists (downloaded), and when it runs short
 new_profile
 phase memory 240 wayland

@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
-from . import motion, storage  # noqa: E402
+from . import motion, pages, storage  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
 from .peek import Peek  # noqa: E402
@@ -51,7 +51,8 @@ SHORTCUTS = (
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
             ("Hide elements", "Ctrl Shift H"), ("Float the video", "Ctrl Shift P"),
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
-        ("Help", [("This list", "Ctrl ?")]),
+        ("Seek", [
+            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
     ),
 )
 
@@ -472,8 +473,19 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.select(tab, column=False)
         return tab
 
+    def open_page(self, page):
+        """One of Seek's own pages ("history", or its address): the tab that
+        has it, or a new one. One of each in a window."""
+        url = page if page.startswith(pages.SCHEME) else pages.SCHEME + page
+        kind = pages.kind_of(url)
+        for t in self.tabs:
+            if kind and pages.kind_of(t.url) == kind:
+                self.select(t)
+                return t
+        return self.open_tab(url)
+
     def _favicon_for_sleeping(self, tab):
-        if self.profile.private or not tab.url:
+        if self.profile.private or not tab.url or pages.kind_of(tab.url) is not None:
             return
         try:
             db = self.profile.session.get_website_data_manager().get_favicon_database()
@@ -677,6 +689,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         return tab.view if tab is not None else None
 
     def open_find(self):
+        tab = self._page_tab()
+        if tab is not None and tab.native is not None:
+            tab.native.focus_find()
+            return
         self.find_bar.set_visible(True)
         self.find_entry.grab_focus()
         self.find_entry.select_region(0, -1)
@@ -748,15 +764,6 @@ class BrowserWindow(Adw.ApplicationWindow):
         box.append(b)
         return b
 
-    @staticmethod
-    def _setting_row(box, label, widget):
-        r = Gtk.Box(spacing=12)
-        r.add_css_class("menu-row")
-        r.append(Gtk.Label(label=label, xalign=0, hexpand=True))
-        widget.set_valign(Gtk.Align.CENTER)
-        r.append(widget)
-        box.append(r)
-
     def set_blocking(self, host, on):
         self.app.shield.set_allowed(host, not on)
         for t in list(self.app.tabs_on(host)):  # a copy: nothing may shift under the loop
@@ -766,7 +773,6 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _fill_main_menu(self):
         pop = self.main_pop
-        s = self.app.settings
         box = self._menu_box()
         item = lambda label, fn, accel="": self._menu_item(box, pop, label, fn, accel)  # noqa: E731
         item("New Window", lambda: self.app.new_window(), "Ctrl+N")
@@ -774,40 +780,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         item("Fold Tabs" if not self.folded else "Unfold Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
         box.append(Gtk.Separator())
 
-        keys = list(storage.SEARCH_ENGINES)
-        names = [{"duckduckgo": "DuckDuckGo"}.get(k, k.title()) for k in keys]
-        engine = Gtk.DropDown.new_from_strings(names)
-        if s["search_engine"] in keys:
-            engine.set_selected(keys.index(s["search_engine"]))
-        engine.connect("notify::selected", lambda d, _: s.__setitem__("search_engine", keys[d.get_selected()]))
-        self._setting_row(box, "Search with", engine)
-
-        side = Gtk.Switch()
-        side.set_active(s["sidebar_side"] == "right")
-
-        def set_side(sw, _):
-            s["sidebar_side"] = "right" if sw.get_active() else "left"
-            for w in self.app.windows:
-                w.set_column_side(s["sidebar_side"])
-
-        side.connect("notify::active", set_side)
-        self._setting_row(box, "Tabs on the right", side)
-
-        sleep = Gtk.SpinButton.new_with_range(0, 600, 5)
-        sleep.set_value(s["sleep_after_minutes"])
-        sleep.connect("value-changed", lambda sp: s.__setitem__("sleep_after_minutes", int(sp.get_value())))
-        sleep.set_tooltip_text("Minutes before an unused tab sleeps (0: never)")
-        self._setting_row(box, "Sleep tabs after (min)", sleep)
-
-        box.append(Gtk.Separator())
-        st = Gtk.Label(label=f"Ad blocking (Brave lists): {self.app.shield.status}", xalign=0)
-        st.add_css_class("dim")
-        st.set_wrap(True)
-        st.set_max_width_chars(36)
-        box.append(st)
-        item("Update Filter Lists Now", lambda: (self.app.shield.refresh(), self.toast("Updating filter lists…")))
-        item("Clear History", self.app.clear_history)
-        item("Clear Cookies and Site Data…", self.app.clear_site_data)
+        item("History", lambda: self.open_page("history"), "Ctrl+H")
+        item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
+        item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         box.append(Gtk.Separator())
         item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
         item("Quit", self.app.quit_all, "Ctrl+Q")
@@ -911,7 +886,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         hanging from `anchor` (its row, its pin, the site at the column's
         foot) or from where the tab is. Again for the same tab, it goes."""
         tab = tab or self._page_tab()
-        if self.closing or tab is None or not tab.url:
+        if self.closing or tab is None or not tab.url or tab.native is not None:
             return False
         card = self.site_card
         if card.is_open() and card.tab is tab:
@@ -1097,6 +1072,9 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_r: lambda: v and v.reload(),
                 Gdk.KEY_f: self.open_find,
                 Gdk.KEY_i: lambda: self.open_site_card(),
+                Gdk.KEY_h: lambda: self.open_page("history"),
+                Gdk.KEY_j: lambda: self.open_page("downloads"),
+                Gdk.KEY_comma: lambda: self.open_page("settings"),
                 Gdk.KEY_p: lambda: self.print_page(),
                 Gdk.KEY_g: lambda: self.find_step(1),
                 Gdk.KEY_d: lambda: tab and self.toggle_pin(tab),

@@ -1,0 +1,400 @@
+"""seek://settings: a rail of sections with one pill that glides between
+them, a field that finds a setting by any word, and rows made from SECTIONS."""
+
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+from . import __version__, motion, news, plate, storage  # noqa: E402
+from .settings_index import matches, text_of  # noqa: E402
+
+ROW = 30       # a section in the rail
+SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
+REFRESH = [1, 2, 4, 7, 14]
+DESKTOP_ID = "seek.desktop"  # install.sh
+
+
+class Row:
+    """One setting. control(page) makes its widget; detail may be a function
+    of the page; needs is (function of the settings, the reason shown when
+    it says no)."""
+
+    def __init__(self, title, detail, control, also="", needs=None, advanced=False):
+        self.title, self.detail, self.control = title, detail, control
+        self.also, self.needs, self.advanced = also, needs, advanced
+
+    def words(self, section, group):
+        return text_of(self.title, self.detail if isinstance(self.detail, str) else "", self.also, section, group)
+
+
+def toggle(key, then=None):
+    def control(page):
+        def changed(on):
+            page.settings[key] = on
+            if then:
+                then(page, on)
+            page.refresh()
+
+        return plate.switch(page.settings[key], changed)
+
+    return control
+
+
+def choice(kind, key, options, then=None):
+    def control(page):
+        def changed(value):
+            page.settings[key] = value
+            if then:
+                then(page, value)
+            page.refresh()
+
+        now = page.settings[key]
+        extra = [] if now in [v for v, _t in options] else [(now, "Custom")]
+        return kind(list(options) + extra, now, changed)
+
+    return control
+
+
+def stepper(key, values, text):
+    def control(page):
+        def changed(value):
+            page.settings[key] = value
+            page.refresh()
+
+        return plate.steps(values, page.settings[key], storage.DEFAULT_SETTINGS[key], text, changed)
+
+    return control
+
+
+def button(text, fn, main=False):
+    return lambda page: plate.pill(text, lambda: fn(page), main)
+
+
+def minutes(n):
+    if n == 0:
+        return "Never"
+    if n < 60 or n % 60:
+        return f"{n} min"
+    return f"{n // 60} hour" + ("s" if n > 60 else "")
+
+
+def days(n):
+    return "Every day" if n == 1 else f"{n} days"
+
+
+def _set_side(page, side):
+    for w in page.app.windows:
+        w.set_column_side(side)
+
+
+def _default_app():
+    return next((a for a in Gio.AppInfo.get_all() if a.get_id() == DESKTOP_ID), None)
+
+
+def _is_default():
+    now = Gio.AppInfo.get_default_for_uri_scheme("https")
+    return now is not None and now.get_id() == DESKTOP_ID
+
+
+def _default_detail(_page):
+    if _is_default():
+        return "Seek opens links from other apps"
+    return "Links from other apps open in Seek" if _default_app() else "Install Seek first, with ./install.sh"
+
+
+def _make_default(page):
+    app = _default_app()
+    if app is None:
+        page.window.toast("Seek isn't installed yet: run ./install.sh")
+        return
+    try:
+        for kind in ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"):
+            app.set_as_default_for_type(kind)
+    except GLib.Error as e:
+        page.window.toast(f"Couldn't make Seek the default: {e.message}")
+    page.refresh()
+
+
+def _choose_folder(page):
+    dialog = Gtk.FileDialog(title="Save downloads in", initial_folder=Gio.File.new_for_path(str(page.app.downloads.folder())))
+
+    def chosen(d, res):
+        try:
+            folder = d.select_folder_finish(res)
+        except GLib.Error:
+            return  # put away without choosing
+        if folder is not None and folder.get_path():
+            page.settings["downloads_folder"] = folder.get_path()
+            page.refresh()
+
+    dialog.select_folder(page.window, None, chosen)
+
+
+def _folder(page):
+    folder = str(page.app.downloads.folder())
+    home = str(Path.home())
+    return "~" + folder[len(home):] if folder.startswith(home + "/") else folder
+
+
+def _clear_history(page):
+    plate.ask(page.window, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.",
+              "Clear", page.app.clear_history)
+
+
+def _update_lists(page):
+    page.app.shield.refresh()
+    page.window.toast("Updating filter lists…")
+
+
+BLOCKING = (lambda s: s["block_ads"], "Only while ads are blocked")
+
+SECTIONS = [
+    ("General", "preferences-system-symbolic", [
+        ("Search", [
+            Row("Search with", "Where words typed in the address field go", choice(
+                plate.dropdown, "search_engine",
+                [(k, {"duckduckgo": "DuckDuckGo"}.get(k, k.title())) for k in storage.SEARCH_ENGINES]),
+                "engine google brave duckduckgo startpage kagi"),
+        ]),
+        ("Starting", [
+            Row("Open the tabs from last time", "Off, Seek starts with an empty window",
+                toggle("restore_session"), "restore session startup reopen windows"),
+            Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
+        ]),
+        ("Files", [
+            Row("Save downloads in", _folder, button("Choose…", _choose_folder), "folder location directory"),
+        ]),
+    ]),
+    ("Appearance", "applications-graphics-symbolic", [
+        ("Look", [
+            Row("Theme", "Light or dark, or whichever the desktop uses", choice(
+                plate.segmented, "theme", [("system", "Auto"), ("light", "Light"), ("dark", "Dark")],
+                lambda page, _v: page.app.apply_theme()), "colour color night mode system"),
+            Row("Tabs on the", "The side of the window the tab column is on", choice(
+                plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right")], _set_side), "sidebar column position"),
+        ]),
+        ("Advanced", [
+            Row("Smooth wheel scrolling", "Each notch of a mouse wheel glides. Uses more of the processor",
+                toggle("smooth_scrolling", lambda page, on: page.app.web_settings.set_enable_smooth_scrolling(on)),
+                "mouse animation cpu", advanced=True),
+        ]),
+    ]),
+    ("Tabs", "view-paged-symbolic", [
+        ("Memory", [
+            Row("Put unused tabs to sleep after", "A sleeping tab gives its memory back and opens where you left it. "
+                "Tabs playing sound, in a call or with something typed in them stay awake",
+                stepper("sleep_after_minutes", SLEEP, minutes), "suspend discard ram idle background minutes"),
+        ]),
+    ]),
+    ("Browsing", "web-browser-symbolic", [
+        ("Links", [
+            Row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front",
+                toggle("peek"), "preview panel"),
+        ]),
+    ]),
+    ("Privacy", "security-high-symbolic", [
+        ("Blocking", [
+            Row("Block ads, trackers and cookie notices", "With the lists Brave uses. Pages already open change when "
+                "they're reloaded. For one site only, use its site card (Ctrl+I)",
+                toggle("block_ads"), "adblock shield ublock easylist adverts banners"),
+            Row("Filter lists", lambda page: page.app.shield.status, button("Update Now", _update_lists),
+                "adblock refresh easylist", BLOCKING),
+        ]),
+        ("Connections", [
+            Row("Ask for https first", "The plain http page opens only when a site has no secure one",
+                toggle("https_first"), "encrypted secure tls ssl http"),
+            Row("Block third-party cookies", "Cookies from sites other than the one you're on",
+                toggle("block_third_party_cookies", lambda page, _on: page.app.apply_cookies()), "tracking"),
+        ]),
+        ("What Seek remembers", [
+            Row("History", "Kept on this computer only", button("Clear…", _clear_history), "delete forget visited"),
+            Row("Cookies and site data", "Clearing them signs you out of every site",
+                button("Clear…", lambda page: page.app.clear_site_data()), "delete log out storage cache"),
+        ]),
+        ("Advanced", [
+            Row("Update filter lists every", "They're downloaded in the background",
+                stepper("adblock_refresh_days", REFRESH, days), "adblock refresh days", BLOCKING, advanced=True),
+        ]),
+    ]),
+    ("Keyboard & Mouse", "input-keyboard-symbolic", [
+        ("Keyboard", [
+            Row("Keyboard shortcuts", "Every key Seek listens for (Ctrl+?)",
+                button("Show", lambda page: page.window.show_shortcuts()), "keys hotkeys bindings"),
+        ]),
+    ]),
+    ("About", "help-about-symbolic", [
+        ("Seek", [
+            Row(f"Seek {__version__}", "A small browser for Linux, on WebKitGTK",
+                button("What's New", lambda page: news.show(page.window)), "version update release"),
+            Row("Made from", "Search by Office Commun (MIT), Brave's adblock-rust (MPL 2.0) and the EasyList and "
+                "uBlock Origin filter lists", lambda _page: None, "licence license credits open source"),
+        ]),
+    ]),
+]
+
+
+class SettingsPage(plate.Page):
+    def __init__(self, tab):
+        super().__init__(tab)
+        self.settings = self.app.settings
+        self.section = 0
+        self.live = []  # [(Row, its widget, its control)] on show now
+        self.index = [(i, group, row, row.words(name, group))
+                      for i, (name, _icon, groups) in enumerate(SECTIONS) for group, rows in groups for row in rows]
+        split = Gtk.Box(vexpand=True)
+        split.append(self._rail())
+        self.body = plate.vbox("plate-column", 18)
+        self.scroller = self.column(self.body, 600)
+        split.append(self.scroller)
+        self.append(split)
+        self.connect("map", lambda *_: self.show_section(self.section) if not self.find.get_text() else self.search())
+        self.app.shield.on_status = lambda _t: self.refresh() if self.get_mapped() else None
+
+    def gone(self):
+        self.app.shield.on_status = lambda _t: None
+
+    # -- the rail ----------------------------------------------------------------
+
+    def _rail(self):
+        rail = plate.vbox("plate-rail")
+        rail.set_size_request(196, -1)
+        self.find = plate.hunt("Find a setting", lambda _t: self.search())
+        rail.append(self.find)
+        self.chosen = Gtk.Box(valign=Gtk.Align.START, height_request=ROW)
+        self.chosen.add_css_class("chosen")
+        self.buttons, self.counts = [], []
+        names = plate.vbox(spacing=2)
+        for i, (name, icon, _groups) in enumerate(SECTIONS):
+            b = Gtk.Button()
+            b.add_css_class("section")
+            box = Gtk.Box(spacing=8)
+            box.append(Gtk.Image.new_from_icon_name(icon))
+            box.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+            count = plate.label("", "count")
+            box.append(count)
+            b.set_child(box)
+            b.connect("clicked", lambda _b, i=i: self.go(i))
+            names.append(b)
+            self.buttons.append(b)
+            self.counts.append(count)
+        over = Gtk.Overlay(child=self.chosen)
+        over.add_overlay(names)
+        over.set_measure_overlay(names, True)
+        rail.append(over)
+        return rail
+
+    def go(self, i):
+        self.find.set_text("")
+        self._uncount()
+        glide = self.chosen.get_visible() and i != self.section
+        self.chosen.set_visible(True)
+        y = i * (ROW + 2)
+        if glide:
+            motion.animate(self.chosen, motion.prop(self.chosen, "margin-top"), y, "glide")
+        else:
+            motion.cancel(self.chosen, "margin-top")
+            self.chosen.set_margin_top(y)
+        self.show_section(i)
+
+    def _uncount(self):
+        for b, c in zip(self.buttons, self.counts):
+            b.remove_css_class("none")
+            c.set_label("")
+
+    # -- the rows ------------------------------------------------------------------
+
+    def _clear(self):
+        self.live = []
+        while (child := self.body.get_first_child()) is not None:
+            self.body.remove(child)
+        self.scroller.get_vadjustment().set_value(0)
+
+    def show_section(self, i):
+        self.section = i
+        self._clear()
+        name, _icon, groups = SECTIONS[i]
+        self.body.append(plate.label(name, "plate-heading"))
+        for group, rows in groups:
+            if rows[0].advanced:
+                self._fold(rows)
+            else:
+                self.body.append(self._group(group, rows))
+        self.refresh()
+
+    def _group(self, name, rows):
+        box = plate.vbox(spacing=6)
+        if name:
+            box.append(plate.label(name, "plate-group"))
+        card = plate.vbox("plate-card")
+        for row in rows:
+            card.append(self._line(row))
+        box.append(card)
+        return box
+
+    def _fold(self, rows):
+        shown = Gtk.Revealer(child=self._group("", rows))
+        shown.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        arrow = Gtk.Image.new_from_icon_name("pan-end-symbolic")
+        inside = Gtk.Box(spacing=4)
+        inside.append(arrow)
+        inside.append(Gtk.Label(label="Advanced"))
+        b = Gtk.Button(child=inside, halign=Gtk.Align.START)
+        b.add_css_class("advanced")
+
+        def toggle_fold(_b):
+            on = not shown.get_reveal_child()
+            shown.set_reveal_child(on)
+            arrow.set_from_icon_name("pan-down-symbolic" if on else "pan-end-symbolic")
+
+        b.connect("clicked", toggle_fold)
+        box = plate.vbox(spacing=4)
+        box.append(b)
+        box.append(shown)
+        self.body.append(box)
+
+    def _line(self, row):
+        control = row.control(self)
+        w = plate.line(row.title, " ", (control,) if control else ())
+        if control is not None:
+            control.update_property([Gtk.AccessibleProperty.LABEL], [row.title])
+        self.live.append((row, w, control))
+        return w
+
+    def refresh(self):
+        """After any change: details that say how things are, and rows that
+        depend on another."""
+        for row, w, control in self.live:
+            detail = row.detail(self) if callable(row.detail) else row.detail
+            ok = row.needs is None or row.needs[0](self.settings)
+            w.detail.set_label(detail if ok else row.needs[1])
+            (w.remove_css_class if ok else w.add_css_class)("dimmed")
+            if control is not None:
+                control.set_sensitive(ok)
+
+    # -- finding one -------------------------------------------------------------------
+
+    def search(self):
+        text = self.find.get_text().strip()
+        if not text:
+            self.go(self.section)
+            return
+        self.chosen.set_visible(False)
+        self._clear()
+        self.body.append(plate.label("Settings", "plate-heading"))
+        found = {}
+        for i, _group, row, words in self.index:
+            if matches(words, text):
+                found.setdefault(i, []).append(row)
+        for i, (name, _icon, _groups) in enumerate(SECTIONS):
+            n = len(found.get(i, ()))
+            self.counts[i].set_label(str(n) if n else "")
+            (self.buttons[i].remove_css_class if n else self.buttons[i].add_css_class)("none")
+            if n:
+                self.body.append(self._group(name, found[i]))
+        if not found:
+            self.body.append(plate.label(f"No setting matches “{text}”", "plate-nothing"))
+        self.refresh()

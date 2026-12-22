@@ -317,6 +317,8 @@ class Column(Gtk.Box):
 
     def set_site(self, url, secure):
         url = url or ""
+        if url.startswith("seek://"):
+            url = ""  # Seek's own page is no site
         if url.startswith("file://"):
             # Your own file: its name, and no lock (there's no connection).
             path = GLib.filename_from_uri(url)[0] if url.startswith("file:///") else ""
@@ -501,7 +503,13 @@ class Column(Gtk.Box):
         child = holder.get_first_child()
         if child is not None:
             holder.remove(child)
-        if tab.favicon is not None:
+        own = icon_of(tab.url)
+        if own is not None:
+            img = Gtk.Image.new_from_icon_name(own)
+            img.set_pixel_size(16)
+            img.add_css_class("own-page")
+            holder.append(img)
+        elif tab.favicon is not None:
             img = Gtk.Image.new_from_paintable(tab.favicon)
             img.set_pixel_size(16)
             holder.append(img)

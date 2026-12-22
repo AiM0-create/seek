@@ -6,6 +6,7 @@ usage: drive.py PHASE PORT
   sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
+  pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
   launch   time from process start to the window's map, through ./seek-browser
@@ -2088,6 +2089,181 @@ def memory_phase(app):
           f"/3 idle tabs asleep, the one typed in awake {typing.view is not None}, the front one {tab.view is not None}")
 
 
+# -- Seek's own pages ---------------------------------------------------------------
+
+def texts(widget):
+    return [x.get_label() for x in walk(widget) if isinstance(x, Gtk.Label) and x.get_mapped() and x.get_label()]
+
+
+def press(widget, text):
+    """Click the button that says `text`."""
+    for b in walk(widget):
+        if isinstance(b, Gtk.Button) and b.get_mapped() and text in ([b.get_label()] + texts(b)):
+            b.emit("clicked")
+            return True
+    return False
+
+
+def pages_phase(app):
+    from seek import downloads as D
+    from seek import settings_page as SP
+    w = app.windows[0]
+    w.field.close()
+    first_tab = w.open_tab(f"{BASE}/article.html")
+    yield ("until", loaded(first_tab), 15)
+    w.open_tab(f"{BASE}/page2.html")
+    yield ("until", loaded(w.active), 15)
+
+    # History, by its key; one of each page in a window.
+    n = len(w.tabs)
+    key(w, Gdk.KEY_h, C)
+    yield ("wait", 600)
+    h = w.active
+    check("Ctrl+H opens the history page", h.url == "seek://history" and h.native is not None and h.view is None
+          and not h.asleep and len(w.tabs) == n + 1, h.url)
+    seen = texts(h.native)
+    check("the visits are there, under Today", "Today" in seen and "The Quiet Article" in seen, str(seen[:8]))
+    shot(w, "20-history")
+    h.native.find.set_text("quiet")
+    yield ("wait", 400)
+    seen = texts(h.native)
+    check("history: finds by a word", "The Quiet Article" in seen and not any("page2" in t for t in seen), str(seen[:8]))
+    w.select(first_tab)
+    key(w, Gdk.KEY_h, C)
+    check("Ctrl+H again goes to the same tab", w.active is h and len(w.tabs) == n + 1)
+    row = next(r for r in walk(h.native) if getattr(r, "url", "").endswith("article.html"))
+    row.get_last_child().emit("clicked")
+    yield ("wait", 200)
+    check("history: a page is forgotten", not app.history.entries("quiet") and "Nothing matches" in texts(h.native))
+
+    # The same tab goes to a website and back to being a page.
+    key(w, Gdk.KEY_l, C)
+    w.field.entry.set_text(f"{BASE}/page2.html?from-history")
+    w.field.entry.emit("activate")
+    ok = yield ("until", loaded(h, "from-history"), 15)
+    check("a website opens in the page's place", ok and h.native is None and h.view is not None, h.url)
+    yield ("js", h, "location.href = 'seek://settings'")
+    yield ("wait", 500)
+    check("a website can't open Seek's pages", h.native is None and h.url.startswith("http"), h.url)
+
+    # Settings.
+    key(w, Gdk.KEY_comma, C)
+    yield ("wait", 500)
+    s = w.active.native
+    check("Ctrl+, opens Settings", w.active.url == "seek://settings" and "General" in texts(s))
+    for i, (name, _icon, _groups) in enumerate(SP.SECTIONS):
+        s.go(i)
+        yield ("wait", 450)
+        if name in ("General", "Appearance", "Privacy"):
+            shot(w, f"21-settings-{name.lower()}")
+        check(f"settings: {name}", texts(s.body)[0] == name and s.chosen.get_margin_top() == i * (SP.ROW + 2),
+              f"{texts(s.body)[:3]} pill at {s.chosen.get_margin_top()}")
+    s.find.set_text("cookies")
+    yield ("wait", 400)
+    seen = texts(s.body)
+    check("settings: finds by a word", "Block third-party cookies" in seen and "Theme" not in seen
+          and not s.chosen.get_visible(), str(seen))
+    shot(w, "22-settings-search")
+    s.find.set_text("update filter")
+    yield ("wait", 400)
+    app.settings["block_ads"] = False
+    s.refresh()
+    seen = texts(s.body)
+    check("settings: a row that depends on another says why it's off", SP.BLOCKING[1] in seen, str(seen))
+    check("no blocking anywhere once it's off", app.content.for_host("example.com") is app.content.plain)
+    app.settings["block_ads"] = True
+    s.go(1)
+    yield ("wait", 400)
+    toggles = next(x for x in walk(s.body) if isinstance(x, Adw.ToggleGroup))
+    toggles.set_active_name("dark")
+    yield ("wait", 500)
+    check("settings: dark theme", w.has_css_class("dark") and app.settings["theme"] == "dark")
+    shot(w, "23-settings-dark")
+    toggles.set_active_name("light")
+    yield ("wait", 300)
+
+    # Downloads: into a throwaway folder.
+    folder = tempfile.mkdtemp()
+    app.settings["downloads_folder"] = folder
+    app.profile.session.download_uri(f"{BASE}/article.html")
+    ok = yield ("until", lambda: app.downloads.items and app.downloads.items[0].state == D.DONE, 15)
+    key(w, Gdk.KEY_j, C)
+    yield ("wait", 500)
+    d = w.active.native
+    seen = texts(d)
+    check("a download is listed, in the chosen folder", ok and "article.html" in seen and "Completed" in seen
+          and os.path.exists(os.path.join(folder, "article.html")), str(seen))
+    slow = D.Item("https://example.com/disk.iso", "disk.iso")
+    slow.size, slow.total = 700_000_000, 2_000_000_000
+    app.downloads.items.insert(0, slow)
+    app.downloads.changed(save=False)
+    yield ("wait", 400)
+    seen = texts(d)
+    check("one under way shows how far it is", "Current downloads" in seen and "700 MB of 2.0 GB" in seen, str(seen))
+    shot(w, "24-downloads")
+    slow.last_bytes -= 11
+    yield ("wait", 700)
+    check("and that it has stalled", any(t.startswith("Stalled") for t in texts(d)), str(texts(d)))
+    app.downloads.items.remove(slow)
+    app.downloads.changed()
+    os.remove(os.path.join(folder, "article.html"))
+    app.downloads.retry(app.downloads.items[0])
+    ok = yield ("until", lambda: app.downloads.items and app.downloads.items[0].state == D.DONE, 15)
+    check("Retry downloads it again, once in the list", ok and len(app.downloads.items) == 1
+          and os.path.exists(os.path.join(folder, "article.html")), str([i.state for i in app.downloads.items]))
+    shutil.rmtree(folder)
+
+    # Asleep and awake, pinned and reopened, and freed with the tab.
+    page = weakref.ref(d)
+    tab = w.active
+    del d, seen
+    w.close_tab(tab, really=True)
+    yield ("wait", 300)
+    gc.collect()
+    check("a closed page is gone", page() is None and not app.downloads.watchers, repr(page()))
+    w.reopen_closed()
+    yield ("wait", 300)
+    check("Ctrl+Shift+T brings it back", w.active.native is not None and w.active.url == "seek://downloads")
+    records = [t.session_record() for t in w.tabs]
+    check("the session remembers it by its address", {"url": "seek://downloads", "title": "Downloads", "pinned": False,
+          "home": None, "state": None} in records)
+
+    # https first: a site that has only http still opens.
+    tab = w.open_tab("about:blank")
+    yield ("wait", 500)
+    from seek import tab as T
+    real, T.is_local = T.is_local, lambda _h: False
+    tried = []
+    plain = tab._plain_http
+    tab._plain_http = lambda v, uri: (tried.append(uri), plain(v, uri))[1]
+    real_port = T.urlparse
+
+    class Parts:  # the test site's port stands in for port 80
+        def __init__(self, uri):
+            self.p = real_port(uri)
+            self.port, self.scheme, self.hostname, self.netloc = None, self.p.scheme, self.p.hostname, self.p.netloc
+            self._replace = self.p._replace
+
+    T.urlparse = Parts
+    tab.load(f"{BASE}/page2.html?plain")
+    ok = yield ("until", loaded(tab, "plain"), 12)
+    T.is_local, T.urlparse = real, real_port
+    check("https first falls back to http", ok and tab.url.startswith("http:") and tried
+          and "127.0.0.1" in app.profile.http_only, f"{tab.url} {tried}")
+
+    app.settings["seen_version"] = ""
+    app.settings.first_run = False
+    app._tell_news()
+    yield ("wait", 500)
+    card = w.get_visible_dialog()
+    check("what's new, after an update", card is not None and "What's new in Seek" in texts(card))
+    shot(w, "25-news")
+    card.force_close()
+    yield ("wait", 300)
+    app._tell_news()
+    check("and only once", w.get_visible_dialog() is None)
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2096,7 +2272,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase}[PHASE](self))
 
 
 app = Test()

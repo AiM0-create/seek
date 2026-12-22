@@ -14,7 +14,10 @@ gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from .web import WORLD, bare, host_of, web_context  # noqa: E402
+from . import pages  # noqa: E402
+from .web import WORLD, bare, host_of, is_local, web_context  # noqa: E402
+
+HTTPS_WAIT_S = 4  # for a site that never answers over https
 
 WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "webkit", "view-source")
 
@@ -47,6 +50,9 @@ class Tab:
         self.state = state  # serialized back/forward history while asleep
         self.scroll = None
         self.view = None
+        self.native = None  # one of Seek's own pages, in place of a view
+        self.upgraded = None  # the http address being tried over https
+        self._posting = False  # a form is on its way: not to be asked for again
         self.favicon = None  # Gdk.Paintable | None
         self.last_active = time.time()
         self.floating = False
@@ -88,7 +94,7 @@ class Tab:
 
     @property
     def asleep(self):
-        return self.view is None
+        return self.view is None and self.native is None
 
     @property
     def display_title(self):
@@ -172,6 +178,10 @@ class Tab:
     def load(self, url):
         self.url = url
         self.reading = False
+        if pages.kind_of(url) is not None:
+            self._show_native()
+            return
+        self._drop_native()
 
         def start():
             if self.view is None:
@@ -182,9 +192,33 @@ class Tab:
 
     def wake(self):
         """Give a sleeping (or never loaded) tab its page back."""
-        if self.view is not None or not (self.url or self.state):
+        if not self.asleep or not (self.url or self.state):
+            return
+        if pages.kind_of(self.url) is not None:
+            self._show_native()
             return
         self._queue(self._wake_now)
+
+    # -- Seek's own pages --------------------------------------------------------
+
+    def _show_native(self):
+        if self.view is not None:
+            self._drop_view(self.view)
+        self._drop_native()
+        self.release()
+        self.state = None
+        self.title = pages.title_of(self.url)
+        self.placeholder.set_visible(False)
+        self.native = pages.make(self)
+        self.page.append(self.native)
+        self.window.tab_changed(self)
+
+    def _drop_native(self):
+        page, self.native = self.native, None
+        if page is not None:
+            page.gone()
+            self.page.remove(page)
+            self.title = ""
 
     def _wake_now(self):
         if self.view is not None:
@@ -287,6 +321,7 @@ class Tab:
         holding it and is freed; its web process is ended as well, so a page
         can't outlive its tab even if something still held the view."""
         self.close_dialogs()
+        self._drop_native()
         view, self.view = self.view, None
         if view is None:
             return
@@ -384,8 +419,12 @@ class Tab:
                 v.stop_loading()
                 GLib.idle_add(self._rebuild_later, v, uri)
                 return
+            if self._try_https(v, uri):
+                return
         if event == WebKit.LoadEvent.COMMITTED:
             self.reading = False
+            self.upgraded = None
+            self._posting = False
             self.apply_zoom(v)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
@@ -410,11 +449,52 @@ class Tab:
         if abs(view.get_zoom_level() - z) > 1e-3:
             view.set_zoom_level(z)
 
+    def _try_https(self, v, uri):
+        """Ask for an http page over https first (Settings). _plain_http goes
+        back to http when the site has none."""
+        w = self.window
+        parts = urlparse(uri)
+        try:
+            port = parts.port
+        except ValueError:
+            return False
+        if (parts.scheme != "http" or not w.app.settings["https_first"] or self._posting or port not in (None, 80)
+                or is_local(parts.hostname) or parts.hostname in w.profile.http_only):
+            return False
+        self.upgraded = uri
+        v.stop_loading()
+        secure = parts._replace(scheme="https", netloc=parts.netloc.removesuffix(":80")).geturl()
+
+        def go():
+            if self.view is v and self.upgraded == uri:
+                v.load_uri(secure)
+                GLib.timeout_add_seconds(HTTPS_WAIT_S, lambda: self._plain_http(v, uri) and False)
+            return False
+
+        GLib.idle_add(go)
+        return True
+
+    def _plain_http(self, v, uri):
+        """https didn't work out for `uri` (failed, or took too long)."""
+        if self.view is not v or self.upgraded != uri:
+            return False
+        self.upgraded = None
+        self.window.profile.http_only.add(urlparse(uri).hostname)
+        v.load_uri(uri)
+        return True
+
     def _on_load_failed(self, v, event, uri, error):
+        if self.upgraded is not None and uri.startswith("https:"):
+            if self._plain_http(v, self.upgraded):
+                return True
+        elif self.upgraded is not None and uri == self.upgraded:
+            return True  # stopped by _try_https: https is on its way
         self.release()
         return False
 
     def _on_tls_error(self, v, failing_uri, cert, errors):
+        if self.upgraded is not None and self._plain_http(v, self.upgraded):
+            return True  # http was asked for, not this
         host = urlparse(failing_uri).hostname or failing_uri
         v.stop_loading()
         d = Adw.AlertDialog.new(
@@ -471,6 +551,10 @@ class Tab:
         action = decision.get_navigation_action()
         uri = action.get_request().get_uri()
         scheme = uri.split(":", 1)[0].lower()
+        if scheme == "seek":
+            decision.ignore()  # a website has no business opening Seek's pages
+            return True
+        self._posting = action.get_request().get_http_method() == "POST"
         if scheme not in WEB_SCHEMES:
             self._open_external(uri, scheme)
             decision.ignore()
@@ -486,7 +570,10 @@ class Tab:
                 decision.ignore()
                 return True
             if shift:
-                self.window.peek(uri, self)
+                if self.window.app.settings["peek"]:
+                    self.window.peek(uri, self)
+                else:
+                    self.window.open_tab(uri, after=self)
                 decision.ignore()
                 return True
         return False

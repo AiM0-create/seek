@@ -77,10 +77,17 @@ def bare(url):
     return re.sub(r"^[a-z]+://(www\.)?", "", url or "", flags=re.I)
 
 
-def web_settings():
+def is_local(host):
+    """This computer or its own network, where https is rarely to be had."""
+    host = (host or "").lower()
+    return (not host or "." not in host or bool(_IP_HOST.match(host))
+            or host.endswith((".local", ".lan", ".home", ".home.arpa", ".localdomain", ".internal", ".localhost", ".test")))
+
+
+def web_settings(smooth=False):
     ws = WebKit.Settings()
     ws.set_enable_developer_extras(True)
-    ws.set_enable_smooth_scrolling(True)
+    ws.set_enable_smooth_scrolling(smooth)
     ws.set_enable_back_forward_navigation_gestures(True)  # two-finger swipe: back / forward
     ws.set_javascript_can_open_windows_automatically(False)
     ws.set_enable_webrtc(True)
@@ -156,6 +163,7 @@ class Profile:
         self.private = private
         self._session = None
         self.permissions = SitePermissions()
+        self.http_only = set()  # hosts found to have no https, until Seek quits
         # A private window's zooms go with it; the others' are kept in zoom.json.
         self.zoom = storage.ZoomStore(None if private else storage.ZOOM_FILE)
 
@@ -180,10 +188,18 @@ class Profile:
             )
         session.set_itp_enabled(True)  # Intelligent Tracking Prevention
         session.get_website_data_manager().set_favicons_enabled(True)
-        if app.settings["block_third_party_cookies"]:
-            session.get_cookie_manager().set_accept_policy(WebKit.CookieAcceptPolicy.NO_THIRD_PARTY)
-        session.connect("download-started", app.on_download)
+        self._apply_cookies(session)
+        session.connect("download-started", lambda _s, download: app.downloads.start(download, self.private))
         return session
+
+    def _apply_cookies(self, session):
+        P = WebKit.CookieAcceptPolicy
+        session.get_cookie_manager().set_accept_policy(
+            P.NO_THIRD_PARTY if self.app.settings["block_third_party_cookies"] else P.ALWAYS)
+
+    def apply_cookies(self):
+        if self._session is not None:
+            self._apply_cookies(self._session)
 
 
 class Content:
@@ -220,7 +236,8 @@ class Content:
         return ucm
 
     def for_host(self, host):
-        return self.plain if self.app.shield.is_allowed(host) else self.blocking
+        off = not self.app.settings["block_ads"] or self.app.shield.is_allowed(host)
+        return self.plain if off else self.blocking
 
     def apply_hidden(self, hidden, reveal=None):
         """Every remembered selector as a user style sheet; `reveal`, a

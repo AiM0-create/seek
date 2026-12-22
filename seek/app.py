@@ -21,7 +21,9 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import early, memory, session, storage  # noqa: E402
+from . import early, memory, news, session, storage  # noqa: E402
+from .downloads import Downloads  # noqa: E402
+from .history import History  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
@@ -63,7 +65,7 @@ class SeekApp(Adw.Application):
         them starts WebKit's display side (~0.1 s on Wayland), which a window
         need not wait for to be shown."""
         if self._web_settings is None:
-            self._web_settings = web_settings()
+            self._web_settings = web_settings(self.settings["smooth_scrolling"])
         return self._web_settings
 
     # -- startup --------------------------------------------------------------
@@ -73,10 +75,10 @@ class SeekApp(Adw.Application):
         GLib.set_application_name("Seek")
         early.start()  # done already when started as `python3 -m seek`
         display = Gdk.Display.get_default()
-        # Follows GNOME's light/dark setting; each window adds .dark itself.
-        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)
         self.settings = storage.Settings()
-        self.history = storage.History()
+        self.apply_theme()  # each window adds .dark itself
+        self.history = History()
+        self.downloads = Downloads(self)
         self.hidden = storage.read_json(storage.HIDDEN_FILE, {})
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
@@ -94,6 +96,21 @@ class SeekApp(Adw.Application):
         self._memory_monitor = Gio.MemoryMonitor.dup_default()
         self._memory_monitor.connect("low-memory-warning", self._on_low_memory)
 
+    def apply_theme(self):
+        S = Adw.ColorScheme
+        Adw.StyleManager.get_default().set_color_scheme(
+            {"light": S.FORCE_LIGHT, "dark": S.FORCE_DARK}.get(self.settings["theme"], S.DEFAULT))
+
+    def apply_cookies(self):
+        for profile in (self.profile, self.private_profile):
+            if profile is not None:
+                profile.apply_cookies()
+
+    def _tell_news(self):
+        if news.due(self.settings) and self.windows:
+            news.show(self.windows[-1])
+        return False
+
     def do_activate(self):
         if self.windows:
             self.windows[-1].present()
@@ -101,6 +118,7 @@ class SeekApp(Adw.Application):
         if not self._restore():
             w = self.new_window()
             w.field.open("new")
+        GLib.timeout_add(1500, self._tell_news)
 
     def do_open(self, files, n, hint):
         if not self.windows and not self._restore():
@@ -205,6 +223,7 @@ class SeekApp(Adw.Application):
             self.windows.remove(w)
         if w.profile.private and not any(x.profile.private for x in self.windows):
             self.private_profile = None  # everything private goes with it
+            self.downloads.forget_private()
         if not self._quitting and not w.profile.private:
             self.save_session()
         if not self.windows:
@@ -388,33 +407,6 @@ class SeekApp(Adw.Application):
         if bring_back and tab.window in self.windows and tab in tab.window.tabs:
             tab.window.select(tab)
             tab.window.present()
-
-    # -- downloads -------------------------------------------------------------------
-
-    def on_download(self, _session, download):
-        where = {}
-
-        def destination(dl, suggested):
-            folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or str(Path.home() / "Downloads")
-            Path(folder).mkdir(parents=True, exist_ok=True)
-            path = storage.download_path(folder, suggested)
-            dl.set_destination(str(path))
-            where["path"] = path
-            self._toast(f"Downloading {path.name}…")
-            return True
-
-        def failed(_dl, err):
-            where["failed"] = True
-            if not err.matches(WebKit.download_error_quark(), WebKit.DownloadError.CANCELLED_BY_USER):
-                self._toast(f"Download failed: {err.message}")
-
-        def finished(_dl):
-            if not where.get("failed") and "path" in where:
-                self._toast(f"Downloaded {where['path'].name} to {where['path'].parent.name}")
-
-        download.connect("decide-destination", destination)
-        download.connect("failed", failed)
-        download.connect("finished", finished)
 
     def _toast(self, text):
         w = self._front_window()

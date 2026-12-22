@@ -12,6 +12,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
+from .pages import kind_of  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .web import address_for, bare, host_of  # noqa: E402
 
@@ -256,6 +257,9 @@ class Field(Gtk.Box):
         if kind == "tab":
             target.window.present()
             target.window.select(target)
+            return
+        if kind_of(target) is not None:
+            w.open_page(target)
             return
         if self.mode == "new" or w.active is None or (w.active.pinned and host_of(target) != host_of(w.active.home or "")):
             w.open_tab(target, select=True)

@@ -7,9 +7,6 @@ file -- settings, session, history, cookies, caches -- goes under it instead.
 
 import json
 import os
-import sqlite3
-import threading
-import time
 from pathlib import Path
 
 
@@ -116,13 +113,28 @@ DEFAULT_SETTINGS = {
     "adblock_refresh_days": 4,
     "block_third_party_cookies": True,
     "restore_session": True,
+    # "system", "light" or "dark"
+    "theme": "system",
+    "smooth_scrolling": False,
+    # Shift-click opens a link in a panel over the page.
+    "peek": True,
+    # http:// pages are asked for over https:// first.
+    "https_first": True,
+    "block_ads": True,
+    # "" is the desktop's own Downloads folder.
+    "downloads_folder": "",
+    # The version whose news was shown.
+    "seen_version": "",
 }
 
 
 class Settings:
     def __init__(self):
         stored = read_json(SETTINGS_FILE, {})
+        if not isinstance(stored, dict):
+            stored = {}
         self.values = {**DEFAULT_SETTINGS, **stored}
+        self.first_run = not stored
         if stored != self.values:
             write_json(SETTINGS_FILE, self.values)
 
@@ -140,76 +152,6 @@ class Settings:
         if "{}" not in template:
             template = SEARCH_ENGINES["brave"]
         return template.replace("{}", quote_plus(words))
-
-
-class History:
-    """Every page visited, for the field's completions. Nothing leaves the machine."""
-
-    def __init__(self, path=HISTORY_DB):
-        self.lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS visits ("
-            " url TEXT PRIMARY KEY, title TEXT, count INTEGER, last REAL, typed INTEGER DEFAULT 0)"
-        )
-        self.db.commit()
-
-    def visit(self, url, title="", typed=False):
-        if not url or not url.startswith(("http://", "https://", "file://")):
-            return
-        with self.lock:
-            self.db.execute(
-                "INSERT INTO visits(url, title, count, last, typed) VALUES(?,?,1,?,?) "
-                "ON CONFLICT(url) DO UPDATE SET count=count+1, last=excluded.last, "
-                "title=CASE WHEN excluded.title!='' THEN excluded.title ELSE title END, "
-                "typed=typed+excluded.typed",
-                (url, title or "", time.time(), 1 if typed else 0),
-            )
-            self.db.commit()
-
-    def set_title(self, url, title):
-        if not title:
-            return
-        with self.lock:
-            self.db.execute("UPDATE visits SET title=? WHERE url=?", (title, url))
-            self.db.commit()
-
-    def search(self, text, limit=8):
-        """Pages matching every word, best first: often, recently, and typed."""
-        words = [w for w in text.lower().split() if w]
-        if not words:
-            return []
-        where = " AND ".join(["(lower(url) LIKE ? OR lower(title) LIKE ?)"] * len(words))
-        args = []
-        for w in words:
-            args += [f"%{w}%", f"%{w}%"]
-        now = time.time()
-        with self.lock:
-            rows = self.db.execute(
-                f"SELECT url, title, count, last, typed FROM visits WHERE {where} "
-                "ORDER BY last DESC LIMIT 400",
-                args,
-            ).fetchall()
-
-        first = words[0]
-
-        def score(row):
-            url, title, count, last, typed = row
-            age_days = (now - last) / 86400
-            s = (count + 3 * typed) / (1 + age_days / 7)
-            bare = url.split("://", 1)[-1].removeprefix("www.")
-            if bare.startswith(first):
-                s *= 8  # what you are typing is the start of this address
-            s /= 1 + len(url) / 80  # shorter addresses are more likely meant
-            return s
-
-        rows.sort(key=score, reverse=True)
-        return [(u, t) for u, t, *_ in rows[:limit]]
-
-    def clear(self):
-        with self.lock:
-            self.db.execute("DELETE FROM visits")
-            self.db.commit()
 
 
 def download_path(folder, suggested):
