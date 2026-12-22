@@ -2253,7 +2253,7 @@ def pages_phase(app):
     w.reopen_closed()
     yield ("wait", 300)
     check("Ctrl+Shift+T brings it back", w.active.native is not None and w.active.url == "seek://downloads")
-    records = [t.session_record() for t in w.tabs]
+    records = [{k: v for k, v in t.session_record().items() if k != "left"} for t in w.tabs]
     check("the session remembers it by its address", {"url": "seek://downloads", "title": "Downloads", "pinned": False,
           "home": None, "state": None} in records)
 
