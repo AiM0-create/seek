@@ -149,7 +149,12 @@ this, so they never touch your real browser.
 | `seek/compile.py` | Compiles the rules in a process of its own, so the window never pays for it |
 | `seek/youtube.js`, `seek/youtube-mute.js` | YouTube's own ads, which no filter list can stop (from Search, MIT) |
 | `seek/memory.py` | Measures memory and hands back what a big job left |
-| `seek/storage.py` | Folders, settings, history (SQLite); `SEEK_PROFILE` redirects all of it |
+| `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
+| `seek/history.py` | Pages visited (SQLite), ranked for the address field |
+| `seek/downloads.py` | What was downloaded and what is on its way |
+| `seek/pages.py`, `seek/settings_page.py` | Seek's own pages: `seek://history`, `seek://downloads`, `seek://settings` |
+| `seek/plate.py`, `seek/plate.css` | The parts those pages are built from |
+| `seek/news.py` | What's new, shown once after an update |
 | `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread; opens only the desktop GPU's drivers |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
 | `seek/style.css` | The look: Search's greys, sizes and corners |
@@ -165,7 +170,7 @@ tests/run.sh
 (needs the internet).
 
 The suite runs the unit tests, then the checks against the real app in phases (`first`,
-`restore`, `gtk3`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
+`restore`, `gtk3`, `pages`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
 on X11 so screenshots work; frame timing and launch timing run on native

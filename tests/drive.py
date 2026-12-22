@@ -951,6 +951,9 @@ class BlankLinkDecision:
     def get_uri(self):
         return self._uri
 
+    def get_http_method(self):
+        return "GET"
+
     def get_modifiers(self):
         return self._mods
 
