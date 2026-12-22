@@ -10,6 +10,7 @@ downloads and clearing what sites keep.
 """
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import early, memory, news, session, storage  # noqa: E402
+from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .history import History  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
@@ -79,6 +81,7 @@ class SeekApp(Adw.Application):
         self.apply_theme()  # each window adds .dark itself
         self.history = History()
         self.downloads = Downloads(self)
+        self.bookmarks = Bookmarks()
         self.hidden = storage.read_json(storage.HIDDEN_FILE, {})
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
@@ -117,7 +120,10 @@ class SeekApp(Adw.Application):
             return
         if not self._restore():
             w = self.new_window()
-            w.field.open("new")
+            if self.settings.first_run and not os.environ.get("SEEK_NO_WELCOME"):
+                w.open_page("welcome")
+            else:
+                w.field.open("new")
         GLib.timeout_add(1500, self._tell_news)
 
     def do_open(self, files, n, hint):

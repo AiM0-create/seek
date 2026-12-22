@@ -13,11 +13,13 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from . import storage
+from .address import nearly
 
 KEEP = 2000       # pages remembered
 SLACK = 250       # more than that, before the least used are dropped
 FADE_DAYS = 30    # a visit counts e times less for each of these
 DAY = 86400
+ENOUGH = 3        # fewer found than this, and slips of the finger are forgiven
 
 
 def page_key(url):
@@ -49,6 +51,12 @@ def trails(address):
     if address.rstrip("/") != out[-1]:
         out.append(address.rstrip("/"))
     return out
+
+
+def near(words, address, title):
+    """Whether every word is there but for a slip or two (address.nearly)."""
+    text = re.split(r"[^\w]+", f"{title} {address}")
+    return all(any(nearly(w, s) for s in text if s) for w in words)
 
 
 def fit(typed, words, address, title):
@@ -118,6 +126,28 @@ class History:
         if done.rowcount:
             self._changed()
 
+    def merge(self, rows):
+        """Visits from another browser, [(url, title, count, when)]. The
+        larger count is kept, not the sum, so bringing them twice changes
+        nothing. -> how many pages are new."""
+        new = 0
+        with self.lock:
+            for url, title, count, when in rows:
+                key = page_key(url)
+                if key is None:
+                    continue
+                known = self.db.execute("SELECT 1 FROM visits WHERE url=?", (key,)).fetchone()
+                new += known is None
+                self.db.execute(
+                    "INSERT INTO visits(url, title, count, last, typed) VALUES(?,?,?,?,0) "
+                    "ON CONFLICT(url) DO UPDATE SET count=max(count, excluded.count), last=max(last, excluded.last), "
+                    "title=CASE WHEN title='' THEN excluded.title ELSE title END",
+                    (key, title or "", max(1, int(count)), when))
+            self._prune()
+            self.db.commit()
+        self._changed()
+        return new
+
     # -- for the field --------------------------------------------------------
 
     def _ranked(self):
@@ -154,8 +184,27 @@ class History:
             f = fit(typed, words, address, low)
             if f:
                 found.append((-f * math.log(2 + popularity), len(url), url, title))
+        if len(found) < ENOUGH and len(typed) >= 4:
+            seen = {f[2] for f in found}
+            found += [(-0.5 * math.log(2 + p), len(u), u, t) for u, a, t, low, p in self._ranked()
+                      if u not in seen and near(words, a, low)]
         found.sort()
         return [(u, t) for *_, u, t in found[:limit]]
+
+    def visits(self, host):
+        """How often a site was visited, lately counting for more."""
+        return next((p for _u, a, _t, _l, p in self._ranked() if a.rstrip("/") == host), 0)
+
+    def searches(self, site, text="", limit=5):
+        """What was searched for on a site (address.Site), latest first."""
+        out = []
+        for url, _title, _last in self.entries(site.host.split(".", 1)[0]):
+            words = site.query_of(url)
+            if words and len(words) <= 200 and words not in out and text.lower() in words.lower():
+                out.append(words)
+                if len(out) == limit:
+                    break
+        return out
 
     # -- for seek://history -----------------------------------------------------
 

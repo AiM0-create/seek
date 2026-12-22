@@ -74,3 +74,10 @@
 
 .news { background: var(--ground); color: var(--ink); padding: 22px; }
 .news .plate-detail { font-size: 12.5px; }
+
+.plate-edit { padding: 10px; }
+.welcome-text { font-size: 14px; color: var(--muted); }
+.welcome-foot { padding: 0 22px 28px 22px; }
+.welcome-foot .dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: var(--faint); }
+.welcome-foot .dot.on { background: var(--ink); }
+.plate .shortcuts { padding: 9px 14px; }

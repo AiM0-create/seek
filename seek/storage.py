@@ -125,6 +125,8 @@ DEFAULT_SETTINGS = {
     "downloads_folder": "",
     # The version whose news was shown.
     "seen_version": "",
+    # The row with back, forward, reload and the address, above the page.
+    "address_bar": False,
 }
 
 

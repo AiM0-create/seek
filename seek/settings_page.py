@@ -91,6 +91,11 @@ def _set_side(page, side):
         w.set_column_side(side)
 
 
+def _show_bar(page, on):
+    for w in page.app.windows:
+        w.show_bar(on)
+
+
 def _default_app():
     return next((a for a in Gio.AppInfo.get_all() if a.get_id() == DESKTOP_ID), None)
 
@@ -165,6 +170,10 @@ SECTIONS = [
                 toggle("restore_session"), "restore session startup reopen windows"),
             Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
         ]),
+        ("Coming from another browser", [
+            Row("Bring things over", "Bookmarks, history and open tabs from Brave, Chrome, Edge or Chromium",
+                button("Open", lambda page: page.window.open_page("import")), "import migrate transfer"),
+        ]),
         ("Files", [
             Row("Save downloads in", _folder, button("Choose…", _choose_folder), "folder location directory"),
         ]),
@@ -176,6 +185,8 @@ SECTIONS = [
                 lambda page, _v: page.app.apply_theme()), "colour color night mode system"),
             Row("Tabs on the", "The side of the window the tab column is on", choice(
                 plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right")], _set_side), "sidebar column position"),
+            Row("Address bar above the page", "Back, forward, reload and the address in a row. Off, Ctrl+L brings the "
+                "address when you need it", toggle("address_bar", _show_bar), "toolbar url navigation buttons top"),
         ]),
         ("Advanced", [
             Row("Smooth wheel scrolling", "Each notch of a mouse wheel glides. Uses more of the processor",

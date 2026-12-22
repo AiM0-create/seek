@@ -1,5 +1,5 @@
-"""Seek's own pages: seek://history, seek://downloads and seek://settings.
-Widgets in a tab, with no web view behind them. No website can open one."""
+"""Seek's own pages, at seek:// addresses: history and downloads here, the
+others in files of their own. Widgets in a tab, with no web view behind them. No website can open one."""
 
 import os
 import time
@@ -19,12 +19,15 @@ NAMES = {
     "settings": ("Settings", "preferences-system-symbolic"),
     "history": ("History", "document-open-recent-symbolic"),
     "downloads": ("Downloads", "folder-download-symbolic"),
+    "bookmarks": ("Bookmarks", "user-bookmarks-symbolic"),
+    "import": ("Bring Things Over", "document-send-symbolic"),
+    "welcome": ("Welcome", "starred-symbolic"),
 }
 AT_ONCE = 150  # history rows, before "Show more"
 
 
 def kind_of(url):
-    """settings, history or downloads; "" for a seek:// address that is none
+    """settings, history, downloads and so on; "" for a seek:// address that is none
     of them; None for any other address."""
     if not (url or "").lower().startswith(SCHEME):
         return None
@@ -47,17 +50,26 @@ def make(tab):
     if kind == "settings":
         from .settings_page import SettingsPage
         return SettingsPage(tab)
+    if kind == "bookmarks":
+        from .bookmarks_page import BookmarksPage
+        return BookmarksPage(tab)
+    if kind == "import":
+        from .import_page import ImportPage
+        return ImportPage(tab)
+    if kind == "welcome":
+        from .welcome import WelcomePage
+        return WelcomePage(tab)
     return {"history": HistoryPage, "downloads": DownloadsPage}.get(kind, NothingPage)(tab)
 
 
 class NothingPage(plate.Page):
     def __init__(self, tab):
         super().__init__(tab)
-        names = ", ".join(SCHEME + n for n in NAMES)
+        names = ", ".join(SCHEME + n for n in NAMES if n != "welcome")
         self.append(plate.label(f"Seek has no page here. It has {names}.", "plate-nothing", halign=Gtk.Align.CENTER))
 
 
-class _Listed(plate.Page):
+class Listed(plate.Page):
     """A heading with something at its end, a search field, and groups."""
 
     def __init__(self, tab, title, hint, *ends):
@@ -97,7 +109,7 @@ class _Listed(plate.Page):
         self.groups.append(plate.label(text, "plate-nothing", halign=Gtk.Align.CENTER))
 
 
-class HistoryPage(_Listed):
+class HistoryPage(Listed):
     def __init__(self, tab):
         menu = Gtk.MenuButton(label="Clear…", valign=Gtk.Align.CENTER)
         menu.set_always_show_arrow(False)
@@ -217,7 +229,7 @@ def _midnight():
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
-class DownloadsPage(_Listed):
+class DownloadsPage(Listed):
     def __init__(self, tab):
         self.rows = []  # [(item, row, progress bar)]
         self._shown = None

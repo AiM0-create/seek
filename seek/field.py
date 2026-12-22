@@ -11,19 +11,25 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import motion  # noqa: E402
+from . import address, motion  # noqa: E402
 from .pages import kind_of  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
-from .web import address_for, bare, host_of  # noqa: E402
+from .web import address_for, bare, host_of, pin_letter  # noqa: E402
 
 WIDTH = 560
+INSET = 7  # from the box's edge to its text field, when it lies over the bar
 
 _ICONS = {
     "tab": "view-paged-symbolic",
     "search": "system-search-symbolic",
     "go": "go-next-symbolic",
     "history": "document-open-recent-symbolic",
+    "bookmark": "user-bookmarks-symbolic",
+    "command": "preferences-system-symbolic",
 }
+PLACES = 5         # bookmarks and history rows, at most
+COMMANDS = 4       # rows of Seek's own, at the end
+SWITCHER = 6       # tabs listed by Ctrl+K before anything is typed
 
 
 class Field(Gtk.Box):
@@ -69,30 +75,82 @@ class Field(Gtk.Box):
         focus = Gtk.EventControllerFocus()
         focus.connect("leave", self._on_focus_out)
         self.entry.add_controller(focus)
-        self._box.append(self.entry)
+        line = Gtk.Box()
+        self.chip = Gtk.Label(valign=Gtk.Align.CENTER, visible=False)
+        self.chip.add_css_class("field-chip")
+        self.hint = Gtk.Label(valign=Gtk.Align.CENTER, visible=False)
+        self.hint.add_css_class("field-hint")
+        self.entry.set_hexpand(True)
+        for part in (self.chip, self.entry, self.hint):
+            line.append(part)
+        self._box.append(line)
+        self.site = None  # searched instead of the web, while its chip is shown
+        self.home = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8, visible=False)
+        self.home.add_css_class("field-home")
         self.list = Gtk.ListBox()
         self.list.set_selection_mode(Gtk.SelectionMode.BROWSE)
         self.list.add_css_class("field-list")
         self.list.connect("row-activated", lambda _l, row: self._activate(row))
         self._box.append(self.list)
+        self._box.append(self.home)
         self._completing = False
         self._last_typed = ""
         self.set_visible(False)
 
     def open(self, mode="go"):
+        if mode == "tabs" and self.get_visible() and self.mode == "tabs":
+            self._step(1)  # Ctrl+K again: the next one down
+            return
         self.mode = mode
         tab = self.window.active
         text = tab.url if mode == "go" and tab and tab.url else ""
-        self.entry.set_placeholder_text("Find an open tab" if mode == "tabs" else "Search or enter address")
+        self._set_site(None)
         self._completing = True
         self.entry.set_text(text)
         self._completing = False
         self._last_typed = ""
+        self._place()
         if not self.get_visible():
             self._enter()
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
-        self._fill(text if mode == "tabs" else "")
+        self._fill("")
+
+    def _place(self):
+        """In the middle, near the top; or over the bar's own address, when
+        that is what is being edited."""
+        spot = self.window.bar.address_spot() if self.mode == "go" else None
+        if spot is None:
+            self.remove_css_class("in-bar")
+            self.set_halign(Gtk.Align.CENTER)
+            self.set_margin_start(0)
+            self.set_margin_top(48)
+            self.set_size_request(WIDTH, -1)
+        else:
+            x, y, width = spot
+            self.add_css_class("in-bar")
+            self.set_halign(Gtk.Align.START)
+            self.set_margin_start(max(0, x - INSET))
+            self.set_margin_top(max(0, y - INSET))
+            self.set_size_request(width + 2 * INSET, -1)
+
+    def _set_site(self, site):
+        self.site = site
+        self.chip.set_visible(site is not None)
+        if site is not None:
+            self.chip.set_label(site.name)
+        self.entry.set_placeholder_text(
+            f"Search {site.name}" if site else "Find an open tab" if self.mode == "tabs" else "Search or enter address")
+
+    def _typed(self):
+        """What was typed, without the ending filled in after it."""
+        text, chosen = self.entry.get_text(), self.entry.get_selection_bounds()
+        return text[:chosen[0]] if chosen and chosen[1] == len(text) and chosen[0] else text
+
+    def _offered_site(self):
+        if self.mode == "tabs" or self.site is not None:
+            return None
+        return address.site_for(self._typed(), self.window.app.history.visits)
 
     def _enter(self):
         # Fade and scale in; a re-open while shown never comes through here.
@@ -132,6 +190,13 @@ class Field(Gtk.Box):
 
         GLib.timeout_add(120, check)
 
+    def _step(self, by):
+        rows = self._rows()
+        if rows:
+            cur = self.list.get_selected_row()
+            i = rows.index(cur) if cur in rows else -1
+            self.list.select_row(rows[(i + by) % len(rows)])
+
     def _rows(self):
         rows, i = [], 0
         while (row := self.list.get_row_at_index(i)) is not None:
@@ -140,25 +205,38 @@ class Field(Gtk.Box):
         return rows
 
     def _on_key(self, _ctrl, keyval, _code, state):
-        if keyval == Gdk.KEY_Escape:
-            self.close()
-            return True
-        if keyval in (Gdk.KEY_Down, Gdk.KEY_Up):
-            rows = self._rows()
-            if not rows:
+        if keyval == Gdk.KEY_Escape or keyval == Gdk.KEY_BackSpace and not self.entry.get_text():
+            if self.site is not None:
+                self._set_site(None)
+                self._fill(self.entry.get_text())
                 return True
-            cur = self.list.get_selected_row()
-            i = rows.index(cur) if cur in rows else -1
-            i = (i + (1 if keyval == Gdk.KEY_Down else -1)) % len(rows)
-            self.list.select_row(rows[i])
+            if keyval == Gdk.KEY_Escape:
+                self.close()
+            return keyval == Gdk.KEY_Escape
+        if keyval in (Gdk.KEY_Down, Gdk.KEY_Up):
+            self._step(1 if keyval == Gdk.KEY_Down else -1)
+            return True
+        if keyval == Gdk.KEY_Tab and not state & Gdk.ModifierType.CONTROL_MASK:
+            site = self._offered_site()
+            if site is not None:
+                self._set_site(site)
+                self._completing = True
+                self.entry.set_text("")
+                self._completing = False
+                self._last_typed = ""
+                self._fill("")
+            else:
+                self._step(1)
             return True
         if keyval in (Gdk.KEY_BackSpace, Gdk.KEY_Delete):
             self._last_typed = ""  # deleting: don't complete back what was just removed
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state & Gdk.ModifierType.ALT_MASK:
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state & (
+                Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.CONTROL_MASK):
+            # Alt: in a new tab; Ctrl: in one behind this.
             row = self.list.get_selected_row()
             if row and row.target:
                 self.mode = "new"
-                self._activate(row)
+                self._activate(row, behind=bool(state & Gdk.ModifierType.CONTROL_MASK))
             return True
         return False
 
@@ -188,60 +266,121 @@ class Field(Gtk.Box):
         row.set_child(box)
         return row
 
+    def _tabs(self, words):
+        """Open tabs, in every window, the last used first."""
+        w = self.window
+        found = [t for x in w.app.windows if x.profile.private == w.profile.private for t in x.tabs if t is not w.active
+                 and all(word in f"{t.title} {t.url}".lower() for word in words)]
+        found.sort(key=lambda t: t.last_active, reverse=True)
+        return [("tab", t.display_title, "Switch to tab", t) for t in found]
+
+    def _commands(self, typed):
+        """(the one named in full, those with a word starting so)."""
+        from .settings_page import SECTIONS
+        w = self.window
+        named = [
+            ("Settings", lambda: w.open_page("settings")), ("History", lambda: w.open_page("history")),
+            ("Downloads", lambda: w.open_page("downloads")), ("Bookmarks", lambda: w.open_page("bookmarks")),
+            ("Bring Things Over", lambda: w.open_page("import")), ("New Window", lambda: w.app.new_window()),
+            ("New Private Window", lambda: w.app.new_window(private=True)), ("Keyboard Shortcuts", w.show_shortcuts),
+        ] + [(f"Settings › {name}", lambda i=i: w.open_page("settings").native.go(i))
+             for i, (name, _icon, _groups) in enumerate(SECTIONS)]
+        exact = [("command", n, "", fn) for n, fn in named if n.lower() == typed]
+        near = [("command", n, "", fn) for n, fn in named if len(typed) > 1 and n.lower() != typed and all(
+            any(part.startswith(word) for part in n.lower().split()) for word in typed.split())]
+        return exact, near[:COMMANDS]
+
+    def _search_name(self):
+        engine = self.window.app.settings["search_engine"]
+        return host_of(engine) if "://" in engine else {"duckduckgo": "DuckDuckGo"}.get(engine, engine.title())
+
     def _fill(self, text, complete=False):
         self.list.remove_all()
-        rows = []
-        q = text.strip().lower()
-        settings = self.window.app.settings
-        # Open tabs, in every window.
-        for w in self.window.app.windows:
-            for tab in w.tabs:
-                if tab is self.window.active and self.mode != "tabs":
-                    continue
-                hay = (tab.title + " " + tab.url).lower()
-                if (not q and self.mode == "tabs") or (q and all(word in hay for word in q.split())):
-                    rows.append(("tab", tab.display_title, "Switch to tab", tab))
+        app = self.window.app
+        typed = text.strip()
+        q = typed.lower()
         if self.mode == "tabs":
-            rows = rows[:12]
-        else:
-            rows = rows[:3]
+            rows = self._tabs(q.split())[:12 if q else SWITCHER]
             if q:
-                url, is_search = address_for(text, settings)
-                hist = self.window.app.history.search(text)
-                # Finish the address from history, as you type it.
-                if complete and hist and not is_search and " " not in text:
-                    first = bare(hist[0][0])
-                    if first.lower().startswith(q) and len(first) > len(q):
-                        cut = first.split("/", 1)[0] if "/" not in q else first
-                        if len(cut) > len(q):
-                            self._completing = True
-                            self.entry.set_text(text + cut[len(text):])
-                            self.entry.select_region(len(text), -1)
-                            self._completing = False
-                            url, is_search = address_for(cut, settings)
-                top = []
-                if is_search:
-                    engine = settings["search_engine"]
-                    engine = host_of(engine) if "://" in engine else {"duckduckgo": "DuckDuckGo"}.get(engine, engine.title())
-                    top.append(("search", f"Search for “{text.strip()}”", engine, url))
-                else:
-                    top.append(("go", bare(url), "", url))
-                seen = {url}
-                for u, t in hist:
-                    if u not in seen:
-                        rows.append(("history", t or bare(u), bare(u), u))
-                        seen.add(u)
-                if not is_search:
-                    rows.append(("search", f"Search for “{text.strip()}”", "", settings.search_url(text.strip())))
-                rows = top + rows
-        for kind, title, sub, target in rows[:10]:
+                url, is_search = address_for(text, app.settings)
+                rows.append(("search", f"Search for “{typed}”", self._search_name(), url) if is_search
+                            else ("go", bare(url), "", url))
+        elif self.site is not None:
+            rows = [("search", f"Search {self.site.name} for “{typed}”", "", self.site.url(typed))] if q else []
+            rows += [("history", words, self.site.name, self.site.url(words))
+                     for words in app.history.searches(self.site, typed, 3 if q else 5) if words != typed]
+        elif q:
+            rows = self._places(text, typed, q, complete)
+        else:
+            rows = []
+        for kind, title, sub, target in rows:
             self.list.append(self._row(kind, title, sub, target))
         first = self.list.get_row_at_index(0)
         if first:
             self.list.select_row(first)
         self.list.set_visible(bool(rows))
+        site = self._offered_site()
+        self.hint.set_visible(site is not None)
+        if site is not None:
+            self.hint.set_label(f"Tab to search {site.name}")
+        self._fill_home(self.mode == "new" and not q and self.site is None)
 
-    def _activate(self, row):
+    def _places(self, text, typed, q, complete):
+        app = self.window.app
+        url, is_search = address_for(text, app.settings)
+        hist = app.history.search(text)
+        # Finish the address from history, as it is typed.
+        if complete and hist and " " not in text and "://" not in text:
+            whole = bare(hist[0][0]).rstrip("/")
+            if whole.lower().startswith(q):
+                cut = whole.split("/", 1)[0] if "/" not in q else whole
+                found = hist[0][0] if cut == whole else address_for(cut, app.settings)[0]
+                if len(cut) > len(q) and address.parse(cut):
+                    self._completing = True
+                    self.entry.set_text(text + cut[len(text):])
+                    self.entry.select_region(len(text), -1)
+                    self._completing = False
+                    url, is_search = found, False
+                elif cut.lower() == q and not is_search:
+                    url = found
+        exact, commands = self._commands(q)
+        if is_search:
+            site = address.keyword(typed)
+            top = [("search", f"Search {site[0].name} for “{site[1]}”" if site else f"Search for “{typed}”",
+                    "" if site else self._search_name(), url)]
+        else:
+            top = [("go", bare(url), "", url)]
+        places, seen = [], {bare(url).rstrip("/")}
+        found = [("bookmark", u, t) for u, t in app.bookmarks.search(text, 3)] + [("history", u, t) for u, t in hist]
+        for kind, u, t in found:
+            if bare(u).rstrip("/") not in seen and len(places) < PLACES:
+                seen.add(bare(u).rstrip("/"))
+                places.append((kind, t or bare(u), bare(u), u))
+        rows = exact + top + self._tabs(q.split())[:3] + places
+        if not is_search:
+            rows.append(("search", f"Search for “{typed}”", "", app.settings.search_url(typed)))
+        return rows + commands
+
+    def _fill_home(self, on):
+        """The bookmarks folder named Home, as tiles, under an empty field."""
+        while (child := self.home.get_first_child()) is not None:
+            self.home.remove(child)
+        sites = self.window.app.bookmarks.home() if on else []
+        for i, n in enumerate(sites):
+            box = Gtk.Box(spacing=8)
+            letter = Gtk.Label(label=pin_letter(n["url"], n["title"]) or "·")
+            letter.add_css_class("home-letter")
+            box.append(letter)
+            name = Gtk.Label(label=n["title"] or bare(n["url"]).split("/", 1)[0], xalign=0, hexpand=True)
+            name.set_ellipsize(Pango.EllipsizeMode.END)
+            box.append(name)
+            b = Gtk.Button(child=box, tooltip_text=bare(n["url"]))
+            b.add_css_class("home-tile")
+            b.connect("clicked", lambda _b, u=n["url"]: self._go("history", u))
+            self.home.attach(b, i % 4, i // 4, 1, 1)
+        self.home.set_visible(bool(sites))
+
+    def _activate(self, row, behind=False):
         text = self.entry.get_text().strip()
         w = self.window
         if row is None:
@@ -251,6 +390,10 @@ class Field(Gtk.Box):
             kind, target = "go", url
         else:
             kind, target = row.kind, row.target
+        self._go(kind, target, behind)
+
+    def _go(self, kind, target, behind=False):
+        w = self.window
         if w.peek_panel.is_open():
             w.peek_panel.close(animate=False)  # going somewhere from the field: the Peek goes
         self.close()
@@ -258,11 +401,14 @@ class Field(Gtk.Box):
             target.window.present()
             target.window.select(target)
             return
+        if kind == "command":
+            target()
+            return
         if kind_of(target) is not None:
             w.open_page(target)
             return
         if self.mode == "new" or w.active is None or (w.active.pinned and host_of(target) != host_of(w.active.home or "")):
-            w.open_tab(target, select=True)
+            w.open_tab(target, select=not behind)
         else:
             tab = w.active
             tab.load(target)

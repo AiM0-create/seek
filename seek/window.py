@@ -15,6 +15,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
 from . import motion, pages, storage  # noqa: E402
+from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
 from .peek import Peek  # noqa: E402
@@ -37,7 +38,7 @@ SHORTCUTS = (
             ("Pin or unpin", "Ctrl D"), ("Fold the tab column", "Ctrl S")]),
         ("Links", [
             ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
-            ("Open in front", "Ctrl Shift click"), ("From the address field", "Alt Enter")]),
+            ("Open in front", "Ctrl Shift click"), ("From the address field", "Alt Enter / Ctrl Enter")]),
         ("Windows", [
             ("New window", "Ctrl N"), ("New private window", "Ctrl Shift N"), ("Full screen", "F11"),
             ("Quit", "Ctrl Q")]),
@@ -45,14 +46,15 @@ SHORTCUTS = (
     (
         ("Getting around", [
             ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
-            ("Copy the address", "Ctrl Shift C")]),
+            ("Copy the address", "Ctrl Shift C"), ("Bookmark this page", "Ctrl Shift D")]),
         ("On the page", [
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
             ("Hide elements", "Ctrl Shift H"), ("Float the video", "Ctrl Shift P"),
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
         ("Seek", [
-            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
+            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"),
+            ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
     ),
 )
 
@@ -171,7 +173,12 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.empty = Gtk.Label(label="Ctrl+T to open a page")
         self.empty.add_css_class("placeholder")
         self.stack.add_named(self.empty, "empty")
-        self.card.set_child(self.stack)
+        self.stack.set_vexpand(True)
+        self.bar = AddressBar(self)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.bar)
+        page.append(self.stack)
+        self.card.set_child(page)
 
         self.progress = Gtk.ProgressBar()
         self.progress.add_css_class("loading-line")
@@ -212,6 +219,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         self.set_content(self.root)
         self._place_column()
+        self.show_bar(self.app.settings["address_bar"])
 
         # The hot edge and the grace for a folded column.
         edge = Gtk.EventControllerMotion()
@@ -225,6 +233,11 @@ class BrowserWindow(Adw.ApplicationWindow):
         over.connect("leave", lambda *_: self._start_grace())
         self.column.add_controller(over)
         self._over_column = over
+
+    def show_bar(self, on):
+        """The row above the page, or not (Settings, Appearance)."""
+        self.bar.set_visible(bool(on))
+        self.bar.show(self.active)
 
     def _set_card_gap(self, gap):
         for side in ("top", "bottom", "start", "end"):
@@ -621,6 +634,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.update_row(tab)
         if tab is not self.active:
             return
+        self.bar.show(tab)
         if tab is None:
             self.set_title("Seek")
             self.column.set_site("", False)
@@ -634,6 +648,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         if tab is not self.active:
             return
+        self.bar.show(tab)
         if tab is not None and tab.loading and tab.progress < 1.0:
             self.progress.set_fraction(max(0.08, tab.progress))
             self.progress.set_visible(True)
@@ -768,6 +783,8 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         item("History", lambda: self.open_page("history"), "Ctrl+H")
         item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
+        item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
+        item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         box.append(Gtk.Separator())
         item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
@@ -829,6 +846,17 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.app.picking = tab
             tab.run("__seek.picker()")
             tab.view.grab_focus()
+
+    def bookmark(self, tab=None):
+        """Keep the page in the bookmarks; its editing is in their page."""
+        tab = tab or self._page_tab()
+        if tab is None or not tab.url.startswith(("http://", "https://", "file://")):
+            return
+        if self.app.bookmarks.find(tab.url) is not None:
+            self.toast("Already in your bookmarks")
+            return
+        self.app.bookmarks.add(tab.title or bare(tab.url), tab.url)
+        self.toast("Bookmarked")
 
     def copy_url(self, tab=None):
         tab = tab or self._page_tab()
@@ -902,6 +930,8 @@ class BrowserWindow(Adw.ApplicationWindow):
                 anchor = col.anchor_for(tab) or (col.site_button if col.site_button.get_visible() else None)
         if anchor is col.site_button:
             side = Gtk.PositionType.TOP
+        elif anchor is self.bar.site:
+            side = Gtk.PositionType.BOTTOM
         rect = Gdk.Rectangle()
         ok, b = anchor.compute_bounds(self.root) if anchor is not None and anchor.get_mapped() else (False, None)
         if ok:
@@ -941,10 +971,12 @@ class BrowserWindow(Adw.ApplicationWindow):
                 self._fold_before_page_fullscreen = self.folded
             self.fold(True)
             self.card.add_css_class("bare")
+            self.bar.set_visible(False)
             self._set_card_gap(0)
             self.fullscreen()
         else:
             self.card.remove_css_class("bare")
+            self.show_bar(self.app.settings["address_bar"])
             self._set_card_gap(GAP)
             self.unfullscreen()
             was = self._fold_before_page_fullscreen
@@ -1091,6 +1123,8 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_h: self.start_hiding,
                 Gdk.KEY_p: self.app.toggle_float,
                 Gdk.KEY_c: self.copy_url,
+                Gdk.KEY_d: self.bookmark,
+                Gdk.KEY_o: lambda: self.open_page("bookmarks"),
                 Gdk.KEY_g: lambda: self.find_step(-1),
                 Gdk.KEY_i: lambda: v and v.get_inspector().show(),
                 Gdk.KEY_ISO_Left_Tab: lambda: self.cycle(-1),

@@ -257,3 +257,42 @@ window.seek-window.dark popover, window.seek-window.dark .find-bar {
 .dark .shortcuts-card { border-color: @hairline_dark; background: @ground_dark; }
 .dark .shortcuts-card > box { border-color: @hairline_dark; }
 .dark .shortcuts label.keycap { color: @muted_dark; background: @wash_dark; }
+
+/* -- the field: a site's chip, the hint, the Home tiles; the bar above the page -------- */
+
+.field-chip { font-size: 12px; font-weight: 500; color: @ink; background: @wash; border-radius: 7px;
+  min-height: 22px; padding: 0 8px; margin-left: 8px; }
+.field-hint { font-size: 11.5px; color: @muted; padding: 0 10px; }
+.field-home { padding: 8px 4px 4px 4px; }
+button.home-tile { min-height: 50px; padding: 0 12px; border-radius: 14px; background: @wash; color: @ink;
+  font-size: 12.5px; font-weight: normal; box-shadow: none; transition: background-color 140ms ease-out; }
+button.home-tile:hover { background: @hairline; }
+.home-letter { min-width: 20px; min-height: 20px; border-radius: 6px; background: @ground; color: @muted;
+  font-size: 10px; font-weight: 600; }
+.in-bar entry.field-entry { min-height: 28px; font-size: 12px; background: @wash; border-radius: 9px; }
+.in-bar .field-list { margin-top: 6px; }
+
+.address-bar { min-height: 44px; padding: 0 8px; background: @ground; border-bottom: 1px solid @hairline; }
+.address-bar button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @muted; background: none;
+  box-shadow: none; }
+.address-bar button:hover { background: @hover; color: @ink; }
+.address-bar button:disabled { opacity: 0.5; }
+.address-bar button:disabled:hover { background: none; color: @muted; }
+.address-bar button.address { padding: 0 10px; border-radius: 9px; background: @hover; font-size: 12px; font-weight: normal; }
+.address-bar button.address:hover { background: @wash; }
+.address-bar image.safe { color: @safe; }
+.address-bar image.unsafe { color: @unsafe; }
+
+.dark .field-chip { color: @ink_dark; background: @hairline_dark; }
+.dark .field-hint { color: @muted_dark; }
+.dark button.home-tile { background: @wash_dark; color: @ink_dark; }
+.dark button.home-tile:hover { background: @hairline_dark; }
+.dark .home-letter { background: @ground_dark; color: @muted_dark; }
+.dark .in-bar entry.field-entry { background: @wash_dark; }
+.dark .address-bar { background: @ground_dark; border-color: @hairline_dark; }
+.dark .address-bar button { color: @muted_dark; }
+.dark .address-bar button:hover { background: @hover_dark; color: @ink_dark; }
+.dark .address-bar button.address { background: @hover_dark; }
+.dark .address-bar button.address:hover { background: @wash_dark; }
+.dark .address-bar image.safe { color: @safe_dark; }
+.dark .address-bar image.unsafe { color: @unsafe_dark; }

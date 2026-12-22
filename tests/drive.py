@@ -7,6 +7,7 @@ usage: drive.py PHASE PORT
   sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
+  field    the field, the bar above the page, bookmarks, import and the welcome
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -223,6 +224,7 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "launch":
 # -- the GUI phases ---------------------------------------------------------------
 
 sys.path.insert(0, REPO)
+os.environ.setdefault("SEEK_NO_WELCOME", "1")  # a fresh profile opens on the field
 from seek import early  # noqa: E402  -- what `python3 -m seek` does first
 
 early.start()
@@ -2289,6 +2291,209 @@ def pages_phase(app):
     check("and only once", w.get_visible_dialog() is None)
 
 
+# -- the field, the bar above the page, bookmarks, import, welcome ----------------------
+
+def field_rows(w):
+    return [(r.kind, texts(r)[0] if texts(r) else "") for r in w.field._rows()]
+
+
+def type_in(w, text):
+    """Typed a letter at a time, as the ending filled in expects."""
+    e = w.field.entry
+    e.set_text("")
+    w.field._last_typed = ""
+    for i in range(1, len(text) + 1):
+        e.set_text(text[:i])
+
+
+def field_key(w, keyval, mods=0):
+    controller(w.field.entry, Gtk.EventControllerKey).emit("key-pressed", keyval, 0, Gdk.ModifierType(mods))
+
+
+def field_phase(app):
+    import sqlite3
+    from pathlib import Path
+    from seek import importer, import_page
+    w = app.windows[0]
+    w.field.close()
+    h = app.history
+    for url, title, n in (("https://github.com/WebKit/WebKit", "WebKit", 9), ("https://news.example.com/", "Example News", 5),
+                          ("https://www.youtube.com/results?search_query=lofi", "lofi - YouTube", 1)):
+        for _ in range(n):
+            h.visit(url, title)
+    t = w.open_tab(f"{BASE}/article.html")
+    yield ("until", loaded(t), 15)
+
+    # The field.
+    key(w, Gdk.KEY_t, C)
+    yield ("wait", 300)
+    type_in(w, "g")
+    check("one letter is finished to a site's front door", w.field.entry.get_text() == "github.com"
+          and w.field._rows()[0].target == "https://github.com/", w.field.entry.get_text())
+    type_in(w, "gihtub")
+    check("a slip of the finger is forgiven", any("github" in t.lower() for _k, t in field_rows(w)), str(field_rows(w)))
+    type_in(w, "set")
+    rows = field_rows(w)
+    check("Seek's own pages are offered, at the end", ("command", "Settings") in rows and rows[0][0] != "command", str(rows))
+    type_in(w, "settings")
+    check("a command named in full comes first", field_rows(w)[0] == ("command", "Settings"), str(field_rows(w)))
+    type_in(w, "yt cats")
+    check("yt cats searches YouTube", w.field._rows()[0].target.endswith("search_query=cats"), str(field_rows(w)))
+    type_in(w, "youtu")
+    hint = w.field.hint.get_label()
+    field_key(w, Gdk.KEY_Tab)
+    rows = field_rows(w)
+    check("Tab searches a site, with past searches", hint == "Tab to search YouTube" and w.field.chip.get_visible()
+          and ("history", "lofi") in rows, f"{hint}; {rows}")
+    type_in(w, "two words")
+    check("and the words go to it", w.field._rows()[0].target.endswith("search_query=two%20words"), str(field_rows(w)))
+    shot(w, "30-field-site")
+    w.field.entry.set_text("")
+    field_key(w, Gdk.KEY_BackSpace)
+    check("Backspace takes the chip away", w.field.site is None and not w.field.chip.get_visible())
+    w.field.close()
+
+    # Ctrl+K: the last used first, and again steps down.
+    u = w.open_tab(f"{BASE}/page2.html?k1")
+    v = w.open_tab(f"{BASE}/page2.html?k2")
+    yield ("until", loaded(v), 15)
+    w.select(t)
+    yield ("wait", 30)
+    w.select(u)
+    key(w, Gdk.KEY_k, C)
+    order = [r.target for r in w.field._rows()]
+    check("Ctrl+K lists the last used first", order[:2] == [t, v], str([x.url for x in order]))
+    key(w, Gdk.KEY_k, C)
+    check("Ctrl+K again goes one down", w.field.list.get_selected_row() is w.field._rows()[1])
+    w.field.entry.emit("activate")
+    check("and Enter takes it", w.active is v, w.active.url)
+
+    # Bookmarks.
+    w.select(t)
+    key(w, Gdk.KEY_d, C | S)
+    key(w, Gdk.KEY_d, C | S)
+    marks = app.bookmarks
+    check("Ctrl+Shift+D keeps the page, once", [n["title"] for n in marks.items()] == ["The Quiet Article"], str(marks.tree))
+    home = marks.add_folder("Home")
+    for name in ("Wikipedia", "GitHub", "BBC News", "Weather", "Maps"):
+        marks.add(name, f"https://{name.split()[0].lower()}.example/", home)
+    key(w, Gdk.KEY_o, C | S)
+    yield ("wait", 500)
+    page = w.active.native
+    seen = texts(page)
+    check("the bookmarks page lists them", all(x in seen for x in ("Not in a folder", "The Quiet Article", "Home", "Weather")),
+          str(seen))
+    shot(w, "31-bookmarks")
+    node = marks.find("https://weather.example/")
+    pop = Gtk.Popover()
+    page._fill_edit(pop, node)
+    box = pop.get_child()
+    entries = [x for x in walk(box) if isinstance(x, Gtk.Entry)]
+    entries[0].set_text("Forecast")
+    entries[1].set_text("not an address")
+    entries[0].emit("activate")
+    refused = node["title"] == "Weather" and entries[1].has_css_class("error")
+    entries[1].set_text("https://forecast.example/")
+    next(x for x in walk(box) if isinstance(x, Gtk.DropDown)).set_selected(0)
+    entries[0].emit("activate")
+    check("a bookmark is edited and moved", refused and node["title"] == "Forecast" and node in marks.tree
+          and marks.find("https://forecast.example/") is node, str(node))
+    key(w, Gdk.KEY_t, C)
+    yield ("wait", 400)
+    tiles = [x for x in walk(w.field.home) if isinstance(x, Gtk.Button)]
+    check("Home fills the new tab's grid", w.field.home.get_mapped() and len(tiles) == 4, str(len(tiles)))
+    shot(w, "32-home")
+    type_in(w, "quiet")
+    check("bookmarks are found in the field", ("bookmark", "The Quiet Article") in field_rows(w) and not w.field.home.get_visible(),
+          str(field_rows(w)))
+    w.field.close()
+
+    # The bar above the page.
+    w.select(t)
+    app.settings["address_bar"] = True
+    w.show_bar(True)
+    yield ("wait", 300)
+    bar = w.bar
+    check("the bar shows the address", bar.get_mapped() and "127.0.0.1" in bar.label.get_text() and not
+          bar.back.get_sensitive() and bar.reload.get_sensitive(), bar.label.get_text())
+    shot(w, "33-bar")
+    t.load(f"{BASE}/page2.html?bar")
+    yield ("until", loaded(t, "?bar"), 15)
+    check("back wakes up with somewhere to go", bar.back.get_sensitive() and not bar.forward.get_sensitive())
+    bar.back.emit("clicked")
+    ok = yield ("until", loaded(t, "article"), 15)
+    check("and goes there", ok and bar.forward.get_sensitive(), t.url)
+    key(w, Gdk.KEY_l, C)
+    yield ("wait", 500)
+    a, f = bounds(bar.address, w.card), bounds(w.field.entry, w.card)
+    check("Ctrl+L edits the address in its place", all(abs(p - q) <= 3 for p, q in zip(a[:3], f[:3])), f"{a} {f}")
+    type_in(w, "exam")
+    yield ("wait", 200)
+    shot(w, "34-bar-editing")
+    w.field.close()
+    dark = Adw.StyleManager.get_default()
+    dark.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    yield ("wait", 400)
+    shot(w, "35-bar-dark")
+    dark.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    w.page_fullscreen(True)
+    yield ("wait", 400)
+    hidden = not bar.get_visible()
+    w.page_fullscreen(False)
+    yield ("wait", 400)
+    check("it goes in a page's full screen, and comes back", hidden and bar.get_visible())
+    app.settings["address_bar"] = False
+    w.show_bar(False)
+    key(w, Gdk.KEY_l, C)
+    yield ("wait", 300)
+    check("without it, the field is in the middle again", not w.field.has_css_class("in-bar"))
+    w.field.close()
+
+    # Import, from a made-up Brave.
+    fake = Path(tempfile.mkdtemp())
+    p = fake / ".config/BraveSoftware/Brave-Browser/Default"
+    p.mkdir(parents=True)
+    (p / "Bookmarks").write_text(json.dumps({"roots": {"bookmark_bar": {"children": [
+        {"type": "url", "name": "Brought", "url": "https://brought.example/"}]}}}))
+    db = sqlite3.connect(p / "History")
+    db.execute("CREATE TABLE urls(url, title, visit_count, last_visit_time, hidden)")
+    db.execute("INSERT INTO urls VALUES('https://visited.example/','Visited',3,?,0)",
+               (int((time.time() - 60 + importer.SINCE_1601) * 1e6),))
+    db.commit()
+    db.close()
+    real, importer.profiles = importer.profiles, lambda: real(fake)
+    w.open_page("import")
+    panel = w.active.native.panel
+    yield ("until", lambda: panel.found is not None, 10)
+    yield ("wait", 300)
+    seen = texts(panel)
+    check("import counts first and takes nothing", "1 bookmark" in seen and "1 page" in seen
+          and not marks.find("https://brought.example/"), str(seen))
+    shot(w, "36-import")
+    panel.bring()
+    check("then brings them in", marks.find("https://brought.example/") and h.entries("visited.example")
+          and "1 new bookmark" in panel.said.get_label(), panel.said.get_label())
+    panel.bring()
+    check("twice brings nothing twice", "0 new bookmarks, 1 already here" in panel.said.get_label()
+          and sum(n["title"] == "Brought" for n in marks.items()) == 1, panel.said.get_label())
+
+    # The welcome.
+    w.open_page("welcome")
+    page = w.active.native
+    for i, name in enumerate(("what", "bring", "look", "links")):
+        yield ("wait", 600)
+        shot(w, f"37-welcome-{name}")
+        check(f"welcome: {name}", page.at == i and page.next.get_label() == ("Start Browsing" if i == 3 else "Continue"))
+        if i < 3:
+            page.next.emit("clicked")
+    n = len(w.tabs)
+    page.next.emit("clicked")
+    yield ("wait", 300)
+    check("the welcome closes itself", len(w.tabs) == n - 1 and not any(t.url == "seek://welcome" for t in w.tabs))
+    importer.profiles = real
+    shutil.rmtree(fake)
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2297,7 +2502,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

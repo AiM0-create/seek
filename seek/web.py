@@ -10,9 +10,11 @@ import gi
 
 gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
-from gi.repository import GLib, WebKit  # noqa: E402
+gi.require_version("Soup", "3.0")
+from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
-from . import storage  # noqa: E402
+from . import address, storage  # noqa: E402
+from .address import is_local  # noqa: E402, F401
 
 HERE = Path(__file__).resolve().parent
 PAGE_JS = (HERE / "page.js").read_text()
@@ -22,29 +24,50 @@ YOUTUBE = ("*://*.youtube.com/*", "*://*.youtube-nocookie.com/*")
 # all it can past half (WebKit's own figure is 3 GB). Never killed for it.
 PAGE_MEMORY_MB = 1024
 
-_DOMAIN = re.compile(r"^([a-z0-9-]+\.)+[a-z]{2,63}(:\d+)?([/?#].*)?$", re.I)
-_LOCAL = re.compile(r"^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?([/?#].*)?$", re.I)
-
 
 def address_for(text, settings):
-    """An address if what was typed looks like one, else a search for it.
+    """An address if what was typed is one (address.py), else a search for
+    it, on a site when it starts with one's keyword.
 
     Returns (url, is_search)."""
     text = text.strip()
     if not text:
         return None, False
-    if re.match(r"^[a-z][a-z0-9+.-]*://", text, re.I) or text.startswith(("about:", "data:", "view-source:")):
-        return text, False
     if text.startswith(("/", "~/")):
         path = os.path.expanduser(text)
         if os.path.exists(path):
             return GLib.filename_to_uri(os.path.abspath(path)), False
-    if " " not in text:
-        if _LOCAL.match(text):
-            return "http://" + text, False
-        if _DOMAIN.match(text):
-            return "https://" + text, False
+    url = address.parse(text)
+    if url is not None:
+        return url, False
+    found = address.keyword(text)
+    if found:
+        return found[0].url(found[1]), True
     return settings.search_url(text), True
+
+
+def base_domain(host):
+    """example.co.uk of www.example.co.uk; the host itself if it has none."""
+    try:
+        return Soup.tld_get_base_domain(host)
+    except GLib.Error:
+        return host
+
+
+def at_rest(url):
+    """(before, name, after) of an address when nobody is editing it: the
+    name is the part that says whose it is."""
+    try:
+        p = urlparse(url or "")
+        host, port = p.hostname or "", p.port
+    except ValueError:
+        return "", bare(url), ""
+    if p.scheme not in ("http", "https") or not host:
+        return "", bare(url), ""
+    host = host.removeprefix("www.") if host.count(".") >= 2 else host
+    name = base_domain(host)
+    after = (f":{port}" if port else "") + (p.path if p.path != "/" else "") + (f"?{p.query}" if p.query else "")
+    return host.removesuffix(name), name, after
 
 
 def host_of(url):
@@ -75,13 +98,6 @@ def pin_letter(url, title):
 def bare(url):
     """The address as people say it: no scheme, no www."""
     return re.sub(r"^[a-z]+://(www\.)?", "", url or "", flags=re.I)
-
-
-def is_local(host):
-    """This computer or its own network, where https is rarely to be had."""
-    host = (host or "").lower()
-    return (not host or "." not in host or bool(_IP_HOST.match(host))
-            or host.endswith((".local", ".lan", ".home", ".home.arpa", ".localdomain", ".internal", ".localhost", ".test")))
 
 
 def web_settings(smooth=False):
