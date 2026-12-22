@@ -15,6 +15,7 @@ from .settings_index import matches, text_of  # noqa: E402
 ROW = 30       # a section in the rail
 SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
 REFRESH = [1, 2, 4, 7, 14]
+CLOSE = [0, 12, 24, 168, 720]
 DESKTOP_ID = "seek.desktop"  # install.sh
 
 
@@ -80,6 +81,10 @@ def minutes(n):
     if n < 60 or n % 60:
         return f"{n} min"
     return f"{n // 60} hour" + ("s" if n > 60 else "")
+
+
+def hours(n):
+    return {0: "Never", 12: "12 hours", 24: "A day", 168: "A week", 720: "A month"}.get(n) or f"{n} hours"
 
 
 def days(n):
@@ -200,9 +205,17 @@ SECTIONS = [
                 "Tabs playing sound, in a call or with something typed in them stay awake",
                 stepper("sleep_after_minutes", SLEEP, minutes), "suspend discard ram idle background minutes"),
         ]),
+        ("Tidying up", [
+            Row("Close tabs left alone for", "Pinned tabs, tabs playing sound and tabs with something typed in them stay",
+                stepper("close_after_hours", CLOSE, hours), "archive auto close old unused"),
+            Row("Closed tabs", "The ones Seek closed, kept for 30 days",
+                button("Open", lambda page: page.window.open_page("closed")), "archive reopen"),
+        ]),
     ]),
     ("Browsing", "web-browser-symbolic", [
         ("Links", [
+            Row("Links from other apps in a small window", "Keep moves the page to the main window. Off, they open as tabs",
+                toggle("little_window"), "little external mail popup"),
             Row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front",
                 toggle("peek"), "preview panel"),
         ]),

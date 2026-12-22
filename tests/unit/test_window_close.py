@@ -31,6 +31,7 @@ class _App:
 class _Win:
     """Stands in for BrowserWindow (which needs a display) as `self`."""
     _toast_timer = None
+    _picture_timer = None
     _dark_handler = None
     _site_card = None  # never opened
     active = None
@@ -48,6 +49,9 @@ class _Win:
         pass
 
     def _stop_grace(self):
+        pass
+
+    def _left(self):
         pass
 
     _let_go_of_tabs = BrowserWindow._let_go_of_tabs

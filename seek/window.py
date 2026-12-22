@@ -15,11 +15,15 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
 from . import motion, pages, storage  # noqa: E402
+from . import pictures  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
 from .peek import Peek  # noqa: E402
+from .preview import Preview  # noqa: E402
 from .scalebin import cut  # noqa: E402
+from .split import Pair  # noqa: E402
+from .switcher import Switcher  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .web import bare, host_of  # noqa: E402
 
@@ -27,18 +31,21 @@ GAP = 8           # around the card
 HOT_EDGE = 4      # the strip that brings a folded column out
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
+PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
+DROP_EDGE = 120   # a tab dropped this close to the page's side opens beside it
 
 # (group, [(what it does, "keys / other keys")]), in two columns.
 SHORTCUTS = (
     (
         ("Tabs", [
             ("New tab", "Ctrl T"), ("Close tab", "Ctrl W"), ("Reopen closed tab", "Ctrl Shift T"),
-            ("Find an open tab", "Ctrl K"), ("Next / previous tab", "Ctrl Tab / Ctrl Shift Tab"),
+            ("Find an open tab", "Ctrl K"), ("Back to the last used tab, or hold for all", "Ctrl Tab"),
+            ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"), ("Open a page beside this one", "Ctrl Alt N"),
             ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"), ("Move tab", "Ctrl Shift PgUp / PgDn"),
             ("Pin or unpin", "Ctrl D"), ("Fold the tab column", "Ctrl S")]),
         ("Links", [
             ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
-            ("Open in front", "Ctrl Shift click"), ("From the address field", "Alt Enter / Ctrl Enter")]),
+            ("Open in front", "Ctrl Shift click"), ("Open beside this page", "Alt click"), ("From the address field", "Alt Enter / Ctrl Enter")]),
         ("Windows", [
             ("New window", "Ctrl N"), ("New private window", "Ctrl Shift N"), ("Full screen", "F11"),
             ("Quit", "Ctrl Q")]),
@@ -67,6 +74,17 @@ def _key_caps(keys):
         cap.add_css_class("shortcuts-or" if key == "/" else "keycap")
         box.append(cap)
     return box
+
+
+def _together(tabs):
+    """The tabs with the two of each split next to each other, in its order."""
+    out, seen = [], set()
+    for t in tabs:
+        for x in t.pair.tabs if t.pair is not None else (t,):
+            if id(x) not in seen:
+                seen.add(id(x))
+                out.append(x)
+    return out
 
 
 def unplug(window):
@@ -102,6 +120,8 @@ def unplug(window):
 
 
 class BrowserWindow(Adw.ApplicationWindow):
+    little = False  # little.py's: one link from another app
+
     def __init__(self, app, profile):
         super().__init__(application=app)
         self.app = app
@@ -113,6 +133,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.folded = False
         self._shown = False        # a folded column, slid out over the page
         self._grace = None
+        self._picture_timer = None
         self._toast_timer = None
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
@@ -128,6 +149,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._on_key)
+        keys.connect("key-released", self._on_key_released)
         self.add_controller(keys)
         # A press anywhere but on the site card puts the card away. Only
         # watched: the press goes on to whatever it was for.
@@ -135,7 +157,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         press.connect("pressed", self._on_window_press)
         self.add_controller(press)
-        self.connect("notify::is-active", lambda *_: self.is_active() or self.close_site_card())
+        self.connect("notify::is-active", lambda *_: self.is_active() or self._left())
         self.connect("close-request", self._on_close_request)
 
     # -- building --------------------------------------------------------------
@@ -153,6 +175,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.column.connect("tab-closed", lambda _c, t: self.close_tab(t))
         self.column.connect("tab-moved", lambda _c, t, i: self._move_tab(t, i))
         self.column.connect("new-tab", lambda _c: self.field.open("new"))
+        self.column.connect("tab-out", lambda _c, t: self.tear_off(t))
+        self.column.connect("pin-hover", lambda _c, t: self.preview.over(t))
+        self.column.connect("play-pause", lambda _c, t: self.play_pause(t))
         self.column.connect("tab-action", lambda _c, t, a: self._tab_action(t, a))
         self.column.connect("tab-card", lambda _c, t: self.open_site_card(t, self.column.anchor_for(t)))
         self.column.site_button.connect(
@@ -216,6 +241,26 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         self.field = Field(self)
         self.card.add_overlay(self.field)
+
+        self.drop_hint = Gtk.Box(visible=False, can_target=False)
+        self.drop_hint.add_css_class("drop-hint")
+        self.card.add_overlay(self.drop_hint)
+        drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        drop.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # before the page takes it for its own
+        drop.connect("accept", lambda *_: self.column.dragging is not None)
+        drop.connect("motion", self._on_card_drag)
+        drop.connect("leave", lambda _t: self.drop_hint.set_visible(False))
+        drop.connect("drop", self._on_card_drop)
+        self.card.add_controller(drop)
+        # Anywhere else in the window a dragged tab stays where it was.
+        stay = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        stay.connect("accept", lambda *_: self.column.dragging is not None)
+        stay.connect("drop", lambda *_: True)
+        self.root.add_controller(stay)
+        self.preview = Preview(self)
+        self.root.add_overlay(self.preview)
+        self.switcher = Switcher(self)
+        self.root.add_overlay(self.switcher)
 
         self.set_content(self.root)
         self._place_column()
@@ -391,6 +436,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     # -- tabs ------------------------------------------------------------------------
 
     def refresh_rows(self, animate=False):
+        self.tabs = _together(self.tabs)
         self.column.set_tabs(self.tabs, self.active, animate=animate)
         self.app.save_soon()
 
@@ -398,13 +444,21 @@ class BrowserWindow(Adw.ApplicationWindow):
         if tab not in self.tabs:
             return  # a peek's tab is not in the column
         self.column.update(tab)
+        self._show_players()
 
     def _move_tab(self, tab, index):
+        """`index`: its place among the others. The two of a split go together."""
         if tab not in self.tabs or tab.pinned:
             return
-        self.tabs.remove(tab)
+        if tab.pair is not None:
+            index -= tab.pair.other(tab) in [t for t in self.tabs if t is not tab][:index]
+        for t in tab.pair.tabs if tab.pair is not None else (tab,):
+            self.tabs.remove(t)
         pins = sum(1 for t in self.tabs if t.pinned)
-        self.tabs.insert(max(pins, min(index, len(self.tabs))), tab)
+        at = max(pins, min(index, len(self.tabs)))
+        if 0 < at < len(self.tabs) and self.tabs[at].pair is not None and self.tabs[at].pair is self.tabs[at - 1].pair:
+            at += 1  # not between two that are together
+        self.tabs[at:at] = tab.pair.tabs if tab.pair is not None else (tab,)
         self.refresh_rows(animate=True)
 
     def _tab_action(self, tab, action):
@@ -416,8 +470,14 @@ class BrowserWindow(Adw.ApplicationWindow):
             if tab.view:
                 tab.view.set_is_muted(not tab.view.get_is_muted())
         elif action == "sleep":
-            if tab is not self.active:
+            if not self.on_screen(tab):
                 tab.sleep()
+        elif action == "beside":
+            self.join(self.active, tab)
+        elif action == "separate":
+            self.separate(tab)
+        elif action == "window":
+            self.tear_off(tab)
         elif action == "close-below":
             self.close_below(tab)
         elif action == "close":
@@ -443,22 +503,25 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.tabs.insert(idx, tab)
         self.stack.add_named(tab.page, str(id(tab)))
         if select:
-            if self.active is not None:
-                self.active.last_active = time.time()
+            self._leave(self.active)
             self.active = tab  # so the rows place the highlight on it at once
 
     def adopt_tab(self, tab, after=None):
-        """Take a tab that already has its page (a kept peek) into the column."""
+        """Take a tab that already has its page (a kept peek, a tab from
+        another window) into the column."""
+        tab.move_to(self)
         self._insert_tab(tab, after, select=True)
         self.refresh_rows(animate=self.get_mapped())
         self.select(tab, column=False)
         return tab
 
     def open_tab(self, url, after=None, select=True, pinned=False, title="", state=None, home=None, lazy=False,
-                 refresh=True):
+                 refresh=True, left=None):
         """A new tab. refresh=False leaves the column as it is, for a caller
         adding many tabs (a restored session) that refreshes it once after."""
         tab = Tab(self, url=url or "", title=title, pinned=pinned, state=state, home=home)
+        if left:
+            tab.last_active = tab.left = left
         self._insert_tab(tab, after, pinned, select)
         if refresh:
             self.refresh_rows(animate=self.get_mapped())
@@ -510,13 +573,20 @@ class BrowserWindow(Adw.ApplicationWindow):
         prev = self.active
         self.active = tab
         tab.last_active = time.time()
-        if prev and prev is not tab:
-            prev.last_active = time.time()
+        if prev is not None and prev is not tab:
+            self._leave(prev)
             self.update_row(prev)
-        self.app.load_queue.shown(id(tab))
-        if tab.asleep and (tab.state or tab.url):
-            self.app.shield.when_ready(lambda: tab.alive and tab.wake())
-        self.stack.set_visible_child(tab.page)
+        self.preview.hide()
+        for t in tab.pair.tabs if tab.pair is not None else (tab,):
+            self.app.load_queue.shown(id(t))
+            if t.asleep and (t.state or t.url):
+                self.app.shield.when_ready(lambda t=t: t.alive and t.wake())
+        self._unhush(tab)
+        if tab.pair is not None:
+            tab.pair.queue_allocate()
+            self.stack.set_visible_child(tab.pair)
+        else:
+            self.stack.set_visible_child(tab.page)
         if column:
             self.column.select(tab)
         self.update_row(tab)
@@ -528,7 +598,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             tab.view.grab_focus()
         self.app.save_soon()
 
-    def close_tab(self, tab, really=False):
+    def close_tab(self, tab, really=False, remember=True):
         if self.closing:
             return  # the window is going: its tabs are let go, not closed one by one
         if tab is self.peek_panel.tab:
@@ -546,25 +616,40 @@ class BrowserWindow(Adw.ApplicationWindow):
                 tab._drop_view(tab.view)
             tab.release()
             tab.url, tab.state, tab.title = tab.home or tab.url, None, ""
+            tab.picture = None
             self.update_row(tab)
             others = [t for t in self.tabs if not t.pinned]
             if others and tab is self.active:
                 self.select(others[0])
             return
+        if remember:
+            self.closed.append((tab.session_record(), self.tabs.index(tab)))
+            self.closed = self.closed[-30:]
+        self._remove(tab, close=True)
+
+    def take_out(self, tab):
+        """Give a tab up, with its page as it is, for another window to adopt."""
+        if tab.floating:
+            self.app.unfloat(bring_back=False)
+        tab.close_dialogs()
+        self._remove(tab, close=False)
+
+    def _remove(self, tab, close):
+        partner = tab.pair.other(tab) if tab.pair is not None else None
+        self.separate(tab, refresh=False)
         i = self.tabs.index(tab)
-        self.closed.append((tab.session_record(), i))
-        self.closed = self.closed[-30:]
         self.tabs.remove(tab)
         for t in self.tabs:
             if getattr(t, "opener", None) is tab:
                 t.opener = None
-        tab.release()  # its place in the load queue
-        tab.let_go()
+        if close:
+            tab.release()  # its place in the load queue
+            tab.let_go()
         self.stack.remove(tab.page)
         if tab is self.active:
             self.active = None
             opener = getattr(tab, "opener", None)
-            nxt = opener if opener in self.tabs else (self.tabs[min(i, len(self.tabs) - 1)] if self.tabs else None)
+            nxt = partner if partner is not None else opener if opener in self.tabs else (self.tabs[min(i, len(self.tabs) - 1)] if self.tabs else None)
             self.active = nxt
             self.refresh_rows(animate=True)
             if nxt:
@@ -573,9 +658,164 @@ class BrowserWindow(Adw.ApplicationWindow):
                 self.stack.set_visible_child(self.empty)
                 self.tab_changed(None)
                 self.update_progress(None)
-                self.field.open("new")
+                self._emptied()
             return
         self.refresh_rows(animate=True)
+
+    def _emptied(self):
+        self.field.open("new")
+
+    def tear_off(self, tab):
+        """The tab in a new window, its page as it is."""
+        if tab not in self.tabs or len(self.tabs) < 2 or tab.pinned:
+            return
+        new = self.app.empty_window(self.profile.private)
+        new.set_default_size(self.get_width(), self.get_height())
+        self.take_out(tab)
+        new.adopt_tab(tab)
+        new.present()
+
+    def _leave(self, tab):
+        """The tab goes out of sight: from now on it's idle. It's pictured
+        once no other has been chosen for a moment; the Ctrl+Tab cards ask
+        for the pictures this skips."""
+        if tab is None:
+            return
+        tab.last_active = tab.left = time.time()
+
+        if self._picture_timer is not None:
+            GLib.source_remove(self._picture_timer)
+
+        def picture():
+            self._picture_timer = None
+            if tab in self.tabs and tab.alive and not self.on_screen(tab):
+                pictures.take(tab, lambda: pictures.forget(self.tabs))
+            return False
+
+        self._picture_timer = GLib.timeout_add(PICTURE_MS, picture)
+
+    def _left(self):
+        """The window isn't the one in use any more."""
+        self.close_site_card()
+        self.switcher.stop()
+        self.preview.hide()
+
+    # -- side by side ------------------------------------------------------------------
+
+    def on_screen(self, tab):
+        a = self.active
+        return a is not None and (tab is a or (a.pair is not None and tab in a.pair.tabs))
+
+    def join(self, first, second, ratio=0.5, select=True):
+        """Show two tabs side by side. False if they can't be."""
+        if first is second or any(t not in self.tabs for t in (first, second)):
+            return False
+        if first.pinned or second.pinned:
+            self.toast("A pinned tab can't be shown beside another")
+            return False
+        for t in (first, second):
+            self.separate(t, refresh=False)
+        for t in (first, second):
+            self.stack.remove(t.page)
+        first.pair = second.pair = pair = Pair(self, (first, second), ratio)
+        self.stack.add_named(pair, f"pair-{id(pair)}")
+        # Lined up after the tab in front, whichever of them that is.
+        lead = second if second is self.active else first
+        other = pair.other(lead)
+        self.tabs.remove(other)
+        self.tabs.insert(self.tabs.index(lead) + 1, other)
+        if select:
+            self.refresh_rows(animate=self.get_mapped())
+            self.select(lead if lead is self.active else second)
+        return True
+
+    def separate(self, tab, refresh=True):
+        """Take a split apart: two tabs again."""
+        pair = tab.pair
+        if pair is None:
+            return
+        pair.take_apart()
+        for t in pair.tabs:
+            t.pair = None
+            self.stack.add_named(t.page, str(id(t)))
+        if self.active in pair.tabs:
+            self.stack.set_visible_child(self.active.page)
+        self.stack.remove(pair)
+        if refresh:
+            self.refresh_rows(animate=True)
+            self.update_row(pair.other(tab))
+
+    def open_beside(self, url, tab):
+        """A new tab beside `tab`, or just a new one where it can't be."""
+        if tab not in self.tabs or tab.pinned:
+            return self.open_tab(url, after=tab)
+        new = self.open_tab(url, after=tab, select=False)
+        self.join(tab, new)
+        self.select(new)
+        return new
+
+    def _drop_side(self, x):
+        """Which side of the page a tab dropped at x would open on, or None."""
+        tab, width = self.column.dragging, self.card.get_width()
+        a = self.active
+        if tab is None or a is None or tab is a or tab.pinned or a.pinned or tab not in self.tabs or a.pair is not None:
+            return None
+        band = min(DROP_EDGE, width * 0.4)
+        return "left" if x < band else "right" if x > width - band else None
+
+    def _on_card_drag(self, _target, x, _y):
+        side = self._drop_side(x)
+        self.drop_hint.set_visible(side is not None)
+        if side is not None:
+            self.drop_hint.set_halign(Gtk.Align.START if side == "left" else Gtk.Align.END)
+            self.drop_hint.set_size_request(self.card.get_width() // 2, -1)
+        return Gdk.DragAction.MOVE
+
+    def _on_card_drop(self, _target, _value, x, _y):
+        side, tab = self._drop_side(x), self.column.dragging
+        self.drop_hint.set_visible(False)
+        if side is not None:
+            self.join(*((tab, self.active) if side == "left" else (self.active, tab)))
+        return True
+
+    # -- what plays out of sight ---------------------------------------------------------
+
+    def _show_players(self):
+        playing = []
+        for t in self.tabs:
+            sound = t.view is not None and t.view.is_playing_audio()
+            if not sound and not t.halted:
+                t.sounding = 0.0
+            elif not t.sounding:
+                t.sounding = time.time()
+            if t.sounding and not self.on_screen(t):
+                playing.append(t)
+        playing.sort(key=lambda t: t.sounding, reverse=True)
+        self.column.set_players(playing)
+
+    def play_pause(self, tab):
+        if tab.view is None:
+            return
+        if tab.halted:
+            if not tab.hushed:
+                tab.run("__seek.play()")
+            self._unhush(tab)
+        else:
+            tab.halted = True
+
+            def paused(val):
+                # Nothing to pause that can be reached (a player in a frame): quiet, then.
+                if tab.halted and tab.view is not None and (val is None or not val.to_double()):
+                    tab.hushed = True
+                    tab.view.set_is_muted(True)
+
+            tab.run("__seek.pause()", paused)
+        self._show_players()
+
+    def _unhush(self, tab):
+        if tab.hushed and tab.view is not None:
+            tab.view.set_is_muted(False)
+        tab.halted = tab.hushed = False
 
     def close_below(self, tab):
         if tab not in self.tabs:
@@ -593,13 +833,13 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.tabs.remove(tab)
         pins = sum(1 for t in self.tabs if t.pinned)
         self.tabs.insert(max(pins, min(i, len(self.tabs))), tab)
-        if self.active is not None:
-            self.active.last_active = time.time()
+        self._leave(self.active)
         self.active = tab
         self.refresh_rows(animate=True)
         self.select(tab, column=False)
 
     def toggle_pin(self, tab):
+        self.separate(tab, refresh=False)
         tab.pinned = not tab.pinned
         tab.home = tab.url if tab.pinned else None
         self.tabs.remove(tab)
@@ -612,11 +852,17 @@ class BrowserWindow(Adw.ApplicationWindow):
         t = self.active
         if not t or t.pinned:
             return
-        i = self.tabs.index(t)
+        # Past one tab, or both of a split. The two of a split move as one.
+        items = []
+        for x in self.tabs:
+            item = [x] if x.pair is None else list(x.pair.tabs)
+            if item not in items:
+                items.append(item)
+        i = next(n for n, item in enumerate(items) if t in item)
         j = i + step
-        pins = sum(1 for x in self.tabs if x.pinned)
-        if pins <= j < len(self.tabs):
-            self.tabs[i], self.tabs[j] = self.tabs[j], self.tabs[i]
+        if 0 <= j < len(items) and not items[j][0].pinned:
+            items[i], items[j] = items[j], items[i]
+            self.tabs = [x for item in items for x in item]
             self.refresh_rows(animate=True)
 
     def cycle(self, step):
@@ -964,8 +1210,11 @@ class BrowserWindow(Adw.ApplicationWindow):
             return  # what opened it: its own click toggles it
         card.close()
 
-    def page_fullscreen(self, on):
+    def page_fullscreen(self, on, tab=None):
         """A page (a video) asked for the whole screen: no column, no gap."""
+        if tab is not None and tab.pair is not None:
+            tab.pair.solo = tab if on else None
+            tab.pair.queue_allocate()
         if on:
             if self._fold_before_page_fullscreen is None:
                 self._fold_before_page_fullscreen = self.folded
@@ -1060,6 +1309,9 @@ class BrowserWindow(Adw.ApplicationWindow):
             return False  # the dialog has the keys; nothing acts behind it
         M = Gdk.ModifierType
         state = state & Gtk.accelerator_get_default_mod_mask()
+        if self.switcher.active and self.switcher.key(keyval, bool(state & M.SHIFT_MASK)):
+            return True
+        self.preview.hide()
         k = Gdk.keyval_to_lower(keyval)
         if keyval == Gdk.KEY_Escape and not state and self.site_card_open():
             self._site_card.close()  # Escape puts the card away first, wherever the caret is
@@ -1098,7 +1350,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_d: lambda: tab and self.toggle_pin(tab),
                 Gdk.KEY_s: lambda: self.fold(not self.folded),
                 Gdk.KEY_q: self.app.quit_all,
-                Gdk.KEY_Tab: lambda: self.cycle(1),
+                Gdk.KEY_Tab: lambda: self.switcher.step(1),
                 Gdk.KEY_Page_Down: lambda: self.cycle(1),
                 Gdk.KEY_Page_Up: lambda: self.cycle(-1),
                 Gdk.KEY_plus: lambda: self.zoom(0.1),
@@ -1127,12 +1379,14 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_o: lambda: self.open_page("bookmarks"),
                 Gdk.KEY_g: lambda: self.find_step(-1),
                 Gdk.KEY_i: lambda: v and v.get_inspector().show(),
-                Gdk.KEY_ISO_Left_Tab: lambda: self.cycle(-1),
-                Gdk.KEY_Tab: lambda: self.cycle(-1),
+                Gdk.KEY_ISO_Left_Tab: lambda: self.switcher.step(-1),
+                Gdk.KEY_Tab: lambda: self.switcher.step(-1),
                 Gdk.KEY_Page_Down: lambda: self.move_active(1),
                 Gdk.KEY_Page_Up: lambda: self.move_active(-1),
                 Gdk.KEY_question: self.show_shortcuts,
             }
+        elif state == M.CONTROL_MASK | M.ALT_MASK:
+            actions = {Gdk.KEY_n: lambda: self.field.open("beside" if tab else "new")}
         elif alt:
             actions = {
                 Gdk.KEY_Left: lambda: v and v.go_back(),
@@ -1156,10 +1410,14 @@ class BrowserWindow(Adw.ApplicationWindow):
             return True
         return False
 
+    def _on_key_released(self, _ctrl, keyval, _code, _state):
+        if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R) and self.switcher.active:
+            self.switcher.take()
+
     def _on_close_request(self, *_):
         self.closing = True  # nothing re-enters close_tab, select or a wake from here
         self._stop_grace()
-        self.close_site_card()
+        self._left()
         self.peek_panel.close(animate=False)
         # A closed window keeps the widget that had the focus (a page's view)
         # and, through its handlers, everything that view points back to.
@@ -1167,6 +1425,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self._toast_timer:
             GLib.source_remove(self._toast_timer)
             self._toast_timer = None
+        if self._picture_timer:
+            GLib.source_remove(self._picture_timer)
+            self._picture_timer = None
         if self._dark_handler:
             Adw.StyleManager.get_default().disconnect(self._dark_handler)
             self._dark_handler = None
@@ -1181,6 +1442,9 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _let_go_of_tabs(self):
         """Free each tab's place in the app's shared load queue (running or
         waiting) and stop its page, so a closed window holds no slots."""
+        for tab in self.tabs:
+            if tab.pair is not None:
+                self.separate(tab, refresh=False)
         running = self.app.load_queue.running
         # Waiting tabs leave the queue first, so a slot freed by one of this
         # window's running tabs never starts another of its own.

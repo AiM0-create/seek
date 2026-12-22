@@ -21,6 +21,7 @@ NAMES = {
     "downloads": ("Downloads", "folder-download-symbolic"),
     "bookmarks": ("Bookmarks", "user-bookmarks-symbolic"),
     "import": ("Bring Things Over", "document-send-symbolic"),
+    "closed": ("Closed Tabs", "user-trash-symbolic"),
     "welcome": ("Welcome", "starred-symbolic"),
 }
 AT_ONCE = 150  # history rows, before "Show more"
@@ -59,7 +60,7 @@ def make(tab):
     if kind == "welcome":
         from .welcome import WelcomePage
         return WelcomePage(tab)
-    return {"history": HistoryPage, "downloads": DownloadsPage}.get(kind, NothingPage)(tab)
+    return {"history": HistoryPage, "downloads": DownloadsPage, "closed": ClosedPage}.get(kind, NothingPage)(tab)
 
 
 class NothingPage(plate.Page):
@@ -227,6 +228,43 @@ class HistoryPage(Listed):
 def _midnight():
     t = time.localtime()
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+class ClosedPage(Listed):
+    """The tabs that closed themselves (Settings, Tabs)."""
+
+    def __init__(self, tab):
+        super().__init__(tab, "Closed Tabs", "Search the tabs Seek closed", plate.pill("Clear…", self._clear))
+
+    def _clear(self):
+        plate.ask(self.window, "Forget these tabs?", "This can't be undone.", "Clear",
+                  lambda: (self.app.archive.clear(), self.fill()))
+
+    def fill(self):
+        words = self.find.get_text().lower().split()
+        self.empty()
+        found = [r for r in self.app.archive.items if all(w in f"{r[1]} {r[0]}".lower() for w in words)]
+        if not found:
+            self.nothing("Nothing matches" if words else
+                         "Tabs that close themselves are kept here for 30 days. Settings, Tabs, says when they do.")
+        day = card = None
+        for item in found:
+            url, title, when = item
+            if day_name(when) != day:
+                day = day_name(when)
+                card = self.group(day)
+            content = plate.line(title or bare(url), bare(url), (
+                plate.label(time.strftime("%H:%M", time.localtime(when)), "plate-time"),))
+            content.detail.set_wrap(False)
+            content.detail.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            b = Gtk.Button(child=content, hexpand=True, tooltip_text="Open it again")
+            b.add_css_class("plate-row")
+            b.connect("clicked", lambda _b, r=item: self._again(r))
+            card.append(b)
+
+    def _again(self, item):
+        self.app.archive.remove(item)
+        self.window.open_tab(item[0], after=self.tab)
 
 
 class DownloadsPage(Listed):

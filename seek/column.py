@@ -123,6 +123,12 @@ class Column(Gtk.Box):
         # A click on the tab you're on: its site card, from the row.
         "tab-card": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "new-tab": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # Dropped outside every window.
+        "tab-out": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        # The pointer is on this tab's pin (None: it left).
+        "pin-hover": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        # The player's button, for a tab playing out of sight.
+        "play-pause": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
     }
 
     def __init__(self, settings):
@@ -137,6 +143,8 @@ class Column(Gtk.Box):
         self._active = None
         self._highlight_to = None  # the margin-top the highlight is at or going to
         self._menu_tab = None
+        self.dragging = None  # the tab being dragged from here
+        self._playing = []
         self.width = clamp_width(settings["sidebar_width"])
 
         root = Gtk.Overlay()
@@ -196,6 +204,11 @@ class Column(Gtk.Box):
         body.append(self.scroller)
         self._new_slot = _Slot(self._make_new_row())
         self.rows.append(self._new_slot)
+
+        # -- what plays out of sight
+        self.players = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
+        self.players.add_css_class("players")
+        body.append(self.players)
 
         # -- foot: the site, then the menu
         foot = Gtk.Box(spacing=2)
@@ -370,6 +383,10 @@ class Column(Gtk.Box):
         else:
             self._rebuild(shown)
         self._shown = shown
+        for tab, slot in self._slots.items():
+            at = tab.pair.tabs.index(tab) if getattr(tab, "pair", None) is not None else None
+            (slot.add_css_class if at == 0 else slot.remove_css_class)("split-first")
+            (slot.add_css_class if at == 1 else slot.remove_css_class)("split-second")
         # The highlight moves from where it is, on the same spring as the rows.
         self._place(active, glide=animate, was_row=was_row)
 
@@ -483,8 +500,7 @@ class Column(Gtk.Box):
             b = self._pins.get(tab)
             if b is None:
                 return
-            self._fill_icon(b.icon_slot, tab, pin=True)
-            b.set_tooltip_text(tab.display_title)
+            self.fill_icon(b.icon_slot, tab, pin=True)
             (b.add_css_class if tab.asleep else b.remove_css_class)("asleep")
             return
         slot = self._slots.get(tab)
@@ -493,14 +509,14 @@ class Column(Gtk.Box):
         row = slot.row
         row.title.set_label(tab.display_title)
         row.set_tooltip_text(f"{tab.display_title}\n{bare(tab.url)}" if tab.url else tab.display_title)
-        self._fill_icon(row.icon_slot, tab)
+        self.fill_icon(row.icon_slot, tab)
         (row.add_css_class if tab.asleep else row.remove_css_class)("asleep")
         view = getattr(tab, "view", None)
         row.audio.set_visible(bool(view is not None and view.is_playing_audio()))
 
     # -- building -------------------------------------------------------------
 
-    def _fill_icon(self, holder, tab, pin=False):
+    def fill_icon(self, holder, tab, pin=False):
         child = holder.get_first_child()
         if child is not None:
             holder.remove(child)
@@ -540,6 +556,10 @@ class Column(Gtk.Box):
             b.set_child(b.icon_slot)
             b.connect("clicked", lambda _b, t=tab: self.emit("tab-activated", t))
             self._add_clicks(b, tab, primary=False)
+            over = Gtk.EventControllerMotion()
+            over.connect("enter", lambda _c, _x, _y, t=tab: self.emit("pin-hover", t))
+            over.connect("leave", lambda _c: self.emit("pin-hover", None))
+            b.add_controller(over)
             self.pins.append(b)
             child = b.get_parent()
             child.set_focusable(False)
@@ -575,7 +595,9 @@ class Column(Gtk.Box):
 
         src = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
         src.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(str(id(tab))))
-        src.connect("drag-begin", lambda s, d: s.set_icon(Gtk.WidgetPaintable.new(row), 20, 14))
+        src.connect("drag-begin", self._on_drag_begin, tab)
+        src.connect("drag-cancel", self._on_drag_cancel)
+        src.connect("drag-end", self._on_drag_end)
         bin_.add_controller(src)
         bin_.add_controller(self._drop_target(tab))
 
@@ -634,6 +656,21 @@ class Column(Gtk.Box):
             click.connect("stopped", lambda g: _press(g.get_widget(), 1.0))
         widget.add_controller(click)
 
+    def _on_drag_begin(self, src, _drag, tab):
+        self.dragging = tab
+        slot = self._slots.get(tab)
+        if slot is not None:
+            src.set_icon(Gtk.WidgetPaintable.new(slot.row), 20, 14)
+
+    def _on_drag_cancel(self, _src, _drag, reason):
+        tab, self.dragging = self.dragging, None
+        if tab is not None and reason == Gdk.DragCancelReason.NO_TARGET:
+            self.emit("tab-out", tab)
+        return False
+
+    def _on_drag_end(self, *_):
+        self.dragging = None
+
     def _drop_target(self, onto):
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         target.connect("drop", lambda _t, value, x, y: self._on_drop(value, onto))
@@ -647,6 +684,39 @@ class Column(Gtk.Box):
         index = rest.index(onto) if onto is not None else len(rest)
         self.emit("tab-moved", moving, index)
         return True
+
+    # -- what plays out of sight -----------------------------------------------
+
+    def set_players(self, tabs):
+        """A row for each of these, with play and pause."""
+        now = [(t, t.halted, t.display_title, t.favicon) for t in tabs]
+        if now == self._playing:
+            return
+        self._playing = now
+        while (child := self.players.get_first_child()) is not None:
+            self.players.remove(child)
+        for tab in tabs:
+            row = Gtk.Box()
+            go = Gtk.Button(hexpand=True, tooltip_text="Go to the tab")
+            box = Gtk.Box(spacing=8)
+            icon = Gtk.Box(valign=Gtk.Align.CENTER)
+            icon.set_size_request(16, 16)
+            self.fill_icon(icon, tab)
+            box.append(icon)
+            title = Gtk.Label(label=tab.display_title, xalign=0, hexpand=True)
+            title.set_ellipsize(Pango.EllipsizeMode.END)
+            box.append(title)
+            go.set_child(box)
+            go.connect("clicked", lambda _b, t=tab: self.emit("tab-activated", t))
+            row.append(go)
+            b = Gtk.Button.new_from_icon_name(
+                "media-playback-start-symbolic" if tab.halted else "media-playback-pause-symbolic")
+            b.set_tooltip_text("Play" if tab.halted else "Pause")
+            b.add_css_class("play-pause")
+            b.connect("clicked", lambda _b, t=tab: self.emit("play-pause", t))
+            row.append(b)
+            self.players.append(row)
+        self.players.set_visible(bool(tabs))
 
     # -- the context menu ------------------------------------------------------
 
@@ -673,6 +743,12 @@ class Column(Gtk.Box):
             menu.append_section(None, info)
         first = Gio.Menu()
         first.append("Unpin" if tab.pinned else "Pin", "column.act::pin")
+        if getattr(tab, "pair", None) is not None:
+            first.append("Separate", "column.act::separate")
+        elif tab is not self._active and self._active is not None and not (tab.pinned or self._active.pinned):
+            first.append("Show Beside This Page", "column.act::beside")
+        if not tab.pinned and len(self._tabs) > 1:
+            first.append("Move to a New Window", "column.act::window")
         first.append("Duplicate", "column.act::duplicate")
         first.append("Unmute" if muted else "Mute", "column.act::mute")
         if not tab.asleep:

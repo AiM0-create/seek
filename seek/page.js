@@ -250,8 +250,22 @@
     el.isConnected && !/^(checkbox|radio|range|color|search)$/.test(el.type || "")
     && String(el.isContentEditable ? el.textContent : el.value).trim() !== "");
 
+  // ---- Pausing from the column's player ------------------------------------------
+
+  let halted = [];
+  const pause = () => {
+    halted = [...document.querySelectorAll("audio,video")].filter((m) => !m.paused && !m.ended);
+    halted.forEach((m) => m.pause());
+    return halted.length;
+  };
+  const play = () => {
+    halted.splice(0).forEach((m) => m.play().catch(() => {}));
+  };
+
   window.__seek = {
     typed,
+    pause,
+    play,
     picker: startPicker,
     stopPicker,
     outline,

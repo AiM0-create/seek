@@ -35,6 +35,7 @@ class AddressBar(Gtk.WindowHandle):
         self.lock = Gtk.Image()
         self.site = Gtk.Button(child=self.lock, valign=Gtk.Align.CENTER, tooltip_text="Site Information (Ctrl+I)")
         self.site.connect("clicked", lambda b: self._window().open_site_card(self._window().active, b))
+        self.row = row
         for w in (self.back, self.forward, self.reload, self.address, self.site):
             row.append(w)
         self.set_child(row)

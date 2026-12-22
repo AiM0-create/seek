@@ -39,7 +39,10 @@ def parse_tab(td):
         url = home  # a put-down pin goes home
     if not url and state is None:
         return None
-    return {"url": url, "title": _text(td.get("title")), "pinned": pinned, "home": home, "state": state}
+    left = td.get("left")  # when it was last looked at; None if it isn't known
+    if type(left) not in (int, float) or not 0 < left < 1e11:
+        left = None
+    return {"url": url, "title": _text(td.get("title")), "pinned": pinned, "home": home, "state": state, "left": left}
 
 
 def _size(value):
@@ -49,12 +52,28 @@ def _size(value):
     return list(DEFAULT_SIZE)
 
 
+def _splits(value, places):
+    """[(first tab, second tab, the first's share of the width)], by their
+    places among the tabs kept. A tab is in one split at most."""
+    out, used = [], set()
+    for s in value if isinstance(value, list) else []:
+        if not isinstance(s, list) or len(s) != 3 or type(s[0]) is not int or type(s[1]) is not int:
+            continue
+        a, b = places.get(s[0]), places.get(s[1])
+        if a is None or b is None or a == b or used & {a, b} or type(s[2]) not in (int, float) or not 0 < s[2] < 1:
+            continue
+        used |= {a, b}
+        out.append((a, b, s[2]))
+    return out
+
+
 def parse_window(wd):
     """One window record with every key present, or None if it has no tabs."""
     if not isinstance(wd, dict):
         return None
-    tabs = [t for t in map(parse_tab, wd.get("tabs") or []) if t is not None] if isinstance(
-        wd.get("tabs"), list) else []
+    every = list(map(parse_tab, wd["tabs"])) if isinstance(wd.get("tabs"), list) else []
+    tabs = [t for t in every if t is not None]
+    kept = [i for i, t in enumerate(every) if t is not None]
     if not tabs:
         return None
     active = wd.get("active", 0)
@@ -70,6 +89,7 @@ def parse_window(wd):
         "sidebar": sidebar,
         "size": _size(wd.get("size")),
         "folded": folded,
+        "splits": _splits(wd.get("splits"), {was: now for now, was in enumerate(kept)}),
     }
 
 
@@ -80,7 +100,7 @@ def parse_session(data):
     return [w for w in map(parse_window, data["windows"]) if w is not None]
 
 
-def window_record(tabs, active, folded, size):
+def window_record(tabs, active, folded, size, splits=()):
     """What save_session writes for one window."""
     return {
         "tabs": tabs,
@@ -88,6 +108,7 @@ def window_record(tabs, active, folded, size):
         "sidebar": not folded,  # still read by a GTK 3 Seek
         "size": list(size),
         "folded": bool(folded),
+        "splits": [list(s) for s in splits],
     }
 
 

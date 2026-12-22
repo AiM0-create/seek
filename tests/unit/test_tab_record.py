@@ -45,6 +45,9 @@ class _Win:
 
         self.profile.session = Session()
 
+    def on_screen(self, tab):
+        return self.active is tab
+
     def __getattr__(self, name):
         return lambda *a, **k: None
 

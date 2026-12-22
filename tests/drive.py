@@ -8,6 +8,7 @@ usage: drive.py PHASE PORT
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
   field    the field, the bar above the page, bookmarks, import and the welcome
+  tabs     Ctrl+Tab, side by side, the little window, previews, the player, tabs that close
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -66,7 +67,7 @@ IGNORED = re.compile(
 # bubblewrap sandbox), not by Seek: an idle web process that outlives the
 # app's quit finds its D-Bus proxy gone before it can give its bus name back.
 SANDBOX_EXIT = re.compile(
-    r"^\(process:\d+\): GLib-GIO-WARNING \*\*: [\d:.]+: Error releasing name "
+    r"^\((?:process|WebKitWebProcess):\d+\): GLib-GIO-WARNING \*\*: [\d:.]+: Error releasing name "
     r"[\w.]+\.Sandboxed\.WebProcess-[0-9a-f-]+: The connection is closed$")
 
 
@@ -538,8 +539,8 @@ def first(app):
     check("picking it switches to it", w.active is t2)
 
     # Keys: cycle, close, reopen.
-    key(w, Gdk.KEY_Tab, C)
-    check("Ctrl+Tab cycles", w.active is tab)
+    key(w, Gdk.KEY_Page_Down, C)
+    check("Ctrl+PageDown cycles", w.active is tab)
     key(w, Gdk.KEY_w, C)
     check("Ctrl+W closes", len(w.tabs) == 1 and w.active is t2)
     key(w, Gdk.KEY_T, C | S)
@@ -2494,6 +2495,246 @@ def field_phase(app):
     shutil.rmtree(fake)
 
 
+# -- many tabs: Ctrl+Tab, splits, the little window, previews, the player ----------------
+
+def let_go(w):
+    w._on_key_released(None, Gdk.KEY_Control_L, 0, C)
+
+
+def tabs_phase(app):
+    from seek import little
+    w = app.windows[0]
+    w.field.close()
+    w.set_default_size(1280, 820)
+    a = w.open_tab(f"{BASE}/article.html?a")
+    yield ("until", loaded(a), 15)
+    b = w.open_tab(f"{BASE}/page2.html?b")
+    yield ("until", loaded(b), 15)
+    c = w.open_tab(f"{BASE}/video.html?c")
+    yield ("until", loaded(c), 15)
+    d = w.open_tab(f"{BASE}/page2.html?d", select=False)
+
+    # Ctrl+Tab.
+    key(w, Gdk.KEY_Tab, C)
+    quiet = not w.switcher.get_visible()
+    let_go(w)
+    check("a quick Ctrl+Tab goes to the tab before", quiet and w.active is b, w.active.url)
+    key(w, Gdk.KEY_Tab, C)
+    let_go(w)
+    check("and again comes back", w.active is c, w.active.url)
+    yield ("wait", 1600)
+    check("a tab is pictured once it's left", b.picture is not None and b.picture.get_width() <= 352,
+          str(b.picture and (b.picture.get_width(), b.picture.get_height())))
+    key(w, Gdk.KEY_Tab, C)
+    yield ("wait", 500)
+    check("held, the cards show, last used first", w.switcher.get_mapped() and w.switcher.tabs == [c, b, a, d],
+          str([t.url for t in w.switcher.tabs]))
+    shot(w, "40-switcher")
+    check("each card in its room", all(card.get_width() <= 180 for card in w.switcher.cards),
+          str([card.get_width() for card in w.switcher.cards]))
+    key(w, Gdk.KEY_Right, C)
+    check("the arrows move", w.switcher.at == 2)
+    key(w, Gdk.KEY_ISO_Left_Tab, C | S)
+    check("Shift goes back", w.switcher.at == 1)
+    key(w, Gdk.KEY_Tab, C)
+    let_go(w)
+    check("letting go takes the card", w.active is a and not w.switcher.get_visible(), w.active.url)
+    key(w, Gdk.KEY_Tab, C)
+    key(w, Gdk.KEY_Tab, C)
+    key(w, Gdk.KEY_Escape, C)
+    let_go(w)
+    check("Escape changes nothing", w.active is a and not w.switcher.active)
+
+    # Side by side.
+    marked = yield ("js", a, "window.kept = 7; scrollTo(0, 300); 1")
+    w.join(a, b)
+    yield ("wait", 500)
+    pa, pb = bounds(a.page, w.card), bounds(b.page, w.card)
+    check("two tabs side by side", a.page.get_mapped() and b.page.get_mapped() and abs(pa[2] - pb[2]) <= 1
+          and abs(pb[0] - pa[0] - pa[2] - 7) <= 1, f"{pa} {pb}")
+    kept = yield ("js", a, "window.kept + ',' + scrollY")
+    check("neither page loaded again", "7," in str(kept), str(kept))
+    check("together in the column", w.tabs.index(b) == w.tabs.index(a) + 1 and w.column._slots[a].has_css_class("split-first")
+          and w.column._slots[b].has_css_class("split-second"), str([t.url for t in w.tabs]))
+    check("both count as on screen", a.keeps_awake() == b.keeps_awake() == "on screen")
+    shot(w, "41-split")
+    pair = a.pair
+    pair._pressed(None, 1, pb[0] + 40, 100)
+    check("a press in a page makes it the one in use", w.active is b)
+    room = pair.get_width() - 7
+    pair.move_to(room / 2 + 100)
+    yield ("wait", 200)
+    moved = bounds(a.page, w.card)[2]
+    pair.move_to(room / 2 + 10)
+    yield ("wait", 200)
+    check("the divider moves, and catches at even", abs(moved - room / 2 - 100) <= 2 and pair.ratio == 0.5, f"{moved} {pair.ratio}")
+    pair.move_to(room * 0.4)
+    w._move_tab(b, 0)
+    check("the two move as one", w.tabs[:2] == [a, b], str([t.url for t in w.tabs]))
+    w._move_tab(c, 1)
+    check("and nothing comes between", w.tabs.index(b) == w.tabs.index(a) + 1, str([t.url for t in w.tabs]))
+    w.select(a)
+    w.move_active(1)
+    check("Ctrl+Shift+PgDn too", w.tabs.index(b) == w.tabs.index(a) + 1, str([t.url for t in w.tabs]))
+    app.save_session()
+    from seek import session, storage
+    saved = session.parse_session(storage.read_json(storage.SESSION_FILE, None))[0]
+    check("the split is in the session", saved["splits"] == [(w.tabs.index(a), w.tabs.index(b), round(pair.ratio, 4))],
+          str(saved["splits"]))
+    w.page_fullscreen(True, a)
+    yield ("wait", 400)
+    alone = a.page.get_child_visible() and not b.page.get_child_visible()
+    w.page_fullscreen(False, a)
+    yield ("wait", 400)
+    check("a video in full screen has it all", alone and b.page.get_child_visible())
+    w.select(c)
+    yield ("wait", 200)
+    check("another tab hides both", not a.page.get_mapped() and not b.page.get_mapped() and c.page.get_mapped())
+    w.select(b)
+    yield ("wait", 200)
+    check("and one brings both back", a.page.get_mapped() and b.page.get_mapped())
+    w.close_tab(b)
+    yield ("wait", 300)
+    check("closing one leaves the other", w.active is a and a.pair is None and a.page.get_mapped() and
+          w.stack.get_visible_child() is a.page)
+    w.reopen_closed()
+    b = w.active
+    yield ("until", loaded(b), 15)
+    key(w, Gdk.KEY_n, C | Gdk.ModifierType.ALT_MASK)
+    yield ("wait", 200)
+    w.field._go("go", f"{BASE}/page2.html?beside")
+    e = w.active
+    yield ("until", loaded(e), 15)
+    check("Ctrl+Alt+N opens a page beside this one", e.pair is not None and e.pair.tabs == (b, e), str(w.tabs))
+    w.separate(e)
+    check("Separate makes two tabs again", b.pair is None and e.pair is None and w.stack.get_visible_child() is e.page)
+    w.column.dragging = c
+    right = w.card.get_width() - 30
+    w._on_card_drag(None, right, 100)
+    hint = w.drop_hint.get_visible()
+    w._on_card_drop(None, "", right, 100)
+    w.column.dragging = None
+    check("a tab dropped at the page's side opens there", hint and e.pair is not None and e.pair.tabs == (e, c)
+          and not w.drop_hint.get_visible())
+    w.separate(c)
+
+    # A tab to a window of its own.
+    yield ("js", a, "window.kept = 8; 1")
+    w.tear_off(a)
+    yield ("wait", 700)
+    w2 = app.windows[-1]
+    kept = yield ("js", a, "window.kept")
+    check("a tab moves to a new window with its page", w2 is not w and w2.tabs == [a] and a.window is w2 and a not in w.tabs
+          and str(kept) == "8", str(kept))
+    w2.close()
+    yield ("wait", 500)
+
+    # A pin's preview.
+    w.select(b)
+    w.toggle_pin(b)
+    w.select(e)
+    yield ("wait", 900)
+    w.column.emit("pin-hover", b)
+    yield ("wait", 300)
+    early = w.preview.get_visible()
+    yield ("wait", 700)
+    check("resting on a pin shows its page", not early and w.preview.get_mapped() and w.preview.framed.get_visible() and w.preview.get_width() < 270
+          and w.preview.title.get_label() == b.display_title)
+    shot(w, "42-preview")
+    w.column.emit("pin-hover", None)
+    yield ("wait", 400)
+    check("and leaving puts it away", not w.preview.get_visible())
+    b.sleep()
+    yield ("until", lambda: b.view is None, 5)
+    w.column.emit("pin-hover", b)
+    yield ("wait", 900)
+    check("a sleeping pin says so, and sleeps on", "Asleep" in w.preview.detail.get_label() and b.view is None
+          and w.preview.title.get_label() == "Second Page", w.preview.title.get_label())
+    w.preview.hide()
+
+    # The player.
+    class Loud:
+        """Stands in for a page that plays: the test machine may have no sound."""
+        def __init__(self, view):
+            self._v, self.on, self.muted = view, True, False
+        def is_playing_audio(self):
+            return self.on
+        def set_is_muted(self, on):
+            self.muted = on
+        def __getattr__(self, name):
+            return getattr(self._v, name)
+
+    real = c.view
+    yield ("js", c, "window.v = document.querySelector('video'); v.muted = true; v.loop = true; v.play(); 1")
+    yield ("wait", 500)
+    c.view = loud = Loud(real)
+    w.update_row(c)
+    check("a tab playing out of sight gets a row", w.column.players.get_visible() and len(w.column._playing) == 1)
+    shot(w, "43-player")
+    w.play_pause(c)
+    yield ("wait", 400)
+    c.view = real
+    paused = yield ("js", c, "v.paused")
+    c.view, loud.on = loud, False
+    w.update_row(c)
+    check("pause pauses it, and the row stays", str(paused) == "true" and w.column.players.get_visible() and c.halted and not loud.muted,
+          f"{paused} {c.halted} {loud.muted}")
+    w.play_pause(c)
+    yield ("wait", 400)
+    c.view = real
+    paused = yield ("js", c, "v.paused")
+    check("play goes on with it", str(paused) == "false" and not c.halted, str(paused))
+    yield ("js", c, "v.pause(); 1")
+    c.view, loud.on = loud, True
+    w.play_pause(c)
+    yield ("wait", 400)
+    check("what can't be paused is muted", loud.muted and c.hushed)
+    w.select(c)
+    check("until the tab is looked at", not loud.muted and not c.halted and not w.column.players.get_visible())
+    c.view = real
+
+    # Tabs that close themselves.
+    old = time.time() - 13 * 3600
+    w.select(e)
+    c.last_active = d.last_active = b.last_active = old
+    app._close_old()
+    check("no tab closes by itself unless asked to", c in w.tabs and d in w.tabs)
+    app.settings["close_after_hours"] = 12
+    app._close_old()
+    yield ("until", lambda: c.view is None and d.view is None, 10)
+    app._close_old()
+    gone = [r[0] for r in app.archive.items]
+    check("then old ones do, pins don't", {r[1] for r in app.archive.items} == {"Video Page", "Second Page"} and c not in w.tabs and d not in w.tabs and b in w.tabs and len(gone) == 2, str(gone))
+    app.settings["close_after_hours"] = 0
+    w.open_page("closed")
+    yield ("wait", 500)
+    check("they're listed", any("video.html" in t for t in texts(w.active.native)), str(texts(w.active.native)))
+    shot(w, "44-closed")
+
+    # The little window.
+    n = len(w.tabs)
+    from gi.repository import Gio
+    app.do_open([Gio.File.new_for_uri(f"{BASE}/article.html?link")], 1, "")
+    lw = app.windows[-1]
+    yield ("until", loaded(lw.active, "link"), 15)
+    yield ("wait", 500)
+    check("a link from another app opens in a little window", isinstance(lw, little.LittleWindow) and len(w.tabs) == n
+          and lw.bar.get_mapped() and lw.get_width() == 900, f"{lw.get_width()}x{lw.get_height()}")
+    shot(lw, "45-little")
+    t = lw.active
+    yield ("js", t, "window.kept = 9; 1")
+    key(lw, Gdk.KEY_Return, C)
+    yield ("wait", 700)
+    kept = yield ("js", t, "window.kept")
+    check("Keep moves its page to the main window", t in w.tabs and w.active is t and lw not in app.windows and str(kept) == "9", str(kept))
+    app.do_open([Gio.File.new_for_uri(f"{BASE}/article.html?two")], 1, "")
+    lw = app.windows[-1]
+    yield ("until", loaded(lw.active, "two"), 15)
+    key(lw, Gdk.KEY_w, C)
+    yield ("wait", 500)
+    check("Ctrl+W closes it", lw not in app.windows and w in app.windows)
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2502,7 +2743,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

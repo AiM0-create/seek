@@ -127,6 +127,11 @@ DEFAULT_SETTINGS = {
     "seen_version": "",
     # The row with back, forward, reload and the address, above the page.
     "address_bar": False,
+    # A link from another app opens in a small window of its own, this big.
+    "little_window": True,
+    "little_size": [900, 640],
+    # Hours a tab is left alone before it closes itself. 0: never.
+    "close_after_hours": 0,
 }
 
 

@@ -55,6 +55,12 @@ class Tab:
         self._posting = False  # a form is on its way: not to be asked for again
         self.favicon = None  # Gdk.Paintable | None
         self.last_active = time.time()
+        self.left = 0.0  # when it was last left, for Ctrl+Tab; 0 if never looked at
+        self.picture = None  # a small one of its page (pictures.py)
+        self.pair = None  # the split it's in (split.py)
+        self.sounding = 0.0  # since when it has been playing
+        self.halted = False  # paused from the column's player
+        self.hushed = False  # muted by it, its sound being out of reach
         self.floating = False
         self.loading = False
         self.progress = 0.0
@@ -66,6 +72,10 @@ class Tab:
         self.placeholder = None
         self._show_placeholder()
         self.row = None  # built by the window
+
+    def move_to(self, window):
+        """Its window from now on. The page stays as it is."""
+        self._window = weakref.ref(window)
 
     @staticmethod
     def decode_state(record):
@@ -138,7 +148,7 @@ class Tab:
             ("notify::title", self._on_title),
             ("notify::favicon", self._on_favicon),
             ("notify::estimated-load-progress", self._on_progress),
-            ("notify::is-playing-audio", lambda *_: self.window.update_row(self)),
+            ("notify::is-playing-audio", self._on_sound),
             ("notify::is-loading", self._on_loading),
             ("load-changed", self._on_load_changed),
             ("load-failed", self._on_load_failed),
@@ -148,8 +158,8 @@ class Tab:
             ("close", self._on_close),
             ("mouse-target-changed", self._on_hover),
             ("permission-request", lambda view, req: self.window.on_permission(view, req, self)),
-            ("enter-fullscreen", lambda *_: self.window.page_fullscreen(True)),
-            ("leave-fullscreen", lambda *_: self.window.page_fullscreen(False)),
+            ("enter-fullscreen", lambda *_: self.window.page_fullscreen(True, self)),
+            ("leave-fullscreen", lambda *_: self.window.page_fullscreen(False, self)),
             ("web-process-terminated", self._on_crash),
             ("context-menu", self._on_context_menu),
         )
@@ -168,7 +178,7 @@ class Tab:
     # -- loading, through the queue ------------------------------------------
 
     def _queue(self, start):
-        visible = self.window.active is self
+        visible = self.window.on_screen(self)
         self.window.app.load_queue.ask(id(self), start, visible=visible)
 
     def release(self):
@@ -242,7 +252,7 @@ class Tab:
         """Why this tab can't be put to sleep by itself, or None. Waking it
         couldn't give back what it is in the middle of."""
         v = self.view
-        if self.window.active is self:
+        if self.window.on_screen(self):
             return "on screen"
         if self.pinned:
             return "pinned"
@@ -250,7 +260,7 @@ class Tab:
             return "floating"
         if self.dialogs:
             return "asking something"
-        if v.is_playing_audio():
+        if v.is_playing_audio() or self.halted:
             return "playing"
         off = WebKit.MediaCaptureState.NONE
         if any(state != off for state in (v.get_camera_capture_state(), v.get_microphone_capture_state(),
@@ -302,6 +312,7 @@ class Tab:
             return
         self.close_dialogs()
         self.view = None
+        self.halted = self.hushed = False
         self.loading = False
         self.page.remove(view)
         self._retire(view)
@@ -366,7 +377,8 @@ class Tab:
                 state = _encode_state(self.view)
             except (GLib.Error, AttributeError):
                 pass
-        return {"url": self.url, "title": self.title, "pinned": self.pinned, "home": self.home, "state": state}
+        return {"url": self.url, "title": self.title, "pinned": self.pinned, "home": self.home, "state": state,
+                "left": int(time.time() if self.window.on_screen(self) else self.last_active)}
 
     def run(self, script, callback=None):
         if self.view is None:
@@ -384,11 +396,18 @@ class Tab:
 
     # -- what the view tells us ---------------------------------------------
 
+    # A view this tab has dropped still says that its title and address are
+    # gone as its process ends: that isn't news about the tab.
+
     def _on_uri(self, v, _):
+        if v is not self.view:
+            return
         self.url = v.get_uri() or self.url
         self.window.tab_changed(self)
 
     def _on_title(self, v, _):
+        if v is not self.view:
+            return
         title = v.get_title() or ""
         if not title and self.title and v.is_loading():
             return  # a new page is on its way: the old name until it has one
@@ -397,7 +416,14 @@ class Tab:
             self.window.app.history.set_title(self.url, self.title)
         self.window.tab_changed(self)
 
+    def _on_sound(self, v, _):
+        if v.is_playing_audio() and not self.hushed:
+            self.halted = False  # playing again, whoever started it
+        self.window.update_row(self)
+
     def _on_favicon(self, v, _):
+        if v is not self.view:
+            return
         self.favicon = v.get_favicon()
         self.window.update_row(self)
 
@@ -567,6 +593,10 @@ class Tab:
             middle = action.get_mouse_button() == 2
             if middle or ctrl:
                 self.window.open_tab(uri, after=self, select=shift)
+                decision.ignore()
+                return True
+            if mods & Gdk.ModifierType.ALT_MASK:
+                self.window.open_beside(uri, self)
                 decision.ignore()
                 return True
             if shift:

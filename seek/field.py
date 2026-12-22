@@ -140,7 +140,8 @@ class Field(Gtk.Box):
         if site is not None:
             self.chip.set_label(site.name)
         self.entry.set_placeholder_text(
-            f"Search {site.name}" if site else "Find an open tab" if self.mode == "tabs" else "Search or enter address")
+            f"Search {site.name}" if site else "Find an open tab" if self.mode == "tabs" else
+            "Open beside this page" if self.mode == "beside" else "Search or enter address")
 
     def _typed(self):
         """What was typed, without the ending filled in after it."""
@@ -282,7 +283,8 @@ class Field(Gtk.Box):
             ("Settings", lambda: w.open_page("settings")), ("History", lambda: w.open_page("history")),
             ("Downloads", lambda: w.open_page("downloads")), ("Bookmarks", lambda: w.open_page("bookmarks")),
             ("Bring Things Over", lambda: w.open_page("import")), ("New Window", lambda: w.app.new_window()),
-            ("New Private Window", lambda: w.app.new_window(private=True)), ("Keyboard Shortcuts", w.show_shortcuts),
+            ("New Private Window", lambda: w.app.new_window(private=True)),
+            ("Closed Tabs", lambda: w.open_page("closed")), ("Keyboard Shortcuts", w.show_shortcuts),
         ] + [(f"Settings › {name}", lambda i=i: w.open_page("settings").native.go(i))
              for i, (name, _icon, _groups) in enumerate(SECTIONS)]
         exact = [("command", n, "", fn) for n, fn in named if n.lower() == typed]
@@ -323,7 +325,7 @@ class Field(Gtk.Box):
         self.hint.set_visible(site is not None)
         if site is not None:
             self.hint.set_label(f"Tab to search {site.name}")
-        self._fill_home(self.mode == "new" and not q and self.site is None)
+        self._fill_home(self.mode in ("new", "beside") and not q and self.site is None)
 
     def _places(self, text, typed, q, complete):
         app = self.window.app
@@ -394,10 +396,13 @@ class Field(Gtk.Box):
 
     def _go(self, kind, target, behind=False):
         w = self.window
+        beside = w.active if self.mode == "beside" else None
         if w.peek_panel.is_open():
             w.peek_panel.close(animate=False)  # going somewhere from the field: the Peek goes
         self.close()
         if kind == "tab":
+            if beside is not None and w.join(beside, target):
+                return
             target.window.present()
             target.window.select(target)
             return
@@ -407,7 +412,9 @@ class Field(Gtk.Box):
         if kind_of(target) is not None:
             w.open_page(target)
             return
-        if self.mode == "new" or w.active is None or (w.active.pinned and host_of(target) != host_of(w.active.home or "")):
+        if beside is not None:
+            w.open_beside(target, beside)
+        elif self.mode == "new" or w.active is None or (w.active.pinned and host_of(target) != host_of(w.active.home or "")):
             w.open_tab(target, select=not behind)
         else:
             tab = w.active

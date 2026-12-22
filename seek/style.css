@@ -296,3 +296,44 @@ button.home-tile:hover { background: @hairline; }
 .dark .address-bar button.address:hover { background: @wash_dark; }
 .dark .address-bar image.safe { color: @safe_dark; }
 .dark .address-bar image.unsafe { color: @unsafe_dark; }
+
+/* -- many tabs: splits, the Ctrl+Tab cards, a pin's preview, the player ------------------ */
+
+.split-first { background: alpha(@muted, 0.09); border-radius: 9px 9px 0 0; }
+.split-second { background: alpha(@muted, 0.09); border-radius: 0 0 9px 9px; }
+.split-divider { background: @frame; border-left: 1px solid @hairline; border-right: 1px solid @hairline; }
+.drop-hint { background: alpha(@muted, 0.18); border: 1px solid alpha(@muted, 0.4); border-radius: 9px; margin: 6px; }
+
+.switcher { background: rgba(0, 0, 0, 0.12); }
+.switcher-cards { padding: 12px; border-radius: 18px; background: @ground; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18); }
+button.switcher-card { padding: 7px; border: 1px solid transparent; border-radius: 12px; background: none; box-shadow: none;
+  color: @ink; font-size: 12px; font-weight: normal; }
+button.switcher-card.on { background: @wash; border-color: @hairline; }
+.switcher-picture { border-radius: 7px; background: @wash; }
+.switcher .letter, .players .letter { font-size: 8px; font-weight: 600; color: @muted; background: @wash; border-radius: 4px; }
+
+.preview { background: @ground; border: 1px solid @hairline; border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16); }
+.preview-words { padding: 9px 12px 10px 12px; }
+.preview-title { font-size: 12.5px; font-weight: 500; color: @ink; }
+.preview-detail { font-size: 11.5px; color: @muted; }
+
+.players { padding: 4px 10px 0 10px; }
+.players button { min-height: 28px; padding: 0 7px; border-radius: 9px; background: none; box-shadow: none; color: @ink;
+  font-size: 12px; font-weight: normal; }
+.players button:hover { background: @hover; }
+.players button.play-pause { min-width: 28px; padding: 0; color: @muted; }
+.players button.play-pause image { -gtk-icon-size: 12px; }
+
+.address-bar button.keep { padding: 0 12px; margin: 0 4px; border-radius: 9px; background: @ink; color: @ground; font-size: 12px; }
+.address-bar button.keep:hover { background: @ink; color: @ground; opacity: 0.86; }
+
+.dark .split-divider { background: @frame_dark; border-color: @hairline_dark; }
+.dark .switcher { background: rgba(0, 0, 0, 0.3); }
+.dark .switcher-cards, .dark .preview { background: @ground_dark; }
+.dark .preview { border-color: @hairline_dark; }
+.dark button.switcher-card, .dark .preview-title, .dark .players button { color: @ink_dark; }
+.dark button.switcher-card.on { background: @wash_dark; border-color: @hairline_dark; }
+.dark .switcher-picture, .dark .switcher .letter, .dark .players .letter { background: @wash_dark; color: @muted_dark; }
+.dark .preview-detail, .dark .players button.play-pause { color: @muted_dark; }
+.dark .players button:hover { background: @hover_dark; }
+.dark .address-bar button.keep, .dark .address-bar button.keep:hover { background: @ink_dark; color: @ground_dark; }

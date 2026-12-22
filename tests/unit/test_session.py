@@ -19,7 +19,7 @@ class Gtk3Session(unittest.TestCase):
         tabs = self.windows[0]["tabs"]
         self.assertEqual(len(tabs), 6)
         for i, t in enumerate(tabs):
-            self.assertEqual(set(t), {"url", "title", "pinned", "home", "state"})
+            self.assertEqual(set(t), {"url", "title", "pinned", "home", "state", "left"})
             self.assertTrue(t["url"].startswith("http://127.0.0.1:8765/"))
             # The three local tabs keep their GTK 3 state; the three that were
             # remote pages were pointed at local ones and lost theirs.
@@ -53,7 +53,7 @@ class Malformed(unittest.TestCase):
         self.assertEqual(w["size"], list(session.DEFAULT_SIZE))
         self.assertIs(w["folded"], False)
         self.assertEqual(w["tabs"][0], {"url": "https://a.example/", "title": "", "pinned": False,
-                                        "home": None, "state": None})
+                                        "home": None, "state": None, "left": None})
 
     def test_hidden_sidebar_reads_as_folded(self):
         w = session.parse_session({"windows": [{"sidebar": False, "tabs": [{"url": "x"}]}]})[0]
@@ -77,6 +77,21 @@ class Malformed(unittest.TestCase):
         self.assertIs(w["folded"], True)
         self.assertIs(w["sidebar"], False)
         self.assertEqual(w["size"], [900, 600])
+
+
+class Splits(unittest.TestCase):
+    def test_kept_by_place_among_the_tabs_that_stay(self):
+        tabs = [{"url": "a"}, {"title": "nothing to open"}, {"url": "b"}, {"url": "c", "left": 1700000000}]
+        w = session.parse_session({"windows": [{"tabs": tabs, "splits": [[2, 3, 0.4]]}]})[0]
+        self.assertEqual(w["splits"], [(1, 2, 0.4)])
+        self.assertEqual([t["left"] for t in w["tabs"]], [None, None, 1700000000])
+
+    def test_nonsense_is_dropped(self):
+        tabs = [{"url": "a"}, {"url": "b"}, {"url": "c"}]
+        for bad in (None, 3, [None], [[0, 1]], [[0, 0, 0.5]], [[0, 9, 0.5]], [[0, 1, 2]], [["0", 1, 0.5]], [[True, 0, 0.5]]):
+            self.assertEqual(session.parse_session({"windows": [{"tabs": tabs, "splits": bad}]})[0]["splits"], [], bad)
+        w = session.parse_session({"windows": [{"tabs": tabs, "splits": [[0, 1, 0.5], [1, 2, 0.5]]}]})[0]
+        self.assertEqual(w["splits"], [(0, 1, 0.5)])
 
 
 class EmptyWindows(unittest.TestCase):

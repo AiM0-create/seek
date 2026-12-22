@@ -23,6 +23,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import early, memory, news, session, storage  # noqa: E402
+from .archive import Archive  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .history import History  # noqa: E402
@@ -59,6 +60,7 @@ class SeekApp(Adw.Application):
         self._save_timer = None
         self._quitting = False
         self._restoring = False
+        self._had_main = False  # an ordinary window has opened: the session is ours to write
         self._web_settings = None
 
     @property
@@ -82,6 +84,7 @@ class SeekApp(Adw.Application):
         self.history = History()
         self.downloads = Downloads(self)
         self.bookmarks = Bookmarks()
+        self.archive = Archive()
         self.hidden = storage.read_json(storage.HIDDEN_FILE, {})
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
@@ -95,7 +98,7 @@ class SeekApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._css = css
-        GLib.timeout_add_seconds(SLEEP_CHECK_S, self._sleep_tabs)
+        GLib.timeout_add_seconds(SLEEP_CHECK_S, self._look_over_tabs)
         self._memory_monitor = Gio.MemoryMonitor.dup_default()
         self._memory_monitor.connect("low-memory-warning", self._on_low_memory)
 
@@ -110,13 +113,15 @@ class SeekApp(Adw.Application):
                 profile.apply_cookies()
 
     def _tell_news(self):
-        if news.due(self.settings) and self.windows:
-            news.show(self.windows[-1])
+        mains = self.main_windows()
+        if mains and news.due(self.settings):
+            news.show(mains[-1])
         return False
 
     def do_activate(self):
-        if self.windows:
-            self.windows[-1].present()
+        mains = self.main_windows()
+        if mains:
+            mains[-1].present()
             return
         if not self._restore():
             w = self.new_window()
@@ -127,12 +132,30 @@ class SeekApp(Adw.Application):
         GLib.timeout_add(1500, self._tell_news)
 
     def do_open(self, files, n, hint):
-        if not self.windows and not self._restore():
-            self.new_window()
-        w = self.windows[-1]
         for f in files:
-            w.open_tab(f.get_uri(), select=True)
-        w.present()
+            url = f.get_uri()
+            if self.settings["little_window"] and url.startswith(("http://", "https://")):
+                from .little import LittleWindow
+                self._add_window(lambda: LittleWindow(self, url)).present()
+            else:
+                w = self.main_window()
+                w.open_tab(url, select=True)
+                w.present()
+
+    def main_windows(self, private=False):
+        return [w for w in self.windows if not w.little and w.profile.private == private]
+
+    def main_window(self, profile=None):
+        """The window for something kept or opened from a little one: the
+        last ordinary one, last time's, or a new one."""
+        private = profile is not None and profile.private
+        if not self.main_windows(private) and (private or not self._restore()):
+            self._window(private)
+        return self.main_windows(private)[-1]
+
+    def empty_window(self, private=False):
+        """A window not shown yet, for a tab from another one."""
+        return self._window(private)
 
     def new_window(self, private=False):
         w = self._window(private)
@@ -149,10 +172,14 @@ class SeekApp(Adw.Application):
         else:
             profile = self.profile
             self._quitting = False  # an ordinary window again: keep saving
+            self._had_main = True
+        return self._add_window(lambda: BrowserWindow(self, profile))
+
+    def _add_window(self, make):
         if not self.windows:
             early.ready()
             GLib.timeout_add_seconds(3, lambda: (early.shown(), False)[1])
-        w = BrowserWindow(self, profile)
+        w = make()
         w.connect("notify::is-active", self._on_window_active)
         self.windows.append(w)
         return w
@@ -183,8 +210,12 @@ class SeekApp(Adw.Application):
                 # per tab, a big session cost the square of its size.
                 for td in wd["tabs"]:
                     w.open_tab(td["url"], select=False, pinned=td["pinned"], title=td["title"],
-                               state=td["state"], home=td["home"], lazy=True, refresh=False)
-                front = w.tabs[min(wd["active"], len(w.tabs) - 1)]
+                               state=td["state"], home=td["home"], lazy=True, refresh=False, left=td["left"])
+                opened = list(w.tabs)
+                for a, b, ratio in wd["splits"]:
+                    if not (opened[a].pinned or opened[b].pinned):
+                        w.join(opened[a], opened[b], ratio, select=False)
+                front = opened[min(wd["active"], len(opened) - 1)]
                 w.active = front  # so the column puts the highlight on it at once
                 w.refresh_rows()
                 w.select(front)
@@ -201,9 +232,11 @@ class SeekApp(Adw.Application):
         if self._save_timer is not None:
             GLib.source_remove(self._save_timer)
         self._save_timer = None
+        if not self._had_main:
+            return False  # only links from other apps so far: last time's session stands
         windows = []
-        for w in self.windows:
-            if w.profile.private or not w.tabs:
+        for w in self.main_windows():
+            if not w.tabs:
                 continue
             # A page in full screen folds the column only for as long as it lasts.
             before = w._fold_before_page_fullscreen
@@ -212,6 +245,8 @@ class SeekApp(Adw.Application):
                 w.tabs.index(w.active) if w.active in w.tabs else 0,
                 w.folded if before is None else before,
                 w.get_default_size(),
+                [(w.tabs.index(t), w.tabs.index(t.pair.tabs[1]), round(t.pair.ratio, 4))
+                 for t in w.tabs if t.pair is not None and t is t.pair.tabs[0]],
             ))
         if windows or self._quitting:
             storage.write_json(storage.SESSION_FILE, session.session_record(windows))
@@ -219,8 +254,8 @@ class SeekApp(Adw.Application):
 
     def window_closing(self, w):
         # The last ordinary window closing is quitting: keep its tabs for next time.
-        normal = [x for x in self.windows if not x.profile.private]
-        if not w.profile.private and normal == [w]:
+        normal = self.main_windows()
+        if normal == [w]:
             self._quitting = True
             self.save_session()
         if self.floating_tab is not None and self.floating_tab.window is w:
@@ -230,7 +265,7 @@ class SeekApp(Adw.Application):
         if w.profile.private and not any(x.profile.private for x in self.windows):
             self.private_profile = None  # everything private goes with it
             self.downloads.forget_private()
-        if not self._quitting and not w.profile.private:
+        if not self._quitting and not w.profile.private and not w.little:
             self.save_session()
         if not self.windows:
             # Unless a window has opened since (a link handed over just now).
@@ -242,7 +277,40 @@ class SeekApp(Adw.Application):
         self.unfloat(bring_back=False)
         self.quit()
 
-    # -- sleeping ----------------------------------------------------------------
+    # -- tabs left alone ----------------------------------------------------------------
+
+    def _look_over_tabs(self):
+        self._close_old()
+        self._sleep_tabs()
+        return True
+
+    def _close_old(self):
+        """Close the tabs left alone for as long as Settings says (off at
+        first) and keep their addresses (archive.py). One that's awake is put
+        to sleep first and closes the next time round: that way whatever
+        keeps a tab awake, such as words typed in it, also keeps it open."""
+        wait = self.settings["close_after_hours"] * 3600
+        if wait <= 0:
+            return
+        cutoff = time.time() - wait
+        for w in self.main_windows():
+            old = set()
+            for t in w.tabs:
+                item = t.pair.tabs if t.pair is not None else (t,)  # a split closes whole or not at all
+                if any(w.on_screen(x) or x.pinned or x.last_active > cutoff or (x.view is not None and x.keeps_awake())
+                       for x in item):
+                    continue
+                awake = [x for x in item if x.view is not None]
+                for x in awake:
+                    x.sleep(if_idle=True)
+                if not awake:
+                    old.update(item)
+            for t in [t for t in w.tabs if t in old]:
+                if t.url.startswith(("http://", "https://", "file://")):
+                    self.archive.add(t.url, t.title)
+                w.close_tab(t, really=True, remember=False)
+            if old:
+                w.toast(f"{len(old)} old tab{'s' if len(old) > 1 else ''} closed · seek://closed")
 
     def _sleep_tabs(self, wait=None):
         """Put to sleep the tabs left alone for `wait` seconds (or as long as
