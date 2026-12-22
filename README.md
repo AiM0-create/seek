@@ -18,7 +18,7 @@ second copy of Chromium.
   same filter lists Brave uses: EasyList, EasyPrivacy, uBlock Origin's lists,
   Brave's own lists and EasyList Cookie. Brave's engine,
   [adblock-rust](https://github.com/brave/adblock-rust), turns them into about
-  165,000 WebKit rules. WebKit applies them before a request is even sent, so
+  175,000 WebKit rules. WebKit applies them before a request is even sent, so
   there's nothing for JavaScript to do. The lists refresh every 4 days in the
   background. You can turn blocking off for one site from the site menu
   (click the site at the foot of the tab column).
@@ -140,14 +140,17 @@ this, so they never touch your real browser.
 | `seek/field.py` | The one field: an address, a search, or an open tab's name; completes only from history and open tabs |
 | `seek/peek.py` | Peek: a link opened in a panel over the page, which "Open as Tab" moves into the column |
 | `seek/tab.py` | One tab: a web view kept alive while it's worth what it costs |
-| `seek/loadqueue.py` | Keeps a restored window from loading all at once: the visible tab now, the rest in turns (six at a time) |
+| `seek/loadqueue.py` | Keeps a restored window from loading all at once: the visible tab now, the rest in turns (half the cores, 2 to 8) |
 | `seek/motion.py` | Springs and timed animations that move like Search |
 | `seek/scalebin.py` | A container that draws its child scaled about its centre |
 | `seek/session.py` | The session file, read back without trusting it (pure Python, no GTK) |
 | `seek/web.py` | Everything between Seek and WebKit 6.0: addresses, network sessions, user content, shared web settings |
 | `seek/shield.py` | Downloads the filter lists, runs the compiler, loads the rules into WebKit, per-site off switch |
+| `seek/compile.py` | Compiles the rules in a process of its own, so the window never pays for it |
+| `seek/youtube.js`, `seek/youtube-mute.js` | YouTube's own ads, which no filter list can stop (from Search, MIT) |
+| `seek/memory.py` | Measures memory and hands back what a big job left |
 | `seek/storage.py` | Folders, settings, history (SQLite); `SEEK_PROFILE` redirects all of it |
-| `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread |
+| `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread; opens only the desktop GPU's drivers |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
 | `seek/style.css` | The look: Search's greys, sizes and corners |
 | `adblock-compiler/` | `seek-adblock`: Rust tool using Brave's `adblock` crate to turn filter lists into WebKit content-blocker JSON |
@@ -158,8 +161,11 @@ this, so they never touch your real browser.
 tests/run.sh
 ```
 
-Runs 47 unit tests, then 76 checks against the real app in phases (`first`,
-`restore`, `gtk3`, `frames`, `launch`), then checks the runs' stderr. The
+`python3 tests/fidelity.py` compares everyday sites with blocking on and off
+(needs the internet).
+
+The suite runs the unit tests, then the checks against the real app in phases (`first`,
+`restore`, `gtk3`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
 on X11 so screenshots work; frame timing and launch timing run on native
