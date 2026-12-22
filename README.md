@@ -154,6 +154,11 @@ this, so they never touch your real browser.
 | `seek/downloads.py` | What was downloaded and what is on its way |
 | `seek/pages.py`, `seek/settings_page.py` | Seek's own pages: `seek://history`, `seek://downloads`, `seek://settings` |
 | `seek/plate.py`, `seek/plate.css` | The parts those pages are built from |
+| `seek/address.py` | What was typed: an address, words for a site, slips of the finger (pure Python) |
+| `seek/bar.py` | The optional row above the page: back, forward, reload, the address |
+| `seek/bookmarks.py`, `seek/bookmarks_page.py` | Bookmarks, their HTML file, and `seek://bookmarks` |
+| `seek/importer.py`, `seek/import_page.py` | Bringing bookmarks, history and tabs from Brave, Chrome, Edge or Chromium |
+| `seek/welcome.py` | The first run |
 | `seek/news.py` | What's new, shown once after an update |
 | `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread; opens only the desktop GPU's drivers |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
@@ -170,7 +175,7 @@ tests/run.sh
 (needs the internet).
 
 The suite runs the unit tests, then the checks against the real app in phases (`first`,
-`restore`, `gtk3`, `pages`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
+`restore`, `gtk3`, `pages`, `field`, `memory`, `frames`, `launch`), then checks the runs' stderr. The
 first three drive a real Seek window through every feature, relaunch it to
 check the session came back, and load a GTK 3 session file. Those phases run
 on X11 so screenshots work; frame timing and launch timing run on native

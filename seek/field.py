@@ -368,7 +368,7 @@ class Field(Gtk.Box):
         sites = self.window.app.bookmarks.home() if on else []
         for i, n in enumerate(sites):
             box = Gtk.Box(spacing=8)
-            letter = Gtk.Label(label=pin_letter(n["url"], n["title"]) or "·")
+            letter = Gtk.Label(label=pin_letter(n["url"], n["title"]) or "·", valign=Gtk.Align.CENTER)
             letter.add_css_class("home-letter")
             box.append(letter)
             name = Gtk.Label(label=n["title"] or bare(n["url"]).split("/", 1)[0], xalign=0, hexpand=True)

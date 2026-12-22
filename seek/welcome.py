@@ -8,7 +8,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from . import motion, plate  # noqa: E402
 from .import_page import ImportPanel  # noqa: E402
@@ -102,11 +102,8 @@ class WelcomePage(plate.Page):
 
     def _what(self):
         box = self._step("Seek", "A small, quiet browser. Your tabs are in a column at the side, ads and trackers are "
-                         "blocked with the lists Brave uses, and nothing about you leaves this computer.")
-        logo = Gtk.Picture.new_for_filename(str(LOGO))
-        logo.set_size_request(88, 88)
-        logo.set_halign(Gtk.Align.START)
-        logo.set_can_shrink(True)
+                         "blocked with the lists Brave uses, and your history stays on this computer.")
+        logo = Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(LOGO))), pixel_size=88, halign=Gtk.Align.START)
         box.prepend(logo)
         return box
 
