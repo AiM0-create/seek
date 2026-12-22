@@ -6,6 +6,7 @@ usage: drive.py PHASE PORT
   sitecard just the site card's checks (first runs them too)
   restore  a relaunch on the same profile: the session came back
   gtk3     a profile holding a session.json written by the GTK 3 build
+  memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
   launch   time from process start to the window's map, through ./seek-browser
            (the GTK 3 session, then a session of 100 tabs)
@@ -229,7 +230,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E402
+from gi.repository import Gio, Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -1567,6 +1568,14 @@ def site_card(app):
     style = Adw.StyleManager.get_default()
     style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
     w = app.new_window()
+    d = w.show_shortcuts()
+    yield ("wait", 700)
+    shot(w, "18-shortcuts")
+    cut = [x.get_label() for x in walk(d) if isinstance(x, Gtk.Label) and x.get_layout().is_ellipsized()
+           or isinstance(x, Gtk.Label) and x.get_layout().get_line_count() > 1]
+    check("shortcuts_sheet_fits", not cut, f"labels cut off or wrapped: {cut}")
+    d.force_close()
+    yield ("wait", 400)
     w.set_default_size(1280, 820)
     w.field.close()
     col = w.column
@@ -2011,6 +2020,74 @@ def frames(app):
         json.dump({"gaps": out, "wall": walls}, f)
 
 
+# -- memory -------------------------------------------------------------------------
+
+from seek import memory, shield  # noqa: E402
+
+
+def tree_mb():
+    """(this process, everything it started) in MB, shared pages split."""
+    me, parent = os.getpid(), {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            parent[int(p)] = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            pass
+    ours = {me}
+    while True:
+        more = {p for p, up in parent.items() if up in ours} - ours
+        if not more:
+            break
+        ours |= more
+    return memory.pss_mb(), sum(memory.pss_mb(p) for p in ours)
+
+
+def memory_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    tab = w.open_tab("about:blank")
+    yield ("wait", 8000)
+    window, total = tree_mb()
+    # A guard, not the goal (95 and 175): most of it is the graphics drivers.
+    check("memory_at_rest", window <= 125 and total <= 240,
+          f"window process {window:.0f} MB (at most 125), everything {total:.0f} MB (at most 240)")
+
+    # New lists: downloaded, converted and compiled, all outside this process.
+    sh = app.shield
+    when, count, _mark = shield.read_stamp()
+    shield.STAMP.write_text(f"{when} {count} changed")
+    old = dict(sh.filters)
+    sh.refresh()
+    ok = yield ("until", lambda: not sh._refreshing, 120)
+    yield ("wait", 1000)
+    after = memory.pss_mb()
+    check("memory_after_refresh", ok and all(sh.filters[g] is not old[g] for g in shield.GROUPS)
+          and after - window <= 15, f"window process {window:.0f} -> {after:.0f} MB (at most 15 more); {sh.status}")
+    left = [p.name for p in shield.ROOT.glob("rules-*.json")]
+    check("converted_rules_deleted", not left, str(left))
+
+    # Short of memory: every idle tab sleeps, but not one with words typed in it.
+    tabs = [w.open_tab(f"{BASE}/page2.html?m{i}", select=False) for i in range(4)]
+    typing = tabs[3]
+    yield ("until", lambda: all(loaded(t)() for t in tabs), 15)
+    w.select(typing)
+    typing.view.grab_focus()
+    yield ("js", typing, "document.body.insertAdjacentHTML('beforeend', '<textarea id=t></textarea>');"
+                         "document.getElementById('t').focus(); document.execCommand('insertText', false, 'words')")
+    w.select(tab)
+    yield ("wait", 300)
+    app._on_low_memory(None, Gio.MemoryMonitorWarningLevel.LOW)
+    yield ("wait", 1000)
+    early = [t.view is None for t in tabs]
+    app._on_low_memory(None, Gio.MemoryMonitorWarningLevel.CRITICAL)
+    yield ("until", lambda: all(t.view is None for t in tabs[:3]), 10)
+    yield ("until", lambda: not app._sleeping, 10)
+    check("sleep_under_pressure", not any(early) and all(t.view is None for t in tabs[:3])
+          and typing.view is not None and tab.view is not None,
+          f"on a warning, asleep after a second's idling: {sum(early)}; critical: {sum(t.view is None for t in tabs[:3])}"
+          f"/3 idle tabs asleep, the one typed in awake {typing.view is not None}, the front one {tab.view is not None}")
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2019,7 +2096,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase}[PHASE](self))
 
 
 app = Test()

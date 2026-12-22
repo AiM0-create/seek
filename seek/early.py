@@ -16,8 +16,15 @@ process is slow to make: the loader opens every installed driver (0.1-0.15 s
 here, with NVIDIA, AMD and software drivers installed). A throwaway instance
 made on a thread now, while Python imports the rest of Seek, does that once
 and early; GTK's own instance, made when the window is realized, then takes
-a few milliseconds. The thread is joined before the interpreter shuts
-down, so a process that exits early never leaves it mid-call.
+a few milliseconds. The loader isn't safe to call from two threads while it
+opens drivers (GTK's first call then jumps to nowhere), so ready() waits for
+the thread before the first window is made. It is joined, too, before the
+interpreter shuts down, so a process that exits early never leaves it mid-call.
+
+Only the driver for the GPU the desktop is on is opened. The others are never
+drawn with, and cost memory for as long as Seek runs: 45 MB here. The same
+goes for EGL, which WebKit uses, where Mesa draws (11 MB). And malloc keeps to
+two arenas instead of eight a core, since each keeps what it once held (9 MB).
 """
 
 import ctypes
@@ -34,7 +41,15 @@ from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
 ICONS = Path(__file__).resolve().parent.parent / "data" / "icons"
 
+SELECT = "VK_LOADER_DRIVERS_SELECT"
+NVIDIA = "0x10de"
+DRIVERS = {"0x1002": "*radeon*", "0x8086": "*intel*", NVIDIA: "*nvidia*,*nouveau*"}  # by PCI vendor
+MESA_EGL = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+M_ARENA_MAX = -8  # malloc.h
+
 _started = False
+_warming = None  # the thread making the throwaway Vulkan instance
+_chosen = {}  # what _one_driver put in the environment
 
 
 def start():
@@ -42,6 +57,10 @@ def start():
     if _started:
         return
     _started = True
+    try:
+        ctypes.CDLL("libc.so.6").mallopt(M_ARENA_MAX, 2)
+    except (OSError, AttributeError):
+        pass  # not glibc
     if not Gtk.init_check():
         return  # no display: Gtk.Application reports it
     Adw.init()
@@ -60,7 +79,44 @@ def start():
         # inside vkCreateInstance -- a second Seek that only hands its link
         # to the first, a quit straight after start -- would otherwise tear
         # the drivers down under it, and crash or hang.
-        threading.Thread(target=_warm_vulkan, name="seek-vulkan-warm", daemon=False).start()
+        _one_driver()
+        global _warming
+        _warming = threading.Thread(target=_warm_vulkan, name="seek-vulkan-warm", daemon=False)
+        _warming.start()
+
+
+def ready():
+    """Before the first window: the warm-up is over."""
+    if _warming is not None:
+        _warming.join()
+
+
+def shown():
+    """After it: GTK has its driver, and what Seek starts chooses its own."""
+    for name in _chosen:
+        os.environ.pop(name, None)
+    _chosen.clear()
+
+
+def _one_driver(gpus="/sys/class/drm"):
+    """Have the Vulkan loader open only the driver of the GPU the desktop
+    started on. Without that driver GTK draws with OpenGL, as it would have
+    rather than with the software one. Left alone when somebody chose."""
+    if any(k.startswith(("VK_LOADER_", "VK_DRIVER_", "VK_ICD_", "DRI_PRIME", "MESA_VK_", "__NV_", "__EGL_"))
+           for k in os.environ):
+        return
+    for card in sorted(Path(gpus).glob("card[0-9]*/device")):
+        try:
+            if (card / "boot_vga").read_text().strip() == "1":
+                vendor = (card / "vendor").read_text().strip()
+                if vendor in DRIVERS:
+                    _chosen[SELECT] = DRIVERS[vendor]
+                    if vendor != NVIDIA and os.path.exists(MESA_EGL):
+                        _chosen["__EGL_VENDOR_LIBRARY_FILENAMES"] = MESA_EGL
+                    os.environ.update(_chosen)
+                return
+        except OSError:
+            continue
 
 
 class _AppInfo(ctypes.Structure):

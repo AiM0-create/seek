@@ -79,7 +79,7 @@ new_profile
 phase first 900 x11
 if [ ! -d "$CACHE" ] && [ -f "$PROFILE/data/adblock/updated" ]; then
   mkdir -p "$CACHE"
-  (cd "$PROFILE/data/adblock" && cp -r lists compiled updated rules-*.json "$CACHE"/ 2>/dev/null)
+  (cd "$PROFILE/data/adblock" && cp -r lists compiled updated "$CACHE"/ 2>/dev/null)
   echo "  (filter lists cached in tests/.cache/)"
 fi
 # restore: the same profile, relaunched
@@ -88,6 +88,9 @@ phase restore 120 x11
 new_profile
 python3 "$HERE/drive.py" session "$PORT" "$PROFILE/data/session.json"
 phase gtk3 120 x11
+# memory: at rest, after new filter lists (downloaded), and when it runs short
+new_profile
+phase memory 240 wayland
 new_profile
 phase frames 180 wayland
 echo "== launch (wayland)"

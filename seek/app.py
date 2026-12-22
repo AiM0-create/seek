@@ -125,6 +125,9 @@ class SeekApp(Adw.Application):
         else:
             profile = self.profile
             self._quitting = False  # an ordinary window again: keep saving
+        if not self.windows:
+            early.ready()
+            GLib.timeout_add_seconds(3, lambda: (early.shown(), False)[1])
         w = BrowserWindow(self, profile)
         w.connect("notify::is-active", self._on_window_active)
         self.windows.append(w)
