@@ -129,6 +129,10 @@ DEFAULT_SETTINGS = {
     "block_ads": True,
     # "" is the desktop's own Downloads folder.
     "downloads_folder": "",
+    # Passwords are in the desktop's keyring; the hosts never asked about.
+    "fill_passwords": True,
+    "save_passwords": True,
+    "passwords_never": [],
     # The version whose news was shown.
     "seen_version": "",
     # The row with back, forward, reload and the address, above the page.

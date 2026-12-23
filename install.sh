@@ -5,7 +5,7 @@
 #   - adds Seek and its icon to your app grid (~/.local/share/applications, icons)
 # Run ./install.sh --default to also make it your default browser.
 # Seek itself needs GTK 4, libadwaita and WebKitGTK 6.0; on Debian/Ubuntu:
-#   sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0
+#   sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 gir1.2-secret-1 python3-cryptography
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 

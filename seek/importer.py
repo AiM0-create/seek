@@ -1,10 +1,11 @@
 """Bringing things over from Brave, and from Chrome, Edge and Chromium,
 which keep theirs the same way. No GTK.
 
-Nothing here writes to the other browser's folder, follows a link out of it,
-or touches passwords. A database is copied, with what was written last still
+Nothing here writes to the other browser's folder or follows a link out of it.
+Passwords are counted without their key, and read only when they're asked for. A database is copied, with what was written last still
 in its -wal file, and the copy is read."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -15,8 +16,11 @@ import tempfile
 import time
 from pathlib import Path
 
+from gi.repository import GLib
+
 from .bookmarks import folder, item
 from .history import page_key
+from .passwords import libsecret, place
 
 BROWSERS = (
     ("Brave", (".config/BraveSoftware/Brave-Browser",
@@ -132,13 +136,13 @@ def count_bookmarks(nodes):
     return sum(count_bookmarks(n["children"]) if "children" in n else 1 for n in nodes)
 
 
-def read_history(profile):
-    """[(url, title, visits, when)], the latest first."""
-    source = _safe(profile.root, profile.path / "History")
+def _rows(profile, name, ask):
+    """ask(db) of a copy of one of the profile's databases; [] if it can't be read."""
+    source = _safe(profile.root, profile.path / name)
     if source is None:
         return []
     with tempfile.TemporaryDirectory(prefix="seek-import-") as tmp:
-        copy = Path(tmp) / "History"
+        copy = Path(tmp) / "copy"
         try:
             shutil.copyfile(source, copy)
             for end in ("-wal", "-shm"):
@@ -147,16 +151,99 @@ def read_history(profile):
                     shutil.copyfile(extra, str(copy) + end)
             db = sqlite3.connect(copy)
             try:
-                rows = db.execute(
-                    "SELECT url, title, visit_count, last_visit_time FROM urls WHERE hidden=0 AND visit_count>0 "
-                    "ORDER BY last_visit_time DESC LIMIT ?", (HISTORY_MOST,)).fetchall()
+                return ask(db)
             finally:
                 db.close()
         except (OSError, sqlite3.Error):
             return []
+
+
+def read_history(profile):
+    """[(url, title, visits, when)], the latest first."""
+    rows = _rows(profile, "History", lambda db: db.execute(
+        "SELECT url, title, visit_count, last_visit_time FROM urls WHERE hidden=0 AND visit_count>0 "
+        "ORDER BY last_visit_time DESC LIMIT ?", (HISTORY_MOST,)).fetchall())
     now = time.time()
     return [(u, t or "", n, min(now, max(0, when / 1e6 - SINCE_1601))) for u, t, n, when in rows
             if isinstance(u, str) and u.startswith(("http://", "https://")) and page_key(u)]
+
+
+# -- passwords ----------------------------------------------------------------------
+
+LOGINS = ("Login Data", "Login Data For Account")
+LOGIN_ROWS = "FROM logins WHERE blacklisted_by_user = 0 AND length(password_value) > 0"
+KEYRING_NAMES = {"Brave": "brave", "Chrome": "chrome", "Edge": "microsoft-edge", "Chromium": "chromium"}
+
+
+def count_passwords(profile):
+    """How many there are. Needs no key, and reads none of them."""
+    return sum(r[0] for name in LOGINS for r in _rows(
+        profile, name, lambda db: db.execute(f"SELECT COUNT(*) {LOGIN_ROWS}").fetchall()))
+
+
+def _key(passphrase):
+    return hashlib.pbkdf2_hmac("sha1", passphrase, b"saltysalt", 1, 16)
+
+
+def _keyring_passphrase(browser):
+    """The one the browser keeps in the keyring, or None. The keyring may ask."""
+    S = libsecret()
+    if S is None or browser not in KEYRING_NAMES:
+        return None
+    schema = S.Schema.new("chrome_libsecret_os_crypt_password_v2", S.SchemaFlags.DONT_MATCH_NAME,
+                          {"application": S.SchemaAttributeType.STRING})
+    try:
+        return S.password_lookup_sync(schema, {"application": KEYRING_NAMES[browser]}, None)
+    except GLib.Error:
+        return None
+
+
+def _open(blob, keys):
+    """The password in Chromium's wrapping, or None. One that isn't wrapped is
+    refused: only another program would have put it there."""
+    key = keys(blob[:3])
+    if key is None or len(blob) < 19 or (len(blob) - 3) % 16:
+        return None
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    d = Cipher(algorithms.AES(key), modes.CBC(b" " * 16)).decryptor()
+    plain = d.update(blob[3:]) + d.finalize()
+    pad = plain[-1]
+    if not 1 <= pad <= 16 or plain[-pad:] != bytes([pad]) * pad:
+        return None
+    plain = plain[:-pad]
+    for text in (plain, plain[32:]):  # newer ones put a hash of the site before it
+        try:
+            return text.decode() or None
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def read_passwords(profile):
+    """([(host, user, scheme, password, when it was changed)], how many couldn't be read)."""
+    found = {}
+
+    def keys(version):
+        if version not in found:
+            phrase = {b"v10": lambda: "peanuts", b"v11": lambda: _keyring_passphrase(profile.browser)}.get(version, lambda: None)()
+            found[version] = _key(phrase.encode()) if phrase else None
+        return found[version]
+
+    def ask(db):
+        have = {r[1] for r in db.execute("PRAGMA table_info(logins)")}
+        when = "MAX(date_created, date_password_modified)" if "date_password_modified" in have else "date_created"
+        return db.execute(f"SELECT origin_url, username_value, password_value, {when} {LOGIN_ROWS}").fetchall()
+
+    out, missed = [], 0
+    for name in LOGINS:
+        for url, user, blob, when in _rows(profile, name, ask):
+            where = place(url) if isinstance(url, str) else None
+            password = _open(blob, keys) if where and isinstance(blob, bytes) else None
+            if password is None:
+                missed += 1
+            else:
+                out.append((where[0], user or "", where[1], password, max(0, (when or 0) / 1e6 - SINCE_1601)))
+    return out, missed
 
 
 # -- open tabs --------------------------------------------------------------------
@@ -247,4 +334,5 @@ def read_tabs(profile):
 
 def survey(profile):
     """What there is to bring. Only reads."""
-    return {"bookmarks": read_bookmarks(profile), "history": read_history(profile), "tabs": read_tabs(profile)}
+    return {"bookmarks": read_bookmarks(profile), "history": read_history(profile), "tabs": read_tabs(profile),
+            "passwords": count_passwords(profile)}

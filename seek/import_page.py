@@ -14,7 +14,7 @@ from . import importer, plate, storage  # noqa: E402
 from .bookmarks_page import choose_file, result  # noqa: E402
 
 RECORD = storage.DATA / "imports.json"
-KINDS = (("bookmarks", "Bookmarks"), ("history", "History"), ("tabs", "Open tabs"))
+KINDS = (("bookmarks", "Bookmarks"), ("history", "History"), ("passwords", "Passwords"), ("tabs", "Open tabs"))
 
 
 class ImportPanel(Gtk.Box):
@@ -23,7 +23,7 @@ class ImportPanel(Gtk.Box):
         self.page = page
         self.profiles = importer.profiles()
         self.found = None
-        self.want = {"bookmarks": True, "history": True, "tabs": False}
+        self.want = {"bookmarks": True, "history": True, "passwords": True, "tabs": False}
         self.replace = False
         self.card = plate.vbox("plate-card")
         self.append(self.card)
@@ -76,11 +76,14 @@ class ImportPanel(Gtk.Box):
             n = 0
             if self.found is not None:
                 things = self.found[kind]
-                n = importer.count_bookmarks(things) if kind == "bookmarks" else len(things)
+                n = (importer.count_bookmarks(things) if kind == "bookmarks" else
+                     things if kind == "passwords" else len(things))
+            if kind == "passwords" and not self.page.app.passwords.store.available:
+                n = 0
             total += n if self.want[kind] else 0
             s = plate.switch(self.want[kind] and n > 0, lambda on, k=kind: self._want(k, on))
             s.set_sensitive(n > 0)
-            what = {"bookmarks": "bookmark", "history": "page", "tabs": "tab"}[kind]
+            what = {"bookmarks": "bookmark", "history": "page", "passwords": "password", "tabs": "tab"}[kind]
             self.card.append(plate.line(
                 name, "" if self.found is None else f"{n:,} {what}{'' if n == 1 else 's'}" if n else "None", (s,)))
         if before and self.want["bookmarks"]:
@@ -118,6 +121,31 @@ class ImportPanel(Gtk.Box):
         self.replace = False
         self._draw()
         self.said.set_label(" · ".join(said))
+        if self.want["passwords"] and found["passwords"] and app.passwords.store.available:
+            self._bring_passwords(said)
+
+    def _bring_passwords(self, said):
+        profile, store = self.profile, self.page.app.passwords.store
+        self.go.set_sensitive(False)
+        self.said.set_label(" · ".join([*said, "Reading passwords…"]))
+
+        def done(new, updated, had, refused, missed):
+            text = result(new, had, "password") + (f", {updated:,} updated" if updated else "")
+            if refused:
+                text += f", {refused:,} refused by the keyring"
+            if missed:
+                text += f", {missed:,} couldn't be read"
+            self.said.set_label(" · ".join([*said, text]))
+            self.go.set_sensitive(True)
+
+        def read():
+            try:
+                items, missed = importer.read_passwords(profile)
+            except ImportError:  # no python3-cryptography
+                items, missed = [], self.found["passwords"]
+            GLib.idle_add(lambda: store.save_many(items, lambda *n: done(*n, missed)) and False)
+
+        threading.Thread(target=read, name="seek-import", daemon=True).start()
 
 
 class ImportPage(plate.Page):
@@ -127,5 +155,6 @@ class ImportPage(plate.Page):
         body.append(plate.label("Bring Things Over", "plate-heading"))
         self.panel = ImportPanel(self)
         body.append(self.panel)
-        body.append(plate.label("Passwords stay where they are: Seek has no store for them yet.", "plate-detail", wrap=True))
+        body.append(plate.label("Passwords go into the desktop's keyring, and are listed at seek://passwords.", "plate-detail",
+                                wrap=True))
         self.append(self.column(body, 600))

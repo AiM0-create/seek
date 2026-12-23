@@ -1,9 +1,9 @@
 /* Seek's own pages (plate.py). The palette is style.css's; the variables
    switch with the window's .dark. */
 
-.plate, .news { --ink: @ink; --muted: @muted; --faint: @faint; --hairline: @hairline; --wash: @wash; --hover: @hover;
+.plate, .news, .save-offer { --ink: @ink; --muted: @muted; --faint: @faint; --hairline: @hairline; --wash: @wash; --hover: @hover;
   --ground: @ground; --accent-bg-color: @ink; --accent-fg-color: @ground; --accent-color: @muted; }
-.dark .plate, .dark .news, .dark.news { --ink: @ink_dark; --muted: @muted_dark; --faint: @faint_dark; --hairline: @hairline_dark;
+.dark .plate, .dark .news, .dark.news, .dark .save-offer { --ink: @ink_dark; --muted: @muted_dark; --faint: @faint_dark; --hairline: @hairline_dark;
   --wash: @wash_dark; --hover: @hover_dark; --ground: @ground_dark;
   --accent-bg-color: @ink_dark; --accent-fg-color: @ground_dark; --accent-color: @muted_dark; }
 
@@ -22,11 +22,11 @@
 .plate .dimmed { opacity: 0.5; }
 
 .plate button { font-weight: normal; box-shadow: none; color: var(--ink); }
-.plate button.plate-pill, .news button.plate-pill { min-height: 24px; padding: 0 11px; border-radius: 13px; font-size: 8.625pt;
+.plate button.plate-pill, .news button.plate-pill, .save-offer button.plate-pill { min-height: 24px; padding: 0 11px; border-radius: 13px; font-size: 8.625pt;
   background: none; border: 1px solid var(--hairline); font-weight: normal; box-shadow: none; color: var(--ink);
   transition: background-color 140ms ease-out; }
-.plate button.plate-pill:hover { background: var(--hover); }
-.plate button.plate-pill.main, .news button.plate-pill.main { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.plate button.plate-pill:hover, .save-offer button.plate-pill:hover { background: var(--hover); }
+.plate button.plate-pill.main, .news button.plate-pill.main, .save-offer button.plate-pill.main { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 .plate button.plate-door { min-width: 26px; min-height: 26px; padding: 0; border-radius: 8px; background: none; color: var(--muted); }
 .plate button.plate-door:hover { background: var(--hover); color: var(--ink); }
 .plate button.plate-door image { -gtk-icon-size: 14px; }
@@ -81,3 +81,5 @@
 .welcome-foot .dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: var(--faint); }
 .welcome-foot .dot.on { background: var(--ink); }
 .plate .shortcuts { padding: 9px 14px; }
+.plate-secret { font-family: monospace; font-size: 9pt; color: var(--muted); }
+.find-bar.save-offer { padding: 14px 16px; }

@@ -1,0 +1,18 @@
+<!doctype html><title>Sign in, two steps</title><h1>Sign in</h1><div id="box">
+<form id="f"><p><input id="u" type="email" name="email" autocomplete="username"></p><button id="go">Next</button></form></div>
+<script>
+// no page is loaded: ?bad is refused by the "server"
+document.getElementById('f').onsubmit = function (e) {
+  e.preventDefault();
+  var box = document.getElementById('box');
+  var second = '<div><p><input id="p" type="password"></p><div role="button" id="go2">Sign in</div></div>';
+  function ask() {
+    box.innerHTML = second;
+    document.getElementById('go2').onclick = function () {
+      box.innerHTML = 'Please wait';
+      setTimeout(location.search === '?bad' ? ask : function () { box.innerHTML = 'You are in'; }, 700);
+    };
+  }
+  setTimeout(ask, 50);
+};
+</script>

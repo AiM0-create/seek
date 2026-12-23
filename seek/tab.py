@@ -69,6 +69,10 @@ class Tab:
         self.darkened = False  # by Seek (dusk.py)
         self.dark_itself = None  # what its page measured, None until it has
         self.dusk_choice = None  # switched by hand in a private window
+        self.token = None  # what its pages' form script signs its messages with (passwords.py)
+        self.signin_url = None  # the page that script is in
+        self.sent = self.named = self.caret = None  # a sign-in on its way, the name before it, the box in use
+        self.moved_on = False  # a new page came since
         self.group = None  # the tabs whose pages share this tab's web process (opener and popups)
         self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -460,10 +464,13 @@ class Tab:
             self._posting = False
             self.apply_zoom(v)
             self.window.app.dusk.page_came(self)
+            self.window.app.passwords.page_came(self)
             self.window.page_came(self, covers.AFTER_COMMIT_MS)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()
             self.window.page_came(self)
+            if self.moved_on:
+                self.window.app.passwords.settle(self)
             if self.title != (v.get_title() or ""):
                 self.title = v.get_title() or ""
                 self.window.tab_changed(self)
@@ -592,6 +599,8 @@ class Tab:
             decision.ignore()  # a website has no business opening Seek's pages
             return True
         self._posting = action.get_request().get_http_method() == "POST"
+        if self._posting or action.get_navigation_type() == WebKit.NavigationType.FORM_SUBMITTED:
+            self.window.app.passwords.form_sent(self)
         if scheme not in WEB_SCHEMES:
             self._open_external(uri, scheme)
             decision.ignore()

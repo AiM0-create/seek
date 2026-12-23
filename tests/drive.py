@@ -11,6 +11,7 @@ usage: drive.py PHASE PORT
   tabs     Ctrl+Tab, side by side, the little window, previews, the player, tabs that close
   touches  a waking tab's picture, the link's address, clean links, the news
   dark     light pages darkened, dark ones left alone, a site switched by hand
+  passwords  accounts offered, filled, kept and listed, with made-up ones
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -227,6 +228,10 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "launch":
 # -- the GUI phases ---------------------------------------------------------------
 
 sys.path.insert(0, REPO)
+# Never the desktop's keyring: a file beside the throwaway profile.
+os.environ["SECRET_BACKEND"] = "file"
+os.environ["SECRET_FILE_TEST_PATH"] = os.path.join(os.environ.get("SEEK_PROFILE") or tempfile.mkdtemp(), "test.keyring")
+os.environ["SECRET_FILE_TEST_PASSWORD"] = "test"
 os.environ.setdefault("SEEK_NO_WELCOME", "1")  # a fresh profile opens on the field
 from seek import early  # noqa: E402  -- what `python3 -m seek` does first
 
@@ -2737,6 +2742,243 @@ def tabs_phase(app):
     check("Ctrl+W closes it", lw not in app.windows and w in app.windows)
 
 
+# -- passwords ---------------------------------------------------------------------
+
+def passwords_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    store = app.passwords.store
+    port = BASE.rsplit(":", 1)[1]
+    at = lambda name, page="": f"http://{name}.localhost:{port}/signin/{page}"  # noqa: E731
+    got = []
+
+    def ask(tab, script):
+        """In the page's own world, as a person's typing and clicks arrive."""
+        got.clear()
+
+        def done(v, res):
+            try:
+                got.append(json.loads(v.evaluate_javascript_finish(res).to_string()))
+            except (GLib.Error, ValueError) as e:
+                got.append(str(e))
+
+        tab.view.evaluate_javascript(f"JSON.stringify((() => {{ {script} }})() ?? null)", -1, None, None, None, done)
+        return lambda: got
+
+    def typed(box, text):
+        return (f"var b = document.getElementById('{box}'); b.focus(); b.value = {json.dumps(text)};"
+                "b.dispatchEvent(new Event('input', {bubbles: true}));")
+
+    def open_(url):
+        t = w.open_tab(url)
+        return t
+
+    signin = w.signin
+    offered = lambda: signin.card is not None  # noqa: E731
+    said = lambda: texts(signin.card) if signin.card else []  # noqa: E731
+
+    # Signing in, and the offer.
+    t = open_(at("shop"))
+    yield ("until", loaded(t, "signin"), 15)
+    t.view.grab_focus()
+    yield ("wait", 300)
+    yield ("until", ask(t, "return [typeof window.__seekForms, typeof window.__seekToken]"), 5)
+    check("the page can't see the script", got == [["undefined", "undefined"]], str(got))
+    yield ("until", ask(t, typed("u", "me@made.up") + typed("p", "s3cret one") + "return 1"), 5)
+    check("no list with nothing kept", not signin.is_open())
+    yield ("until", ask(t, "document.getElementById('go').click()"), 5)
+    yield ("until", offered, 10)
+    check("a sign-in that took is offered", any("Save the password" in x for x in said()) and "me@made.up" in said(), str(said()))
+    yield ("wait", 300)
+    shot(w, "40-save-offer")
+    signin.card.save.emit("clicked")
+    yield ("until", lambda: store.rows, 5)
+    check("and kept", [r[:3] for r in store.rows or ()] == [("shop.localhost", "me@made.up", "http")] and not offered(), str(store.rows))
+
+    # Coming back.
+    t.load(at("shop"))
+    yield ("until", loaded(t, "signin/"), 15)
+    yield ("wait", 500)
+    yield ("until", ask(t, "return document.getElementById('p').value + document.getElementById('u').value"), 5)
+    check("nothing is filled by itself", got == [""], str(got))
+    t.view.grab_focus()
+    yield ("until", ask(t, "document.getElementById('u').focus()"), 5)
+    yield ("until", signin.is_open, 5)
+    check("the account hangs from the box", signin.is_open() and "me@made.up" in texts(signin.pop))
+    yield ("wait", 700)
+    shot(signin.pop, "41-accounts")
+    key(w, Gdk.KEY_Down)
+    key(w, Gdk.KEY_Return)
+    yield ("wait", 500)
+    yield ("until", ask(t, "return [document.getElementById('u').value, document.getElementById('p').value]"), 5)
+    check("picked, it fills both", got == [["me@made.up", "s3cret one"]] and not signin.is_open(), str(got))
+    yield ("until", ask(t, "document.getElementById('go').click()"), 5)
+    yield ("until", loaded(t, "in.html"), 10)
+    yield ("wait", 2200)
+    check("a known one isn't offered again", not offered())
+
+    # A changed one; then never.
+    t.load(at("shop"))
+    yield ("until", loaded(t, "signin/"), 15)
+    yield ("until", ask(t, typed("u", "me@made.up") + typed("p", "s3cret two") + "document.getElementById('go').click()"), 5)
+    yield ("until", offered, 10)
+    check("a changed one is an update", any("Update the password" in x for x in said()), str(said()))
+    if offered():
+        signin.card.save.emit("clicked")
+    yield ("wait", 500)
+    store.secret(store.rows[0], got.append)
+    yield ("until", lambda: got and got[-1] == "s3cret two", 5)
+    check("which replaces the old", got[-1] == "s3cret two" and len(store.rows) == 1)
+    t.load(at("shop"))
+    yield ("until", loaded(t, "signin/"), 15)
+    yield ("until", ask(t, typed("u", "other") + typed("p", "x1") + "document.getElementById('go').click()"), 5)
+    yield ("until", offered, 10)
+    if offered():
+        signin.card.never.emit("clicked")
+    check("never for this site", app.settings["passwords_never"] == ["shop.localhost"] and len(store.rows) == 1)
+
+    # In two steps, with no page loaded: refused, then not.
+    t.load(at("bank", "steps.html?bad"))
+    yield ("until", loaded(t, "?bad"), 15)
+    yield ("until", ask(t, typed("u", "me@bank.made.up") + "document.getElementById('go').click()"), 5)
+    yield ("wait", 400)
+    yield ("until", ask(t, typed("p", "wrong") + "document.getElementById('go2').click()"), 5)
+    yield ("wait", 3500)
+    check("a refused one isn't offered", not offered(), str(said()))
+    t.load(at("bank", "steps.html"))
+    yield ("until", loaded(t, "steps.html"), 15)
+    yield ("wait", 300)
+    yield ("until", ask(t, typed("u", "me@bank.made.up") + "document.getElementById('go').click()"), 5)
+    yield ("wait", 400)
+    yield ("until", ask(t, typed("p", "right") + "document.getElementById('go2').click()"), 5)
+    yield ("until", offered, 8)
+    check("two steps are one account", "me@bank.made.up" in said(), str(said()))
+    if offered():
+        signin.card.save.emit("clicked")
+    yield ("wait", 400)
+    t.load(at("bank", "steps.html"))
+    yield ("until", loaded(t, "steps.html"), 15)
+    t.view.grab_focus()
+    yield ("wait", 300)
+    yield ("until", ask(t, "document.getElementById('u').focus()"), 5)
+    yield ("until", signin.is_open, 5)
+    yield ("wait", 600)
+    if signin.is_open():
+        signin.rows[0][0].emit("clicked")
+    yield ("wait", 400)
+    yield ("until", ask(t, "return document.getElementById('u').value"), 5)
+    check("the first step takes the name alone", got == ["me@bank.made.up"], str(got))
+
+    # Where there is nothing to offer.
+    t.load(at("bank", "signup.html"))
+    yield ("until", loaded(t, "signup"), 15)
+    t.view.grab_focus()
+    yield ("wait", 300)
+    for box, name in (("p", "a new account's password"), ("q", "a search box")):
+        yield ("until", ask(t, f"document.getElementById('{box}').focus()"), 5)
+        yield ("wait", 500)
+        check(f"nothing hangs from {name}", not signin.is_open())
+    other = open_(at("elsewhere"))
+    yield ("until", loaded(other, "elsewhere"), 15)
+    other.view.grab_focus()
+    yield ("until", ask(other, "document.getElementById('u').focus()"), 5)
+    yield ("wait", 500)
+    check("nor on another site", not signin.is_open())
+    app.settings["passwords_never"] = []
+    other.load(at("shop"))
+    yield ("until", loaded(other, "shop"), 15)
+    other.view.grab_focus()
+    yield ("until", ask(other, "document.getElementById('p').focus()"), 5)
+    yield ("until", signin.is_open, 5)
+    key(w, Gdk.KEY_Escape)
+    check("Escape puts the list away", not signin.is_open())
+    yield ("until", ask(other, "document.getElementById('u').focus()"), 5)
+    yield ("until", signin.is_open, 5)
+    w.select(t)
+    yield ("wait", 400)
+    check("and so does another tab", not signin.is_open())
+
+    # A private window fills, and keeps nothing.
+    app.new_window(private=True)
+    p = app.windows[-1]
+    yield ("wait", 500)
+    p.field.close()
+    pt = p.open_tab(at("private"))
+    yield ("until", loaded(pt, "private"), 15)
+    yield ("until", ask(pt, typed("u", "x") + typed("p", "y") + "document.getElementById('go').click()"), 5)
+    yield ("until", loaded(pt, "in.html"), 10)
+    yield ("wait", 2200)
+    check("a private window never offers", p.signin.card is None and w.signin.card is None, str(said()))
+    p.close()
+    yield ("wait", 500)
+
+    # The page.
+    w.present()
+    w.open_page("passwords")
+    page = w.active.native
+    yield ("until", lambda: page.rows is not None, 5)
+    yield ("wait", 300)
+    rows = lambda: [x for x in walk(page) if hasattr(x, "kept")]  # noqa: E731
+    seen = " ".join(texts(page))
+    check("the page lists them, with no password", len(rows()) == 2 and "me@bank.made.up" in seen and "right" not in seen
+          and "s3cret" not in seen, seen)
+    shot(w, "42-passwords")
+    bank = next(r for r in rows() if r.kept.host == "bank.localhost")
+    bank.show_it.emit("clicked")
+    yield ("until", lambda: bank.secret.get_label() == "right", 5)
+    check("shown when asked", bank.secret.get_label() == "right", f"{bank.secret.get_label()} {bank in rows()}")
+    bank.show_it.emit("clicked")
+    check("and hidden", bank.secret.get_label() == "•" * 10)
+    page._fill_add(page.adding)
+    for e, text in zip(page.adding.fields, ("added.example/login", "me", " as typed ")):
+        e.set_text(text)
+    page.adding.save()
+    yield ("until", lambda: len(rows()) == 3, 5)
+    check("one added by hand", any(r.kept[:3] == ("added.example", "me", "https") for r in rows()), str([r.kept for r in rows()]))
+    page.bring("url,username,password\nhttps://csv.example/,a,1\nhttps://added.example/,me, as typed \n")
+    yield ("until", lambda: len(rows()) == 4, 5)
+    check("a file from another manager", len(rows()) == 4 and "1 new password, 1 already here" in w.toast_label.get_label(),
+          w.toast_label.get_label())
+    page.find.set_text("csv")
+    yield ("wait", 500)
+    check("found by a word", [r.kept.host for r in rows()] == ["csv.example"], str([r.kept for r in rows()]))
+    store.forget(rows()[0].kept)
+    yield ("wait", 500)
+    check("deleted", not rows() and len(store.rows) == 3)
+
+    # Brave's, from a made-up profile.
+    import sqlite3
+    from pathlib import Path
+    from seek import importer
+    from tests.unit.test_passwords import wrapped
+    fake = Path(tempfile.mkdtemp())
+    d = fake / ".config/BraveSoftware/Brave-Browser/Default"
+    d.mkdir(parents=True)
+    (d / "Bookmarks").write_text(json.dumps({"roots": {"bookmark_bar": {"children": []}}}))
+    db = sqlite3.connect(d / "Login Data")
+    db.execute("CREATE TABLE logins(origin_url, username_value, password_value, blacklisted_by_user, date_created)")
+    db.executemany("INSERT INTO logins VALUES(?,?,?,0,0)", [("https://brave.example/", "b", wrapped("from Brave")),
+                                                            ("https://bad.example/", "b", b"v10short")])
+    db.commit()
+    db.close()
+    real, importer.profiles = importer.profiles, lambda: real(fake)
+    w.open_page("import")
+    panel = w.active.native.panel
+    yield ("until", lambda: panel.found is not None, 10)
+    yield ("wait", 300)
+    check("the import counts them", "2 passwords" in texts(panel) and len(store.rows) == 3, str(texts(panel)))
+    shot(w, "43-import-passwords")
+    for expect in ("1 new password, 1 couldn't be read", "0 new passwords, 1 already here, 1 couldn't be read"):
+        panel.bring()
+        yield ("until", lambda: panel.said.get_label() == expect, 10)
+        check("brought: " + expect, panel.said.get_label() == expect, panel.said.get_label())
+    importer.profiles = real
+    shutil.rmtree(fake)
+    check("none of it in Seek's own files", not any(
+        word in f.read_bytes() for f in Path(os.environ["SEEK_PROFILE"]).rglob("*") if f.is_file() and f.name != "test.keyring"
+        for word in (b"s3cret", b"from Brave")))
+
+
 # -- the finishing touches: a waking tab's picture, the link's address, clean links -------
 
 def touches(app):
@@ -2925,7 +3167,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

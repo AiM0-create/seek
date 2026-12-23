@@ -282,6 +282,7 @@ class Field(Gtk.Box):
         named = [
             ("Settings", lambda: w.open_page("settings")), ("History", lambda: w.open_page("history")),
             ("Downloads", lambda: w.open_page("downloads")), ("Bookmarks", lambda: w.open_page("bookmarks")),
+            ("Passwords", lambda: w.open_page("passwords")),
             ("Bring Things Over", lambda: w.open_page("import")), ("New Window", lambda: w.app.new_window()),
             ("New Private Window", lambda: w.app.new_window(private=True)),
             ("Closed Tabs", lambda: w.open_page("closed")), ("Keyboard Shortcuts", w.show_shortcuts),

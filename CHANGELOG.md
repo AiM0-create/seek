@@ -5,6 +5,10 @@
 - **Dark pages for sites that have none** (Settings, Appearance; off at first). While Seek is dark, light pages are
   darkened in their own colours and pictures are left alone. `Ctrl+Shift+L`, or the site's card, switches one site.
   Frames inside a page from other sites keep their own colours.
+- **Passwords**, kept in the desktop's keyring. Click a sign-in box and your accounts for the site hang from it; nothing
+  is filled until you pick one. After a sign-in that worked, Seek offers to keep it. `seek://passwords` lists them, and
+  they can be brought from Brave, Chrome, Edge, Chromium or a CSV file. One saved over https is never offered to an http
+  page. Sign-ins inside a frame from another site aren't filled yet.
 
 ## 0.2 (23 December 2026)
 

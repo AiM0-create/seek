@@ -16,6 +16,7 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E
 
 from . import motion, pages, storage  # noqa: E402
 from . import covers, pictures  # noqa: E402
+from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
@@ -275,6 +276,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.root.add_overlay(self.preview)
         self.switcher = Switcher(self)
         self.root.add_overlay(self.switcher)
+        self.signin = SignIn(self)
 
         self.set_content(self.root)
         self._place_column()
@@ -716,6 +718,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _left(self):
         """The window isn't the one in use any more."""
         self.close_site_card()
+        self.signin.close()
         self.switcher.stop()
         self.preview.hide()
 
@@ -1118,6 +1121,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         item("History", lambda: self.open_page("history"), "Ctrl+H")
         item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
         item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
+        item("Passwords", lambda: self.open_page("passwords"))
         item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         box.append(Gtk.Separator())
@@ -1413,6 +1417,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         if keyval == Gdk.KEY_Escape and not state and self.site_card_open():
             self._site_card.close()  # Escape puts the card away first, wherever the caret is
             return True
+        if self.signin.is_open() and self.signin.key(keyval, state):
+            return True
         peek = self.peek_panel.is_open()
         if peek and keyval == Gdk.KEY_Escape and not state:
             # The field and the find bar stack above a Peek: Escape is theirs first.
@@ -1519,6 +1525,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.closing = True  # nothing re-enters close_tab, select or a wake from here
         self._stop_grace()
         self._left()
+        self.signin.gone()
         self.peek_panel.close(animate=False)
         # A closed window keeps the widget that had the focus (a page's view)
         # and, through its handlers, everything that view points back to.

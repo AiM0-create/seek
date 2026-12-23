@@ -79,7 +79,7 @@ class Dusk:
         tab.run(f"window.__seekDusk && window.__seekDusk.update({json.dumps(left)})")
 
     def heard(self, msg):
-        tab = next((t for t in self._tabs() if str(id(t)) == msg.get("tab")), None)
+        tab = next((t for t in self.app.every_tab() if str(id(t)) == msg.get("tab")), None)
         host = msg.get("host")
         if tab is None or not host or host != site(tab.url):
             return
@@ -105,13 +105,13 @@ class Dusk:
         else:
             sites[host] = darkened
         self.app.settings["darken_sites"] = sites
-        for t in self._tabs():
+        for t in self.app.every_tab():
             if site(t.url) == host:
                 self._apply(t)
 
     def refresh(self):
         """The setting or the theme changed: every open page follows."""
-        for t in self._tabs():
+        for t in self.app.every_tab():
             self._apply(t)
 
     def _apply(self, tab):
@@ -122,8 +122,3 @@ class Dusk:
             tab.run(script)
         else:
             self.let_go(tab)
-
-    def _tabs(self):
-        for w in self.app.windows:
-            peek = w.peek_panel.tab
-            yield from list(w.tabs) + ([peek] if peek is not None else [])

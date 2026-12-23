@@ -22,7 +22,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import covers, dusk, early, memory, news, session, storage  # noqa: E402
+from . import covers, dusk, early, memory, news, passwords, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
@@ -91,6 +91,7 @@ class SeekApp(Adw.Application):
         self.shield.on_status = lambda _t: None
         self.content = Content(self)
         self.dusk = dusk.Dusk(self)
+        self.passwords = passwords.Passwords(self)
         self.content.apply_hidden(self.hidden)
         self.shield.start()
         self.profile = Profile(self)  # its network session comes when first used
@@ -366,6 +367,11 @@ class SeekApp(Adw.Application):
 
     # -- page script messages ------------------------------------------------------
 
+    def every_tab(self):
+        for w in self.windows:
+            peek = w.peek_panel.tab
+            yield from list(w.tabs) + ([peek] if peek is not None else [])
+
     def on_script_message(self, ucm, value):
         try:
             msg = json.loads(value.to_string())
@@ -384,6 +390,8 @@ class SeekApp(Adw.Application):
                 self.content.apply_hidden(self.hidden)
         elif msg.get("type") == "dusk":
             self.dusk.heard(msg)
+        elif msg.get("type") == "forms":
+            self.passwords.heard(msg)
         elif msg.get("type") == "picker-done":
             self.picking = None
 

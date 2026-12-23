@@ -20,6 +20,7 @@ NAMES = {
     "history": ("History", "document-open-recent-symbolic"),
     "downloads": ("Downloads", "folder-download-symbolic"),
     "bookmarks": ("Bookmarks", "user-bookmarks-symbolic"),
+    "passwords": ("Passwords", "dialog-password-symbolic"),
     "import": ("Bring Things Over", "document-send-symbolic"),
     "closed": ("Closed Tabs", "user-trash-symbolic"),
     "welcome": ("Welcome", "starred-symbolic"),
@@ -54,6 +55,9 @@ def make(tab):
     if kind == "bookmarks":
         from .bookmarks_page import BookmarksPage
         return BookmarksPage(tab)
+    if kind == "passwords":
+        from .passwords_page import PasswordsPage
+        return PasswordsPage(tab)
     if kind == "import":
         from .import_page import ImportPage
         return ImportPage(tab)

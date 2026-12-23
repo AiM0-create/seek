@@ -239,6 +239,14 @@ SECTIONS = [
             Row("Block third-party cookies", "Cookies from sites other than the one you're on",
                 toggle("block_third_party_cookies", lambda page, _on: page.app.apply_cookies()), "tracking"),
         ]),
+        ("Passwords", [
+            Row("Offer your accounts in sign-in forms", "Nothing is filled until you pick one",
+                toggle("fill_passwords"), "autofill login username"),
+            Row("Offer to save passwords", "Kept in the desktop's keyring. Never asked in a private window",
+                toggle("save_passwords"), "remember login keyring"),
+            Row("Your passwords", "Every account Seek keeps", button("Open", lambda page: page.window.open_page("passwords")),
+                "logins accounts manager"),
+        ]),
         ("What Seek remembers", [
             Row("History", "Kept on this computer only", button("Clear…", _clear_history), "delete forget visited"),
             Row("Cookies and site data", "Clearing them signs you out of every site",

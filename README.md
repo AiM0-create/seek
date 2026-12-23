@@ -100,7 +100,7 @@ You need Python 3 with GTK 4, libadwaita and WebKitGTK 6.0 bindings, and Rust
 (for the ad blocker's compiler). On Ubuntu:
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 cargo
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 gir1.2-secret-1 python3-cryptography cargo
 ```
 
 Then:
@@ -158,6 +158,8 @@ this, so they never touch your real browser.
 | `seek/compile.py` | Compiles the rules in a process of its own, so the window never pays for it |
 | `seek/youtube.js`, `seek/youtube-mute.js` | YouTube's own ads, which no filter list can stop (from Search, MIT) |
 | `seek/dusk.py`, `seek/dusk.js` | Dark pages for sites that have none (the script is from Search, MIT) |
+| `seek/passwords.py`, `seek/forms.js` | Passwords in the desktop's keyring, and the script that finds sign-in forms (from Search, MIT) |
+| `seek/signin.py`, `seek/passwords_page.py` | The accounts under a sign-in box, the offer to save, and `seek://passwords` |
 | `seek/memory.py` | Measures memory and hands back what a big job left |
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
@@ -226,4 +228,5 @@ exit cleanly.
 - Brave's scriptlet injections (the uBlock `##+js(...)` rules that fight
   YouTube's in-video ads, for example) can't be expressed as WebKit rules and
   aren't applied. Network and element blocking are.
-- No extensions, sync or saved passwords.
+- No extensions or sync. Saved passwords aren't filled inside a frame from
+  another site.

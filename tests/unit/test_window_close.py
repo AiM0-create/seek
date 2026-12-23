@@ -36,6 +36,9 @@ class _Win:
     _site_card = None  # never opened
     active = None
 
+    class signin:
+        close = gone = staticmethod(lambda *_: None)
+
     class peek_panel:
         @staticmethod
         def close(animate=True):
