@@ -12,6 +12,7 @@ usage: drive.py PHASE PORT
   touches  a waking tab's picture, the link's address, clean links, the news
   dark     light pages darkened, dark ones left alone, a site switched by hand
   passwords  accounts offered, filled, kept and listed, with made-up ones
+  spaces   rows of tabs with sign-ins of their own, switched, moved, kept and deleted
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -2188,7 +2189,7 @@ def pages_phase(app):
     check("Ctrl+, opens Settings", w.active.url == "seek://settings" and "General" in texts(s))
     for i, (name, _icon, _groups) in enumerate(SP.SECTIONS):
         s.go(i)
-        yield ("wait", 450)
+        yield ("until", lambda: s.chosen.get_margin_top() == i * (SP.ROW + 2), 10)
         if name in ("General", "Appearance", "Privacy"):
             shot(w, f"21-settings-{name.lower()}")
         check(f"settings: {name}", texts(s.body)[0] == name and s.chosen.get_margin_top() == i * (SP.ROW + 2),
@@ -2264,8 +2265,9 @@ def pages_phase(app):
           "home": None, "state": None} in records)
 
     # https first: a site that has only http still opens.
+    # Asked for while another page is still on its way, when WebKit names that one.
     tab = w.open_tab("about:blank")
-    yield ("wait", 500)
+    yield ("until", lambda: tab.view is not None, 5)
     from seek import tab as T
     real, T.is_local = T.is_local, lambda _h: False
     tried = []
@@ -2281,7 +2283,8 @@ def pages_phase(app):
 
     T.urlparse = Parts
     tab.load(f"{BASE}/page2.html?plain")
-    ok = yield ("until", loaded(tab, "plain"), 12)
+    # The address is the tab's before its load begins: wait for the fallback too.
+    ok = yield ("until", lambda: tried and tab.url.startswith("http:") and loaded(tab, "plain")(), 12)
     T.is_local, T.urlparse = real, real_port
     check("https first falls back to http", ok and tab.url.startswith("http:") and tried
           and "127.0.0.1" in app.profile.http_only, f"{tab.url} {tried}")
@@ -2742,6 +2745,164 @@ def tabs_phase(app):
     check("Ctrl+W closes it", lw not in app.windows and w in app.windows)
 
 
+# -- spaces ------------------------------------------------------------------------
+
+def spaces_phase(app):
+    from seek import spaces_page
+    from seek.session import parse_session
+    w = app.windows[0]
+    w.field.close()
+    got = []
+
+    def ask(tab, script):
+        got.clear()
+        tab.run(f"JSON.stringify((() => {{ {script} }})() ?? null)",
+                lambda v: got.append(json.loads(v.to_string()) if v is not None else None))
+        return lambda: got
+
+    page = f"{BASE}/article.html"
+    home = app.spaces.list[0]
+    a = w.open_tab(page)
+    yield ("until", loaded(a, "article"), 15)
+    check("one space shows nothing about spaces", not w.column.dots.get_visible() and w.space == "home")
+    yield ("until", ask(a, "document.cookie = 'who=home; max-age=999'; localStorage.who = 'home'; return document.cookie"), 5)
+    app.bookmarks.add("Mine", "https://mine.example/")
+
+    # A new one, through its dialog.
+    d = spaces_page.edit(w)
+    yield ("wait", 500)
+    shot(w, "50-space-edit")
+    d.parts[0].set_text("Work")
+    d.parts[2].get_child_at_index(1).get_child().set_active(True)
+    d.emit("response", "save")
+    d.close()
+    yield ("wait", 600)
+    work = app.spaces.list[-1]
+    check("a new space: empty, in front, its own colour", w.space == work.id and not w.tabs and work.name == "Work"
+          and w.has_css_class("wash-1") and w.field.get_visible() and w.profile is not app.profile)
+    b = w.open_tab(page)
+    yield ("until", loaded(b, "article"), 15)
+    yield ("until", ask(b, "return [document.cookie, localStorage.who ?? '']"), 5)
+    check("it is signed out of the first", got == [["", ""]], str(got))
+    yield ("until", ask(b, "document.cookie = 'who=work; max-age=999'; return document.cookie"), 5)
+    yield ("wait", 300)
+    check("its history and bookmarks are its own", w.profile.history.entries("article") and not w.profile.bookmarks.items()
+          and app.history.entries("article"))
+    shot(w, "51-work")
+
+    # There and back.
+    yield ("until", ask(a, "window.kept = 7; return document.cookie"), 5)
+    check("the first is as it was, awake", got == ["who=home"] and a.view is not None and a.alive and a not in w.tabs, str(got))
+    key(w, Gdk.KEY_1, C | Gdk.ModifierType.ALT_MASK)
+    yield ("wait", 600)
+    check("Ctrl+Alt+1 goes back", w.space == "home" and w.tabs == [a] and w.active is a and w.profile is app.profile
+          and not w.has_css_class("wash-1") and w.stack.get_visible_child() is a.page)
+    yield ("until", ask(a, "return window.kept"), 5)
+    check("to the same page, not reloaded", got == [7], str(got))
+    key(w, Gdk.KEY_k, C | Gdk.ModifierType.ALT_MASK)
+    check("Ctrl+Alt+K goes on", w.space == work.id and w.active is b)
+    check("and stops at the last", not w.step_space(1) and w.space == work.id)
+
+    # A swipe, as the trackpad sends it.
+    class Pad:
+        def __init__(self, unit=Gdk.ScrollUnit.SURFACE):
+            self.get_unit = lambda: unit
+
+    col = w.column
+    col._swipe_begin()
+    down = [col._on_swipe(Pad(), 1, 9), col._on_swipe(Pad(), -70, 2)]
+    col._swipe_end()
+    check("up and down scrolls the tabs", down == [False, False] and w.space == work.id)
+    col._swipe_begin()
+    for _ in range(4):
+        col._on_swipe(Pad(), -10, 1)
+    held = col.sheet.shift
+    col._swipe_end()
+    yield ("until", lambda: abs(col.sheet.shift) < 1, 10)
+    check("a short swipe goes back", held > 10 and w.space == work.id and abs(col.sheet.shift) < 1, f"{held} {col.sheet.shift}")
+    col._swipe_begin()
+    for _ in range(12):
+        col._on_swipe(Pad(), -10, 1)
+    col._swipe_end()
+    yield ("until", lambda: abs(col.sheet.shift) < 1, 10)
+    check("a longer one brings the one before, once", w.space == "home" and abs(col.sheet.shift) < 1, str(col.sheet.shift))
+
+    # Tabs between spaces.
+    shared = app.spaces.add("Shared", "camera-photo", 2, "")
+    yield ("wait", 100)
+    c = w.open_tab(f"{BASE}/page2.html")
+    yield ("until", loaded(c, "page2"), 15)
+    view = c.view
+    w.move_to_space(c, shared)
+    check("moved with its page where the sign-ins are the same", c not in w.tabs and w.space_of(c) == shared.id
+          and c.view is view and w.active is a)
+    d2 = w.open_tab(f"{BASE}/page2.html?x")
+    yield ("until", loaded(d2, "?x"), 15)
+    w.move_to_space(d2, work)
+    new = w.parked[work.id][0][-1]
+    check("opened anew where they aren't", new is not d2 and new.url.endswith("?x") and new.profile is b.profile and d2.view is None)
+    popup = w.open_tab(f"{BASE}/page2.html?pop", after=b)
+    yield ("until", lambda: popup.view is not None, 10)
+    check("a tab from another space opens there, out of sight", w.space_of(popup) == work.id and popup.profile is b.profile
+          and w.active is a)
+    w.show_tab(popup)
+    check("going to it goes to its space", w.space == work.id and w.active is popup)
+    w.close_tab(popup)
+    w.go_space(home)
+    w.reopen_closed()
+    check("a closed tab comes back in its own space", w.space == work.id and w.active.url.endswith("?pop"))
+    w.go_space(home)
+    w.close_tab(c)
+    yield ("wait", 200)
+    check("a page out of sight can close itself", w.space_of(c) is None and c.view is None)
+
+    # What is written down.
+    app.save_session()
+    wd = parse_session(storage.read_json(storage.SESSION_FILE, None))[0]
+    rows = {p["space"]: [t["url"] for t in p["tabs"]] for p in wd["parked"]}
+    check("every row is in the session", wd["space"] == "home" and len(wd["tabs"]) == 1 and len(rows.get(work.id, [])) == 3, str(rows))
+    app._restore()
+    w2 = app.windows[-1]
+    yield ("wait", 800)
+    check("and comes back from it", w2 is not w and w2.space == "home" and len(w2.tabs) == 1
+          and len(w2.row_of(work)) == 3 and all(t.asleep and t.profile is b.profile for t in w2.row_of(work)))
+    w2.go_space(work)
+    yield ("until", lambda: w2.active.view is not None, 10)
+    check("asleep until its space is shown", w2.active.view is not None and sum(t.view is not None for t in w2.tabs) == 1)
+
+    # Its page, then deleting one.
+    w.present()
+    w.open_page("spaces")
+    p = w.active.native
+    yield ("wait", 400)
+    lines = [x for x in walk(p) if hasattr(x, "space") and x.has_css_class("plate-line")]
+    check("the page lists them", [x.space.name for x in lines] == ["Home", "Work", "Shared"] and any(
+        "Shares its sign-ins with Shared" in t for t in texts(p)), str(texts(p)))
+    shot(w, "52-spaces")
+    folder = b.profile._data
+    history = b.profile.history
+    app.delete_space(work)
+    yield ("wait", 800)
+    check("deleting one closes its tabs in every window", work not in app.spaces.list and b.view is None and w2.space != work.id
+          and not w2.row_of(work) and work.id not in w.parked)
+    check("and erases what was only its own", not history.entries("article") and folder.exists() and app.history.entries("article")
+          and app.bookmarks.items())
+    yield ("until", ask(a, "return document.cookie"), 5)
+    check("the first is untouched", got == ["who=home"], str(got))
+    w2.close()
+    yield ("wait", 500)
+
+    # No window is held by what the spaces keep.
+    ref = weakref.ref(w2)
+    del w2
+    for _ in range(20):
+        gc.collect()
+        yield ("wait", 100)
+        if ref() is None:
+            break
+    check("a closed window is freed", ref() is None)
+
+
 # -- passwords ---------------------------------------------------------------------
 
 def passwords_phase(app):
@@ -2940,10 +3101,10 @@ def passwords_phase(app):
     check("a file from another manager", len(rows()) == 4 and "1 new password, 1 already here" in w.toast_label.get_label(),
           w.toast_label.get_label())
     page.find.set_text("csv")
-    yield ("wait", 500)
+    yield ("until", lambda: len(rows()) == 1, 5)
     check("found by a word", [r.kept.host for r in rows()] == ["csv.example"], str([r.kept for r in rows()]))
     store.forget(rows()[0].kept)
-    yield ("wait", 500)
+    yield ("until", lambda: not rows(), 5)
     check("deleted", not rows() and len(store.rows) == 3)
 
     # Brave's, from a made-up profile.
@@ -3167,7 +3328,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

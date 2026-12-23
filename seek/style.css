@@ -341,3 +341,43 @@ button.switcher-card.on { background: @wash; border-color: @hairline; }
 .dark .preview-detail, .dark .players button.play-pause { color: @muted_dark; }
 .dark .players button:hover { background: @hover_dark; }
 .dark .address-bar button.keep, .dark .address-bar button.keep:hover { background: @ink_dark; color: @ground_dark; }
+
+/* -- spaces ------------------------------------------------------------------ */
+
+@define-color colour_1 rgb(66,133,245);
+@define-color colour_2 rgb(51,168,115);
+@define-color colour_3 rgb(245,158,51);
+@define-color colour_4 rgb(230,84,102);
+@define-color colour_5 rgb(158,102,230);
+.spaces { padding: 4px 8px 0 8px; }
+.spaces button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 8px; color: @muted; opacity: 0.75; }
+.spaces button:hover { background: @hover; opacity: 1; }
+.spaces button.current { background: @wash; color: @ink; opacity: 1; }
+.spaces button image { -gtk-icon-size: 14px; }
+.dark .spaces button { color: @muted_dark; }
+.dark .spaces button:hover { background: @hover_dark; }
+.dark .spaces button.current { background: @wash_dark; color: @ink_dark; }
+.space-edit flowboxchild { padding: 0; }
+.space-edit button { min-width: 30px; min-height: 30px; padding: 0; }
+button.swatch { min-width: 20px; min-height: 20px; border-radius: 99px; background: @faint; border: 2px solid transparent; box-shadow: none; }
+button.swatch:checked { border-color: currentColor; }
+.spaces button.colour-1, .dark .spaces button.colour-1, image.space-icon.colour-1 { color: @colour_1; }
+button.swatch.colour-1 { background: @colour_1; }
+window.seek-window.wash-1, window.seek-window.wash-1 .column { background: mix(@frame, @colour_1, 0.07); }
+window.seek-window.dark.wash-1, window.seek-window.dark.wash-1 .column { background: mix(@frame_dark, @colour_1, 0.11); }
+.spaces button.colour-2, .dark .spaces button.colour-2, image.space-icon.colour-2 { color: @colour_2; }
+button.swatch.colour-2 { background: @colour_2; }
+window.seek-window.wash-2, window.seek-window.wash-2 .column { background: mix(@frame, @colour_2, 0.07); }
+window.seek-window.dark.wash-2, window.seek-window.dark.wash-2 .column { background: mix(@frame_dark, @colour_2, 0.11); }
+.spaces button.colour-3, .dark .spaces button.colour-3, image.space-icon.colour-3 { color: @colour_3; }
+button.swatch.colour-3 { background: @colour_3; }
+window.seek-window.wash-3, window.seek-window.wash-3 .column { background: mix(@frame, @colour_3, 0.07); }
+window.seek-window.dark.wash-3, window.seek-window.dark.wash-3 .column { background: mix(@frame_dark, @colour_3, 0.11); }
+.spaces button.colour-4, .dark .spaces button.colour-4, image.space-icon.colour-4 { color: @colour_4; }
+button.swatch.colour-4 { background: @colour_4; }
+window.seek-window.wash-4, window.seek-window.wash-4 .column { background: mix(@frame, @colour_4, 0.07); }
+window.seek-window.dark.wash-4, window.seek-window.dark.wash-4 .column { background: mix(@frame_dark, @colour_4, 0.11); }
+.spaces button.colour-5, .dark .spaces button.colour-5, image.space-icon.colour-5 { color: @colour_5; }
+button.swatch.colour-5 { background: @colour_5; }
+window.seek-window.wash-5, window.seek-window.wash-5 .column { background: mix(@frame, @colour_5, 0.07); }
+window.seek-window.dark.wash-5, window.seek-window.dark.wash-5 .column { background: mix(@frame_dark, @colour_5, 0.11); }

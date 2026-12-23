@@ -18,6 +18,12 @@ from seek.tab import Tab  # noqa: E402
 
 
 class _Win:
+    profile = None
+    space = None
+
+    def all_tabs(self):
+        return self.tabs
+
     def __init__(self):
         self.tabs = []
         self.peek_panel = SimpleNamespace(tab=None)

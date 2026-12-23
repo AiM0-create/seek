@@ -30,7 +30,7 @@ def path_of(tab):
 def save(tab, then):
     """Picture the tab's page, then go on with then(), whatever came of it."""
     view = tab.view
-    if tab.window.profile.private or view.get_width() <= 0:
+    if tab.profile.private or view.get_width() <= 0:
         then()
         return
 

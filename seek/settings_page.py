@@ -152,7 +152,7 @@ def _folder(page):
 
 def _clear_history(page):
     plate.ask(page.window, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.",
-              "Clear", page.app.clear_history)
+              "Clear", lambda: page.app.clear_history(page.tab.profile))
 
 
 def _update_lists(page):
@@ -207,6 +207,11 @@ SECTIONS = [
             Row("Put unused tabs to sleep after", "A sleeping tab gives its memory back and opens where you left it. "
                 "Tabs playing sound, in a call or with something typed in them stay awake",
                 stepper("sleep_after_minutes", SLEEP, minutes), "suspend discard ram idle background minutes"),
+        ]),
+        ("Spaces", [
+            Row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways "
+                "over the tabs, or Ctrl+Alt+1 to 9", button("Open", lambda page: page.window.open_page("spaces")),
+                "profiles workspaces accounts containers work personal"),
         ]),
         ("Tidying up", [
             Row("Close tabs left alone for", "Pinned tabs, tabs playing sound and tabs with something typed in them stay",

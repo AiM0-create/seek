@@ -2,6 +2,11 @@
 
 ## Next
 
+- **Spaces:** rows of tabs that take turns in the column, each with its own name, icon and colour. A space has sign-ins,
+  history and bookmarks of its own, or shares another's. Swipe sideways over the tabs, press `Ctrl+Alt+1` to `9`, or
+  click its icon at the column's foot. Tabs in the other spaces stay as they were, still playing. Drop a tab on an icon to
+  move it. Settings and passwords are the same in every space.
+- **https first** no longer misses an address you go to while another page is still loading. It opened over http before.
 - **Dark pages for sites that have none** (Settings, Appearance; off at first). While Seek is dark, light pages are
   darkened in their own colours and pictures are left alone. `Ctrl+Shift+L`, or the site's card, switches one site.
   Frames inside a page from other sites keep their own colours.

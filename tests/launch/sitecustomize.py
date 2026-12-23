@@ -75,8 +75,8 @@ if os.environ.get("SEEK_LAUNCH_PROBE") == "1":
         cls = module.SeekApp
         orig = cls._window
 
-        def _window(self, private=False):
-            w = orig(self, private)
+        def _window(self, *a, **k):
+            w = orig(self, *a, **k)
             if not getattr(self, "_probe_on", False):
                 self._probe_on = True
 

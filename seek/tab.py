@@ -44,6 +44,7 @@ class Tab:
 
     def __init__(self, window, url="", title="", pinned=False, state=None, home=None):
         self._window = weakref.ref(window)
+        self.profile = window.profile  # its sign-ins, for good: the window may show another space
         self.url = url
         self.title = title
         self.pinned = pinned
@@ -53,6 +54,7 @@ class Tab:
         self.view = None
         self.native = None  # one of Seek's own pages, in place of a view
         self.upgraded = None  # the http address being tried over https
+        self._leaving = None  # the page still on its way as https was asked for: it may yet arrive
         self._posting = False  # a form is on its way: not to be asked for again
         self.favicon = None  # Gdk.Paintable | None
         self.last_active = time.time()
@@ -104,7 +106,7 @@ class Tab:
         if getattr(w, "closing", False):
             return False  # its window is going: nothing new for its tabs
         peek = getattr(w, "peek_panel", None)
-        return self in w.tabs or (peek is not None and peek.tab is self)
+        return self in w.all_tabs() or (peek is not None and peek.tab is self)
 
     @property
     def shares_process(self):
@@ -139,7 +141,7 @@ class Tab:
         if related is not None:
             props["related_view"] = related  # inherits the session
         else:
-            props["network_session"] = w.profile.session
+            props["network_session"] = self.profile.session
             props["web_context"] = web_context()
         view = WebKit.WebView(**props)
         view.set_vexpand(True)
@@ -204,7 +206,12 @@ class Tab:
         def start():
             if self.view is None:
                 self.make_view(url_for_shield=url)
-            self.view.load_uri(url)
+            self._posting = False
+            # Before it is asked for: as the load starts, WebKit may still
+            # name the page this one takes over from.
+            self._leaving = (self.view.get_uri() or "about:blank") if self.view.is_loading() else None
+            if not self._other_way(self.view, url):
+                self.view.load_uri(url)
 
         self._queue(start)
 
@@ -423,8 +430,8 @@ class Tab:
         if not title and self.title and v.is_loading():
             return  # a new page is on its way: the old name until it has one
         self.title = title
-        if self.title and not self.window.profile.private:
-            self.window.app.history.set_title(self.url, self.title)
+        if self.title and not self.profile.private:
+            self.profile.history.set_title(self.url, self.title)
         self.window.tab_changed(self)
 
     def _on_sound(self, v, _):
@@ -448,19 +455,12 @@ class Tab:
 
     def _on_load_changed(self, v, event):
         if event == WebKit.LoadEvent.STARTED:
-            # A site you've turned blocking off for needs the other content
-            # manager, which is fixed when a view is made: so, a new view.
-            uri = v.get_uri() or ""
-            want = self.window.app.content.for_host(host_of(uri))
-            if uri.startswith("http") and v.get_user_content_manager() is not want and not self.floating:
-                v.stop_loading()
-                GLib.idle_add(self._rebuild_later, v, uri)
-                return
-            if self._try_https(v, uri):
+            if self._other_way(v, v.get_uri() or ""):
                 return
         if event == WebKit.LoadEvent.COMMITTED:
             self.reading = False
-            self.upgraded = None
+            if self._leaving is None or v.get_uri() != self._leaving:
+                self.upgraded = self._leaving = None
             self._posting = False
             self.apply_zoom(v)
             self.window.app.dusk.page_came(self)
@@ -474,13 +474,24 @@ class Tab:
             if self.title != (v.get_title() or ""):
                 self.title = v.get_title() or ""
                 self.window.tab_changed(self)
-            if not self.window.profile.private:
-                self.window.app.history.visit(v.get_uri(), v.get_title() or "")
+            if not self.profile.private:
+                self.profile.history.visit(v.get_uri(), v.get_title() or "")
             if self.scroll:
                 x, y = self.scroll
                 self.scroll = None
                 self.run(f"__seek.scrollTo({x},{y})")
             self.window.app.save_soon()
+
+    def _other_way(self, v, uri):
+        """Whether `uri` is to be loaded in a new view, or over https, instead."""
+        # A site you've turned blocking off for needs the other content
+        # manager, which is fixed when a view is made: so, a new view.
+        want = self.window.app.content.for_host(host_of(uri))
+        if uri.startswith("http") and v.get_user_content_manager() is not want and not self.floating:
+            v.stop_loading()
+            GLib.idle_add(self._rebuild_later, v, uri)
+            return True
+        return self._try_https(v, uri)
 
     def apply_zoom(self, view=None):
         """The zoom remembered for the site the page is on (zoom.json)."""
@@ -488,7 +499,7 @@ class Tab:
         w = self.window
         if view is None or w is None:
             return
-        z = w.profile.zoom.get(host_of(view.get_uri() or self.url))
+        z = self.profile.zoom.get(host_of(view.get_uri() or self.url))
         if abs(view.get_zoom_level() - z) > 1e-3:
             view.set_zoom_level(z)
 
@@ -502,7 +513,7 @@ class Tab:
         except ValueError:
             return False
         if (parts.scheme != "http" or not w.app.settings["https_first"] or self._posting or port not in (None, 80)
-                or is_local(parts.hostname) or parts.hostname in w.profile.http_only):
+                or is_local(parts.hostname) or parts.hostname in self.profile.http_only):
             return False
         self.upgraded = uri
         v.stop_loading()
@@ -511,7 +522,7 @@ class Tab:
         def go():
             if self.view is v and self.upgraded == uri:
                 v.load_uri(secure)
-                GLib.timeout_add_seconds(HTTPS_WAIT_S, lambda: self._plain_http(v, uri) and False)
+                GLib.timeout_add_seconds(HTTPS_WAIT_S, lambda: v.is_loading() and self._plain_http(v, uri) and False)
             return False
 
         GLib.idle_add(go)
@@ -522,7 +533,7 @@ class Tab:
         if self.view is not v or self.upgraded != uri:
             return False
         self.upgraded = None
-        self.window.profile.http_only.add(urlparse(uri).hostname)
+        self.profile.http_only.add(urlparse(uri).hostname)
         v.load_uri(uri)
         return True
 
@@ -570,7 +581,7 @@ class Tab:
         # WebKit sends no load-failed after a TLS error, so the slot ends here.
         self.release()
         if answer == "go":
-            self.window.profile.session.allow_tls_certificate_for_host(cert, host)
+            self.profile.session.allow_tls_certificate_for_host(cert, host)
             if self.view is v:
                 v.load_uri(failing_uri)
 

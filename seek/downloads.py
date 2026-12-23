@@ -29,10 +29,11 @@ def size_text(n):
 
 
 class Item:
-    def __init__(self, url, name="", path="", state=UNDERWAY, size=0, when=None, private=False):
+    def __init__(self, url, name="", path="", state=UNDERWAY, size=0, when=None, private=False, profile=""):
         self.url, self.name, self.path = url, name, path
         self.state, self.size, self.when = state, size, when or time.time()
         self.private = private  # never written down
+        self.profile = profile  # whose sign-ins it was fetched with (spaces.py)
         self.why = ""
         self.total = 0  # 0 while the server hasn't said
         self.last_bytes = time.monotonic()
@@ -59,7 +60,7 @@ class Item:
         return size_text(self.size)
 
     def record(self):
-        return {k: getattr(self, k) for k in ("url", "name", "path", "state", "size", "when")}
+        return {k: getattr(self, k) for k in ("url", "name", "path", "state", "size", "when", "profile")}
 
 
 def parse(stored):
@@ -74,7 +75,8 @@ def parse(stored):
                         # Under way when Seek went: it went with it.
                         state if state in (DONE, FAILED, STOPPED) else STOPPED,
                         size if isinstance(size, (int, float)) else 0,
-                        when if isinstance(when, (int, float)) else 1))
+                        when if isinstance(when, (int, float)) else 1,
+                        profile=r["profile"] if isinstance(r.get("profile"), str) else ""))
     return out[:KEEP]
 
 
@@ -97,10 +99,10 @@ class Downloads:
             return Path(chosen)
         return Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or Path.home() / "Downloads")
 
-    def start(self, download, private=False):
+    def start(self, download, profile):
         """A download WebKit has just begun."""
         request = download.get_request()
-        item = Item(request.get_uri() if request else "", private=private)
+        item = Item(request.get_uri() if request else "", private=profile.private, profile=profile.key)
         item.download = download
 
         def destination(dl, suggested):
@@ -163,7 +165,7 @@ class Downloads:
 
     def retry(self, item):
         """From the beginning, in its place in the list."""
-        profile = self.app.private_profile if item.private else self.app.profile
+        profile = self.app.private_profile if item.private else self.app.profile_named(item.profile)
         if profile is None or not item.url:
             return
         self.items.remove(item)

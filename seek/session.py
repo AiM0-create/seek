@@ -67,14 +67,18 @@ def _splits(value, places):
     return out
 
 
-def parse_window(wd):
+def parse_window(wd, inner=False):
     """One window record with every key present, or None if it has no tabs."""
     if not isinstance(wd, dict):
         return None
     every = list(map(parse_tab, wd["tabs"])) if isinstance(wd.get("tabs"), list) else []
     tabs = [t for t in every if t is not None]
+    # The rows of the window's other spaces: tabs, which was in front, splits.
+    parked = [] if inner else [
+        r for r in (parse_window(p, inner=True) for p in (wd["parked"] if isinstance(wd.get("parked"), list) else []))
+        if r is not None and r["tabs"]]
     kept = [i for i, t in enumerate(every) if t is not None]
-    if not tabs:
+    if not tabs and not parked:
         return None
     active = wd.get("active", 0)
     if not isinstance(active, int) or isinstance(active, bool):
@@ -90,6 +94,8 @@ def parse_window(wd):
         "size": _size(wd.get("size")),
         "folded": folded,
         "splits": _splits(wd.get("splits"), {was: now for now, was in enumerate(kept)}),
+        "space": _text(wd.get("space")),
+        "parked": parked,
     }
 
 
@@ -100,7 +106,12 @@ def parse_session(data):
     return [w for w in map(parse_window, data["windows"]) if w is not None]
 
 
-def window_record(tabs, active, folded, size, splits=()):
+def row_record(space, tabs, active, splits=()):
+    """One space's row in a window, out of sight."""
+    return {"space": space, "tabs": tabs, "active": active, "splits": [list(s) for s in splits]}
+
+
+def window_record(tabs, active, folded, size, splits=(), space="", parked=()):
     """What save_session writes for one window."""
     return {
         "tabs": tabs,
@@ -109,6 +120,8 @@ def window_record(tabs, active, folded, size, splits=()):
         "size": list(size),
         "folded": bool(folded),
         "splits": [list(s) for s in splits],
+        "space": space,
+        "parked": list(parked),
     }
 
 

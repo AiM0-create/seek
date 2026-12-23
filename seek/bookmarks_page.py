@@ -19,12 +19,13 @@ class BookmarksPage(Listed):
     def __init__(self, tab):
         ends = (plate.pill("New Folder", self._new_folder), plate.pill("Import…", lambda: choose_file(self)),
                 plate.pill("Export…", self._export))
+        self.marks = tab.profile.bookmarks
         super().__init__(tab, "Bookmarks", "Search your bookmarks", *ends)
-        self.app.bookmarks.watchers.append(self._changed)
+        self.marks.watchers.append(self._changed)
 
     def gone(self):
-        if self._changed in self.app.bookmarks.watchers:
-            self.app.bookmarks.watchers.remove(self._changed)
+        if self._changed in self.marks.watchers:
+            self.marks.watchers.remove(self._changed)
         super().gone()
 
     def _changed(self):
@@ -33,7 +34,7 @@ class BookmarksPage(Listed):
 
     def fill(self):
         at = self.scroller.get_vadjustment().get_value()
-        marks = self.app.bookmarks
+        marks = self.marks
         words = self.find.get_text().lower().split()
         self.empty()
         left = LISTED
@@ -76,7 +77,7 @@ class BookmarksPage(Listed):
         row.node = n
         row.append(open_it)
         row.append(self._edit(n))
-        x = plate.door("window-close-symbolic", "Delete", lambda: self.app.bookmarks.remove(n))
+        x = plate.door("window-close-symbolic", "Delete", lambda: self.marks.remove(n))
         x.set_margin_end(8)
         row.append(x)
         return row
@@ -92,7 +93,7 @@ class BookmarksPage(Listed):
         return b
 
     def _fill_edit(self, pop, node):
-        marks = self.app.bookmarks
+        marks = self.marks
         box = plate.vbox("plate-edit", 8)
         title = Gtk.Entry(text=node["title"], placeholder_text="Name", width_chars=34)
         box.append(title)
@@ -129,20 +130,20 @@ class BookmarksPage(Listed):
         pop.set_child(box)
 
     def _new_folder(self):
-        names = {n["title"] for n in self.app.bookmarks.tree if is_folder(n)}
+        names = {n["title"] for n in self.marks.tree if is_folder(n)}
         name = HOME if HOME not in names else "New Folder"
-        self.app.bookmarks.add_folder(name)
+        self.marks.add_folder(name)
 
     def _delete_folder(self, f):
-        n = sum(1 for x, *_ in self.app.bookmarks.walk(f["children"]) if not is_folder(x))
+        n = sum(1 for x, *_ in self.marks.walk(f["children"]) if not is_folder(x))
         if not n:
-            self.app.bookmarks.remove(f)
+            self.marks.remove(f)
             return
         plate.ask(self.window, f"Delete “{f['title']}”?", f"The {n} bookmark{'s' if n > 1 else ''} in it go too. "
-                  "This can't be undone.", "Delete", lambda: self.app.bookmarks.remove(f))
+                  "This can't be undone.", "Delete", lambda: self.marks.remove(f))
 
     def _export(self):
-        text = self.app.bookmarks.to_html()
+        text = self.marks.to_html()
 
         def chosen(d, res):
             try:
@@ -158,14 +159,14 @@ class BookmarksPage(Listed):
         Gtk.FileDialog(title="Export bookmarks", initial_name="bookmarks.html").save(self.window, None, chosen)
 
 
-def bring_html(app, text):
+def bring_html(marks, text):
     """-> (new, already here)."""
-    return app.bookmarks.merge(from_html(text), "file")
+    return marks.merge(from_html(text), "file")
 
 
 def choose_file(page, done=None):
     """Bookmarks from an HTML file, as every browser exports them."""
-    window, app = page.window, page.app
+    window = page.window
 
     def chosen(d, res):
         try:
@@ -177,7 +178,7 @@ def choose_file(page, done=None):
             _ok, data, _tag = file.load_contents(None)
         except GLib.Error:
             return
-        new, had = bring_html(app, bytes(data).decode("utf-8", "replace"))
+        new, had = bring_html(page.tab.profile.bookmarks, bytes(data).decode("utf-8", "replace"))
         said = result(new, had, "bookmark")
         window.toast(said if new or had else "There are no bookmarks in that file")
         if done:

@@ -20,7 +20,8 @@ class LittleWindow(BrowserWindow):
     little = True
 
     def __init__(self, app, url):
-        super().__init__(app, app.profile)
+        mains = app.main_windows()  # signed in as the space last used
+        super().__init__(app, mains[-1].profile if mains else app.profile_named(app.spaces.list[0].profile))
         self.add_css_class("little")
         self.set_size_request(*LEAST)
         size = app.settings["little_size"]
@@ -72,6 +73,10 @@ class LittleWindow(BrowserWindow):
 
     def toggle_pin(self, _tab):
         self.toast("Keep the page first: pins live in the main window")
+
+    def drop_space(self, space):
+        if self.app.spaces.using(self.profile.key) == [space]:
+            self.close()
 
     def _emptied(self):
         GLib.idle_add(lambda: self.close() and False)

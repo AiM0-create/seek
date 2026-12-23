@@ -13,7 +13,9 @@ gi.require_version("JavaScriptCore", "6.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
-from . import address, storage  # noqa: E402
+from . import address, bookmarks, spaces, storage  # noqa: E402
+from .bookmarks import Bookmarks  # noqa: E402
+from .history import History  # noqa: E402
 from .address import is_local  # noqa: E402, F401
 from .names import ascii_of, display  # noqa: E402
 
@@ -178,14 +180,41 @@ class Profile:
     first time something asks for it: making it starts WebKit's networking,
     which a window need not wait for to be shown."""
 
-    def __init__(self, app, private=False):
+    def __init__(self, app, private=False, key=""):
         self.app = app
         self.private = private
+        self.key = key  # spaces.py; "" is the first
+        self._data, self._cache = spaces.folders(key)
+        if key:
+            self._data.mkdir(parents=True, exist_ok=True)
+        self._history = self._bookmarks = None
         self._session = None
         self.permissions = SitePermissions()
         self.http_only = set()  # hosts found to have no https, until Seek quits
         # A private window's zooms go with it; the others' are kept in zoom.json.
-        self.zoom = storage.ZoomStore(None if private else storage.ZOOM_FILE)
+        self.zoom = storage.ZoomStore(None if private else self._data / storage.ZOOM_FILE.name)
+
+    @property
+    def history(self):
+        """What this profile visited; a private window suggests from the first's."""
+        if self._history is None:
+            first = self.app.profile
+            self._history = first.history if self.private else History(self._data / storage.HISTORY_DB.name)
+        return self._history
+
+    @property
+    def bookmarks(self):
+        if self._bookmarks is None:
+            first = self.app.profile
+            self._bookmarks = first.bookmarks if self.private else Bookmarks(self._data / bookmarks.FILE.name)
+        return self._bookmarks
+
+    def erase(self):
+        """Empty it, now. Its folder goes the next time Seek starts."""
+        self.history.clear()
+        self.bookmarks.tree = []
+        self.bookmarks.changed()
+        self.session.get_website_data_manager().clear(WebKit.WebsiteDataTypes.ALL, 0, None, None)
 
     @property
     def session(self):
@@ -202,14 +231,14 @@ class Profile:
         if self.private:
             session = WebKit.NetworkSession.new_ephemeral()
         else:
-            session = WebKit.NetworkSession.new(str(storage.DATA / "web"), str(storage.CACHE / "web"))
+            session = WebKit.NetworkSession.new(str(self._data / "web"), str(self._cache / "web"))
             session.get_cookie_manager().set_persistent_storage(
-                str(storage.DATA / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE
+                str(self._data / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE
             )
         session.set_itp_enabled(True)  # Intelligent Tracking Prevention
         session.get_website_data_manager().set_favicons_enabled(True)
         self._apply_cookies(session)
-        session.connect("download-started", lambda _s, download: app.downloads.start(download, self.private))
+        session.connect("download-started", lambda _s, download: app.downloads.start(download, self))
         return session
 
     def _apply_cookies(self, session):

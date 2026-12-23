@@ -21,6 +21,7 @@ NAMES = {
     "downloads": ("Downloads", "folder-download-symbolic"),
     "bookmarks": ("Bookmarks", "user-bookmarks-symbolic"),
     "passwords": ("Passwords", "dialog-password-symbolic"),
+    "spaces": ("Spaces", "view-grid-symbolic"),
     "import": ("Bring Things Over", "document-send-symbolic"),
     "closed": ("Closed Tabs", "user-trash-symbolic"),
     "welcome": ("Welcome", "starred-symbolic"),
@@ -58,6 +59,9 @@ def make(tab):
     if kind == "passwords":
         from .passwords_page import PasswordsPage
         return PasswordsPage(tab)
+    if kind == "spaces":
+        from .spaces_page import SpacesPage
+        return SpacesPage(tab)
     if kind == "import":
         from .import_page import ImportPage
         return ImportPage(tab)
@@ -136,7 +140,7 @@ class HistoryPage(Listed):
 
     def clear(self, since):
         def go():
-            self.app.history.clear(since() if since else None)
+            self.tab.profile.history.clear(since() if since else None)
             self.fill()
 
         if since is None:
@@ -149,7 +153,7 @@ class HistoryPage(Listed):
         text = self.find.get_text().strip()
         if text != self._typed:
             self._typed, self.limit = text, AT_ONCE
-        entries = self.app.history.entries(text, self.limit + 1)
+        entries = self.tab.profile.history.entries(text, self.limit + 1)
         self.empty()
         if not entries:
             self.nothing("Nothing matches" if text else "Pages you visit are listed here")
@@ -175,13 +179,13 @@ class HistoryPage(Listed):
         self.fill()
 
     def forget(self, urls):
-        self.app.history.delete(list(urls))
+        self.tab.profile.history.delete(list(urls))
         self.fill()
 
     def _icons(self):
         """The site icons kept on this computer. Nothing is fetched."""
         try:
-            return self.window.profile.session.get_website_data_manager().get_favicon_database()
+            return self.tab.profile.session.get_website_data_manager().get_favicon_database()
         except (AttributeError, GLib.Error):
             return None
 
@@ -205,7 +209,7 @@ class HistoryPage(Listed):
         row.append(open_it)
 
         def remove():
-            self.app.history.delete([url])
+            self.tab.profile.history.delete([url])
             urls.remove(url)
             if urls:
                 row.get_parent().remove(row)
@@ -298,7 +302,7 @@ class DownloadsPage(Listed):
             return
         words = self.find.get_text().lower().split()
         items = [i for i in self.app.downloads.items if all(w in f"{i.name} {i.url}".lower() for w in words)]
-        if self.window.profile.private is False:
+        if self.tab.profile.private is False:
             items = [i for i in items if not i.private]
         shown = [(i, i.state) for i in items]
         if shown != self._shown:

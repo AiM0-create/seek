@@ -151,7 +151,7 @@ class Field(Gtk.Box):
     def _offered_site(self):
         if self.mode == "tabs" or self.site is not None:
             return None
-        return address.site_for(self._typed(), self.window.app.history.visits)
+        return address.site_for(self._typed(), self.window.profile.history.visits)
 
     def _enter(self):
         # Fade and scale in; a re-open while shown never comes through here.
@@ -270,7 +270,7 @@ class Field(Gtk.Box):
     def _tabs(self, words):
         """Open tabs, in every window, the last used first."""
         w = self.window
-        found = [t for x in w.app.windows if x.profile.private == w.profile.private for t in x.tabs if t is not w.active
+        found = [t for x in w.app.windows if x.profile.private == w.profile.private for t in x.all_tabs() if t is not w.active
                  and all(word in f"{t.title} {t.url}".lower() for word in words)]
         found.sort(key=lambda t: t.last_active, reverse=True)
         return [("tab", t.display_title, "Switch to tab", t) for t in found]
@@ -283,11 +283,14 @@ class Field(Gtk.Box):
             ("Settings", lambda: w.open_page("settings")), ("History", lambda: w.open_page("history")),
             ("Downloads", lambda: w.open_page("downloads")), ("Bookmarks", lambda: w.open_page("bookmarks")),
             ("Passwords", lambda: w.open_page("passwords")),
+            ("Spaces", lambda: w.open_page("spaces")), ("New Space", w.new_space),
             ("Bring Things Over", lambda: w.open_page("import")), ("New Window", lambda: w.app.new_window()),
             ("New Private Window", lambda: w.app.new_window(private=True)),
             ("Closed Tabs", lambda: w.open_page("closed")), ("Keyboard Shortcuts", w.show_shortcuts),
         ] + [(f"Settings › {name}", lambda i=i: w.open_page("settings").native.go(i))
-             for i, (name, _icon, _groups) in enumerate(SECTIONS)]
+             for i, (name, _icon, _groups) in enumerate(SECTIONS)] + [
+            (f"Space › {s.name}", lambda s=s: w.go_space(s)) for s in w.app.spaces.list
+            if w.space is not None and s.id != w.space]
         exact = [("command", n, "", fn) for n, fn in named if n.lower() == typed]
         near = [("command", n, "", fn) for n, fn in named if len(typed) > 1 and n.lower() != typed and all(
             any(part.startswith(word) for part in n.lower().split()) for word in typed.split())]
@@ -311,7 +314,7 @@ class Field(Gtk.Box):
         elif self.site is not None:
             rows = [("search", f"Search {self.site.name} for “{typed}”", "", self.site.url(typed))] if q else []
             rows += [("history", words, self.site.name, self.site.url(words))
-                     for words in app.history.searches(self.site, typed, 3 if q else 5) if words != typed]
+                     for words in self.window.profile.history.searches(self.site, typed, 3 if q else 5) if words != typed]
         elif q:
             rows = self._places(text, typed, q, complete)
         else:
@@ -331,7 +334,7 @@ class Field(Gtk.Box):
     def _places(self, text, typed, q, complete):
         app = self.window.app
         url, is_search = address_for(text, app.settings)
-        hist = app.history.search(text)
+        hist = self.window.profile.history.search(text)
         # Finish the address from history, as it is typed.
         if complete and hist and " " not in text and "://" not in text:
             whole = bare(hist[0][0]).rstrip("/")
@@ -354,7 +357,7 @@ class Field(Gtk.Box):
         else:
             top = [("go", bare(url), "", url)]
         places, seen = [], {bare(url).rstrip("/")}
-        found = [("bookmark", u, t) for u, t in app.bookmarks.search(text, 3)] + [("history", u, t) for u, t in hist]
+        found = [("bookmark", u, t) for u, t in self.window.profile.bookmarks.search(text, 3)] + [("history", u, t) for u, t in hist]
         for kind, u, t in found:
             if bare(u).rstrip("/") not in seen and len(places) < PLACES:
                 seen.add(bare(u).rstrip("/"))
@@ -368,7 +371,7 @@ class Field(Gtk.Box):
         """The bookmarks folder named Home, as tiles, under an empty field."""
         while (child := self.home.get_first_child()) is not None:
             self.home.remove(child)
-        sites = self.window.app.bookmarks.home() if on else []
+        sites = self.window.profile.bookmarks.home() if on else []
         for i, n in enumerate(sites):
             box = Gtk.Box(spacing=8)
             letter = Gtk.Label(label=pin_letter(n["url"], n["title"]) or "·", valign=Gtk.Align.CENTER)
@@ -405,7 +408,7 @@ class Field(Gtk.Box):
             if beside is not None and w.join(beside, target):
                 return
             target.window.present()
-            target.window.select(target)
+            target.window.show_tab(target)
             return
         if kind == "command":
             target()
@@ -422,4 +425,4 @@ class Field(Gtk.Box):
             tab.load(target)
             w.select(tab)
         if not w.profile.private and kind == "go":
-            w.app.history.visit(target, "", typed=True)
+            w.profile.history.visit(target, "", typed=True)

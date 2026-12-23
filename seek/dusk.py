@@ -86,7 +86,7 @@ class Dusk:
         tab.darkened = msg.get("on") is True
         if msg.get("known") is True:
             tab.dark_itself = msg.get("dark") is True
-            if not tab.window.profile.private:
+            if not tab.profile.private:
                 self.seen[host] = tab.dark_itself
 
     def choose(self, tab, darkened):
@@ -95,7 +95,7 @@ class Dusk:
         host = site(tab.url)
         if not host:
             return
-        if tab.window.profile.private:
+        if tab.profile.private:
             tab.dusk_choice = darkened
             self._apply(tab)
             return

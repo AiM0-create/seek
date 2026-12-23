@@ -331,7 +331,7 @@ class Passwords:
 
     def _took(self, tab, host, scheme, user, password):
         s = self.app.settings
-        if not s["save_passwords"] or tab.window.profile.private or host in s["passwords_never"]:
+        if not s["save_passwords"] or tab.profile.private or host in s["passwords_never"]:
             return
 
         def known(rows):

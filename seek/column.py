@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gsk, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
@@ -29,6 +29,9 @@ INSET = 10        # rows and highlight, from the column's sides
 PIN = 30          # a pinned tab's square
 MIN_W, MAX_W = 176, 440
 GRIP = 6          # the width handle
+SWIPE = 50        # sideways, brings the next space
+SWIPE_SLACK = 8   # before a gesture is taken for one or the other
+SLIDE = 0.35      # how much of the column's width a space's row comes from
 
 _ORDER_START = ("close", "minimize", "maximize")
 _ORDER_END = ("minimize", "maximize", "close")
@@ -107,6 +110,24 @@ class _Slot(Gtk.Widget):
             self.child.allocate(width, max(h, ROW_H), -1, None)
 
 
+class Sheet(ScaleBin):
+    """The tabs, moved sideways by `shift` as one space gives way to another."""
+
+    __gtype_name__ = "SeekSheet"
+    shift = GObject.Property(type=float, default=0.0, minimum=-4000.0, maximum=4000.0)
+
+    def __init__(self, child):
+        super().__init__(child)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self.connect("notify::shift", lambda *_: self.queue_allocate())
+
+    def do_size_allocate(self, width, height, baseline):
+        child = self.get_child()
+        if child is not None:
+            move = Gsk.Transform.new().translate(_point(self.shift, 0)) if abs(self.shift) > 0.01 else None
+            child.allocate(width, height, baseline, move)
+
+
 class Column(Gtk.Box):
     __gtype_name__ = "SeekColumn"
 
@@ -129,6 +150,12 @@ class Column(Gtk.Box):
         # The pointer is on this tab's pin (None: it left).
         "pin-hover": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # The player's button, for a tab playing out of sight.
+        # The buttons of the spaces, a swipe or a wheel's notch over them.
+        "space": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "space-step": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
+        "space-menu": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+        "space-new": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "tab-to-space": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
         "play-pause": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
     }
 
@@ -202,7 +229,9 @@ class Column(Gtk.Box):
         lists.add_overlay(self.rows)
         lists.set_measure_overlay(self.rows, True)
         self.scroller.set_child(lists)
-        body.append(self.scroller)
+        self.sheet = Sheet(self.scroller)
+        self.sheet.set_vexpand(True)
+        body.append(self.sheet)
         self._new_slot = _Slot(self._make_new_row())
         self.rows.append(self._new_slot)
 
@@ -210,6 +239,23 @@ class Column(Gtk.Box):
         self.players = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
         self.players.add_css_class("players")
         body.append(self.players)
+
+        # -- the spaces, once there are two
+        self.dots = Gtk.Box(spacing=2, visible=False)
+        self.dots.add_css_class("spaces")
+        wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL |
+                                          Gtk.EventControllerScrollFlags.DISCRETE)
+        wheel.connect("scroll", lambda _c, _dx, dy: (self.emit("space-step", 1 if dy > 0 else -1), True)[1])
+        self.dots.add_controller(wheel)
+        body.append(self.dots)
+        self.spaces, self.space = [], None
+        swipe = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
+        swipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # before the list scrolls
+        swipe.connect("scroll-begin", lambda _c: self._swipe_begin())
+        swipe.connect("scroll", self._on_swipe)
+        swipe.connect("scroll-end", lambda _c: self._swipe_end())
+        self.add_controller(swipe)
+        self._swiped = None
 
         # -- foot: the site, then the menu
         foot = Gtk.Box(spacing=2)
@@ -396,6 +442,9 @@ class Column(Gtk.Box):
         self._slots = {}
         for child in list(_children(self.rows)):
             if child is not self._new_slot:
+                # Stopped first: ended by the removal itself, a row on its way
+                # out would be removed a second time from inside it.
+                motion.cancel(child, "room")
                 self.rows.remove(child)
         for tab in shown:
             slot = self._make_slot(tab)
@@ -720,6 +769,96 @@ class Column(Gtk.Box):
             self.players.append(row)
         self.players.set_visible(bool(tabs))
 
+    # -- the spaces ------------------------------------------------------------
+
+    def set_spaces(self, spaces, current):
+        self.spaces, self.space = list(spaces), current
+        while (child := self.dots.get_first_child()) is not None:
+            self.dots.remove(child)
+        for i, s in enumerate(self.spaces):
+            b = Gtk.Button.new_from_icon_name(s.icon + "-symbolic")
+            b.set_tooltip_text(s.name + (f" (Ctrl+Alt+{i + 1})" if i < 9 else ""))
+            b.add_css_class("flat")
+            b.add_css_class(f"colour-{s.colour}")
+            if s.id == current:
+                b.add_css_class("current")
+            b.space = s
+            b.connect("clicked", lambda _b, s=s: self.emit("space", s))
+            menu = Gtk.GestureClick(button=3)
+            menu.connect("pressed", lambda g, _n, _x, _y, s=s: self.emit("space-menu", s, g.get_widget()))
+            b.add_controller(menu)
+            drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+            drop.connect("drop", lambda _t, _v, _x, _y, s=s: self._drop_on_space(s))
+            b.add_controller(drop)
+            self.dots.append(b)
+        if self.spaces:
+            add = Gtk.Button.new_from_icon_name("list-add-symbolic")
+            add.set_tooltip_text("New Space…")
+            add.add_css_class("flat")
+            add.add_css_class("add")
+            add.connect("clicked", lambda _b: self.emit("space-new"))
+            self.dots.append(add)
+        self.dots.set_visible(bool(self.spaces))
+
+    def _drop_on_space(self, space):
+        tab = self.dragging
+        if tab is None or space.id == self.space:
+            return False
+        # After the drag has ended: the row it began in goes with the tab.
+        GLib.idle_add(lambda: self.emit("tab-to-space", tab, space) and False)
+        return True
+
+    def slide_in(self, side):
+        """The row that has just been put in comes from `side`."""
+        if motion.reduced():
+            self.sheet.set_property("shift", 0.0)
+            return
+        motion.animate(self.sheet, motion.prop(self.sheet, "shift"), 0.0, "glide", start=side * self.width * SLIDE)
+
+    # Two fingers sideways over the tabs. A gesture that sets off up or down
+    # is the list's own; one that has brought a space brings no other.
+
+    def _swipe_begin(self):
+        self._swiped = [0.0, 0.0, None]  # how far, and whether it's a swipe: None not known yet, "done" it was
+
+    def _on_swipe(self, ctrl, dx, dy):
+        go = self._swiped
+        if go is None or not self.spaces or ctrl.get_unit() != Gdk.ScrollUnit.SURFACE:
+            return False
+        if go[2] is None:
+            go[0] += dx
+            go[1] += dy
+            if max(abs(go[0]), abs(go[1])) < SWIPE_SLACK:
+                return False
+            go[2] = abs(go[0]) > 1.5 * abs(go[1])
+        elif go[2] is True:
+            go[0] += dx
+        if go[2] is not True:
+            return go[2] == "done"
+        if abs(go[0]) >= SWIPE:
+            step = 1 if go[0] > 0 else -1
+            at = next((i for i, s in enumerate(self.spaces) if s.id == self.space), 0)
+            if 0 <= at + step < len(self.spaces):
+                go[2] = "done"
+                self.emit("space-step", step)
+                return True
+            go[0] = step * SWIPE  # past the last: the row gives a little, and goes back
+        if not motion.reduced():
+            motion.cancel(self.sheet, "shift")
+            self.sheet.set_property("shift", -go[0] * 0.6)
+        return True
+
+    def _swipe_end(self):
+        go, self._swiped = self._swiped, None
+        if go is not None and go[2] is True:
+            self.slide_back()
+
+    def slide_back(self):
+        if motion.reduced():
+            self.sheet.set_property("shift", 0.0)
+        else:
+            motion.animate(self.sheet, motion.prop(self.sheet, "shift"), 0.0, "glide")
+
     # -- the context menu ------------------------------------------------------
 
     def _popup_menu(self, widget, tab, x, y):
@@ -756,6 +895,12 @@ class Column(Gtk.Box):
         if not tab.asleep:
             first.append("Put to Sleep", "column.act::sleep")
         menu.append_section(None, first)
+        others = [s for s in self.spaces if s.id != self.space]
+        if others:
+            to = Gio.Menu()
+            for s in others:
+                to.append(s.name, f"column.act::space:{s.id}")
+            first.append_submenu("Move to Space", to)
         last = Gio.Menu()
         if not tab.pinned:
             last.append("Close Tabs Below", "column.act::close-below")

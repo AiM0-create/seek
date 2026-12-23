@@ -57,6 +57,11 @@ class ImportPanel(Gtk.Box):
             self.found = found
             self._draw()
 
+    def _record_key(self):
+        """What was brought before is remembered for each of Seek's own profiles."""
+        mine = self.page.tab.profile.key
+        return self.profile.key + (f" → {mine}" if mine else "")
+
     def _records(self):
         stored = storage.read_json(RECORD, {})
         return stored if isinstance(stored, dict) else {}
@@ -65,7 +70,7 @@ class ImportPanel(Gtk.Box):
         while (child := self.card.get_first_child()) is not None:
             self.card.remove(child)
         options = [(p, p.browser if p.name in ("Default", p.browser) else f"{p.browser} · {p.name}") for p in self.profiles]
-        before = self._records().get(self.profile.key)
+        before = self._records().get(self._record_key())
         before = before if isinstance(before, dict) else None
         detail = "Counting…" if self.found is None else "Its files are only read, never changed"
         if before and isinstance(before.get("when"), (int, float)):
@@ -98,13 +103,14 @@ class ImportPanel(Gtk.Box):
 
     def bring(self):
         app, found, key = self.page.app, self.found, self.profile.key
+        into = self.page.tab.profile
         said = []
         if self.want["bookmarks"] and found["bookmarks"]:
             if self.replace:
-                app.bookmarks.drop_from(key)
-            said.append(result(*app.bookmarks.merge(found["bookmarks"], key), "bookmark"))
+                into.bookmarks.drop_from(key)
+            said.append(result(*into.bookmarks.merge(found["bookmarks"], key), "bookmark"))
         if self.want["history"] and found["history"]:
-            new = app.history.merge(found["history"])
+            new = into.history.merge(found["history"])
             said.append(result(new, len(found["history"]) - new, "page") + " in your history")
         if self.want["tabs"] and found["tabs"]:
             w = self.page.window
@@ -116,7 +122,7 @@ class ImportPanel(Gtk.Box):
             n = len(found["tabs"])
             said.append(f"{n} tab{'' if n == 1 else 's'}, asleep")
         records = self._records()
-        records[key] = {"when": time.time()}
+        records[self._record_key()] = {"when": time.time()}
         storage.write_json(RECORD, records)
         self.replace = False
         self._draw()

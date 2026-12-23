@@ -24,11 +24,10 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import covers, dusk, early, memory, news, passwords, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
-from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
-from .history import History  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
+from .spaces import Spaces  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
 
@@ -82,9 +81,7 @@ class SeekApp(Adw.Application):
         self.settings = storage.Settings()
         covers.start()
         self.apply_theme()  # each window adds .dark itself
-        self.history = History()
         self.downloads = Downloads(self)
-        self.bookmarks = Bookmarks()
         self.archive = Archive()
         self.hidden = storage.read_json(storage.HIDDEN_FILE, {})
         self.shield = Shield(self.settings)
@@ -94,7 +91,9 @@ class SeekApp(Adw.Application):
         self.passwords = passwords.Passwords(self)
         self.content.apply_hidden(self.hidden)
         self.shield.start()
-        self.profile = Profile(self)  # its network session comes when first used
+        self.spaces = Spaces()
+        self.profiles = {}
+        self.profile = self.profile_named("")  # the first; a network session comes when first used
 
         css = Gtk.CssProvider()
         css.load_from_path(str(STYLE))
@@ -110,8 +109,37 @@ class SeekApp(Adw.Application):
         Adw.StyleManager.get_default().set_color_scheme(
             {"light": S.FORCE_LIGHT, "dark": S.FORCE_DARK}.get(self.settings["theme"], S.DEFAULT))
 
+    def profile_named(self, key):
+        """The profile of that name, made the first time; None if it's gone."""
+        if key not in self.profiles:
+            if key and not self.spaces.using(key):
+                return None
+            self.profiles[key] = Profile(self, key=key)
+        return self.profiles[key]
+
+    @property
+    def history(self):
+        return self.profile.history
+
+    @property
+    def bookmarks(self):
+        return self.profile.bookmarks
+
+    def delete_space(self, space):
+        """Its tabs close in every window, and what only it used is erased."""
+        if not self.spaces.several:
+            return
+        for w in list(self.windows):
+            w.drop_space(space)
+        profile = self.profile_named(space.profile)
+        if self.spaces.remove(space):
+            if space.profile:
+                self.profiles.pop(space.profile, None)
+            profile.erase()
+        self.save_soon()
+
     def apply_cookies(self):
-        for profile in (self.profile, self.private_profile):
+        for profile in (*self.profiles.values(), self.private_profile):
             if profile is not None:
                 profile.apply_cookies()
 
@@ -156,9 +184,9 @@ class SeekApp(Adw.Application):
             self._window(private)
         return self.main_windows(private)[-1]
 
-    def empty_window(self, private=False):
+    def empty_window(self, private=False, space=None):
         """A window not shown yet, for a tab from another one."""
-        return self._window(private)
+        return self._window(private, space)
 
     def new_window(self, private=False):
         w = self._window(private)
@@ -167,16 +195,18 @@ class SeekApp(Adw.Application):
             w.field.open("new")
         return w
 
-    def _window(self, private=False):
+    def _window(self, private=False, space=None):
         if private:
             if self.private_profile is None:
                 self.private_profile = Profile(self, private=True)
             profile = self.private_profile
         else:
-            profile = self.profile
+            front = self._front_window()
+            space = self.spaces.get(space or getattr(front, "space", None)) or self.spaces.list[0]
+            profile = self.profile_named(space.profile)
             self._quitting = False  # an ordinary window again: keep saving
             self._had_main = True
-        return self._add_window(lambda: BrowserWindow(self, profile))
+        return self._add_window(lambda: BrowserWindow(self, profile, None if private else space.id))
 
     def _add_window(self, make):
         if not self.windows:
@@ -201,31 +231,48 @@ class SeekApp(Adw.Application):
         self._restoring = True
         try:
             for wd in windows:
-                if not wd["tabs"]:
-                    continue  # nothing to open: no window, no IndexError below
                 # Sized, folded and filled before it's shown: the first frame
                 # is the window as it was left.
-                w = self._window()
+                w = self._window(space=wd["space"])
                 w.set_default_size(*wd["size"])
                 if wd["folded"]:
                     w.fold(True)
                 # The column is filled once, after the last tab: refreshed
                 # per tab, a big session cost the square of its size.
-                for td in wd["tabs"]:
-                    w.open_tab(td["url"], select=False, pinned=td["pinned"], title=td["title"],
-                               state=td["state"], home=td["home"], lazy=True, refresh=False, left=td["left"])
-                opened = list(w.tabs)
-                for a, b, ratio in wd["splits"]:
-                    if not (opened[a].pinned or opened[b].pinned):
-                        w.join(opened[a], opened[b], ratio, select=False)
-                front = opened[min(wd["active"], len(opened) - 1)]
-                w.active = front  # so the column puts the highlight on it at once
+                for row in wd["parked"]:
+                    space = self.spaces.get(row["space"])
+                    if space is not None and space.id != w.space:
+                        with w.in_space(space):
+                            self._fill_row(w, row)
+                self._fill_row(w, wd)
+                front = w.active  # so the column puts the highlight on it at once
                 w.refresh_rows()
-                w.select(front)
+                if front is not None:
+                    w.select(front)
+                else:
+                    w.field.open("new")
                 w.present()
         finally:
             self._restoring = False
         return bool(self.windows)
+
+    @staticmethod
+    def _fill_row(w, row):
+        for td in row["tabs"]:
+            w.open_tab(td["url"], select=False, pinned=td["pinned"], title=td["title"],
+                       state=td["state"], home=td["home"], lazy=True, refresh=False, left=td["left"])
+        opened = list(w.tabs)
+        for a, b, ratio in row["splits"]:
+            if not (opened[a].pinned or opened[b].pinned):
+                w.join(opened[a], opened[b], ratio, select=False)
+        w.active = opened[min(row["active"], len(opened) - 1)] if opened else None
+
+    @staticmethod
+    def _row(tabs, active):
+        """(records, which is in front, splits) of a row of tabs."""
+        return ([t.session_record() for t in tabs], tabs.index(active) if active in tabs else 0,
+                [(tabs.index(t), tabs.index(t.pair.tabs[1]), round(t.pair.ratio, 4))
+                 for t in tabs if t.pair is not None and t is t.pair.tabs[0]])
 
     def save_soon(self):
         if self._save_timer is None and not self._quitting and not self._restoring:
@@ -239,18 +286,14 @@ class SeekApp(Adw.Application):
             return False  # only links from other apps so far: last time's session stands
         windows = []
         for w in self.main_windows():
-            if not w.tabs:
+            if not w.all_tabs():
                 continue
             # A page in full screen folds the column only for as long as it lasts.
             before = w._fold_before_page_fullscreen
+            tabs, active, splits = self._row(w.tabs, w.active)
+            parked = [session.row_record(space, *self._row(*row)) for space, row in w.parked.items() if row[0]]
             windows.append(session.window_record(
-                [t.session_record() for t in w.tabs],
-                w.tabs.index(w.active) if w.active in w.tabs else 0,
-                w.folded if before is None else before,
-                w.get_default_size(),
-                [(w.tabs.index(t), w.tabs.index(t.pair.tabs[1]), round(t.pair.ratio, 4))
-                 for t in w.tabs if t.pair is not None and t is t.pair.tabs[0]],
-            ))
+                tabs, active, w.folded if before is None else before, w.get_default_size(), splits, w.space, parked))
         if windows or self._quitting:
             storage.write_json(storage.SESSION_FILE, session.session_record(windows))
         return False
@@ -326,7 +369,7 @@ class SeekApp(Adw.Application):
         if self._sleeping:
             return True
         cutoff = time.time() - wait
-        idle = [t for w in self.windows for t in w.tabs
+        idle = [t for w in self.windows for t in w.all_tabs()
                 if t.view is not None and t.last_active <= cutoff and not t.keeps_awake()]
         idle.sort(key=lambda t: t.last_active)
         if idle:
@@ -370,7 +413,7 @@ class SeekApp(Adw.Application):
     def every_tab(self):
         for w in self.windows:
             peek = w.peek_panel.tab
-            yield from list(w.tabs) + ([peek] if peek is not None else [])
+            yield from w.all_tabs() + ([peek] if peek is not None else [])
 
     def on_script_message(self, ucm, value):
         try:
@@ -417,7 +460,7 @@ class SeekApp(Adw.Application):
         """Every open tab with a page on `host` or under it, Peeks included."""
         for w in self.windows:
             peek = w.peek_panel.tab
-            for t in list(w.tabs) + ([peek] if peek is not None else []):
+            for t in w.all_tabs() + ([peek] if peek is not None else []):
                 h = host_of(t.url)
                 if t.view is not None and host and (h == host or h.endswith("." + host)):
                     yield t
@@ -437,7 +480,7 @@ class SeekApp(Adw.Application):
             if val is None or not val.to_boolean():
                 w.toast("No video on this page")
                 return
-            if tab.view is not None and self.floating_tab is None and tab in w.tabs:
+            if tab.view is not None and self.floating_tab is None and tab in w.all_tabs():
                 self._float(tab)
 
         tab.run("__seek.float(true)", done)
@@ -490,8 +533,8 @@ class SeekApp(Adw.Application):
                 tab.placeholder.set_visible(False)
             tab.page.append(view)
             tab.run("__seek.float(false)")
-        if bring_back and tab.window in self.windows and tab in tab.window.tabs:
-            tab.window.select(tab)
+        if bring_back and tab.window in self.windows and tab in tab.window.all_tabs():
+            tab.window.show_tab(tab)
             tab.window.present()
 
     def _toast(self, text):
@@ -501,15 +544,22 @@ class SeekApp(Adw.Application):
 
     # -- clearing ------------------------------------------------------------------------
 
-    def clear_history(self):
-        self.history.clear()
+    def _whose(self, w):
+        """", in <this space>" where others keep theirs."""
+        if len({x.profile for x in self.spaces.list}) < 2 or w.space is None:
+            return ""
+        return " in " + ", ".join(x.name for x in self.spaces.using(w.profile.key))
+
+    def clear_history(self, profile):
+        profile.history.clear()
         self.dusk.seen.clear()
         self._toast("History cleared")
 
     def clear_site_data(self):
         w = self._front_window()
-        d = Adw.AlertDialog.new("Clear all cookies and site data?",
+        d = Adw.AlertDialog.new(f"Clear all cookies and site data{self._whose(w)}?",
                                 "You'll be signed out of every site. This can't be undone.")
+        profile = w.profile
         d.add_response("cancel", "Cancel")
         d.add_response("clear", "Clear")
         d.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -526,7 +576,7 @@ class SeekApp(Adw.Application):
 
         def answered(dialog, res):
             if dialog.choose_finish(res) == "clear":
-                self.profile.session.get_website_data_manager().clear(
+                profile.session.get_website_data_manager().clear(
                     WebKit.WebsiteDataTypes.ALL, 0, None, cleared)
 
         d.choose(w, None, answered)

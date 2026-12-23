@@ -44,6 +44,12 @@ class _Win:
         def close(animate=True):
             pass
 
+    profile = None
+    space = None
+
+    def all_tabs(self):
+        return self.tabs
+
     def __init__(self, app):
         self.app = app
         self.tabs = []

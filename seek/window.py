@@ -5,6 +5,7 @@ column folds away (Ctrl+S) and slides back out over the page from the edge.
 """
 
 import time
+from contextlib import contextmanager
 
 import gi
 
@@ -16,6 +17,7 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E
 
 from . import motion, pages, storage  # noqa: E402
 from . import covers, pictures  # noqa: E402
+from .spaces import COLOURS  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
@@ -64,6 +66,7 @@ SHORTCUTS = (
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
             ("Hide elements", "Ctrl Shift H"), ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"),
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
+        ("Spaces", [("Go to space 1 … 9", "Ctrl Alt 1…9"), ("Next / previous", "Ctrl Alt K / Ctrl Alt J")]),
         ("Seek", [
             ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"),
             ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
@@ -127,10 +130,12 @@ def unplug(window):
 class BrowserWindow(Adw.ApplicationWindow):
     little = False  # little.py's: one link from another app
 
-    def __init__(self, app, profile):
+    def __init__(self, app, profile, space=None):
         super().__init__(application=app)
         self.app = app
         self.profile = profile
+        self.space = space  # the one on screen (spaces.py); None in a private or little window
+        self.parked = {}  # the other spaces' rows, by id: (tabs, which was in front)
         self.tabs = []
         self.active = None
         self.closing = False  # set once close-request is under way
@@ -152,6 +157,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         style = Adw.StyleManager.get_default()
         self._dark_handler = style.connect("notify::dark", lambda *_: self._follow_dark())
         self._follow_dark()
+        if space is not None:
+            app.spaces.watchers.append(self._spaces_changed)
+            self._spaces_changed()
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._on_key)
@@ -177,9 +185,14 @@ class BrowserWindow(Adw.ApplicationWindow):
 
         self.column = Column(self.app.settings)
         self.column.connect("notify::offset", lambda *_: self.folded and self.root.queue_allocate())
-        self.column.connect("tab-activated", lambda _c, t: self.select(t))
+        self.column.connect("tab-activated", lambda _c, t: self.show_tab(t))
         self.column.connect("tab-closed", lambda _c, t: self.close_tab(t))
         self.column.connect("tab-moved", lambda _c, t, i: self._move_tab(t, i))
+        self.column.connect("space", lambda _c, s: self.go_space(s))
+        self.column.connect("space-step", lambda _c, step: self.step_space(step))
+        self.column.connect("space-menu", lambda _c, s, b: self._space_menu(s, b))
+        self.column.connect("space-new", lambda _c: self.new_space())
+        self.column.connect("tab-to-space", lambda _c, t, s: self.move_to_space(t, s))
         self.column.connect("new-tab", lambda _c: self.field.open("new"))
         self.column.connect("tab-out", lambda _c, t: self.tear_off(t))
         self.column.connect("pin-hover", lambda _c, t: self.preview.over(t))
@@ -458,6 +471,8 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def update_row(self, tab):
         if tab not in self.tabs:
+            if self.space_of(tab) is not None:
+                self._show_players()  # playing in another space
             return  # a peek's tab is not in the column
         self.column.update(tab)
         self._show_players()
@@ -480,6 +495,10 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _tab_action(self, tab, action):
         if action == "pin":
             self.toggle_pin(tab)
+        elif action.startswith("space:"):
+            space = self.app.spaces.get(action[6:])
+            if space is not None:
+                self.move_to_space(tab, space)
         elif action == "duplicate":
             self.open_tab(tab.url, after=tab, select=False)
         elif action == "mute":
@@ -525,7 +544,14 @@ class BrowserWindow(Adw.ApplicationWindow):
     def adopt_tab(self, tab, after=None):
         """Take a tab that already has its page (a kept peek, a tab from
         another window) into the column."""
+        away = self.space_of(after) if after is not None else None
+        if away is None and self.space is not None and tab.profile is not self.profile:
+            # A page can't change its sign-ins: to a space that has the same.
+            self.go_space(self.app.spaces.using(tab.profile.key)[0])
         tab.move_to(self)
+        if away is not None:
+            self._insert_away(tab, after)
+            return tab
         self._insert_tab(tab, after, select=True)
         self.refresh_rows(animate=self.get_mapped())
         self.select(tab, column=False)
@@ -536,6 +562,12 @@ class BrowserWindow(Adw.ApplicationWindow):
         """A new tab. refresh=False leaves the column as it is, for a caller
         adding many tabs (a restored session) that refreshes it once after."""
         tab = Tab(self, url=url or "", title=title, pinned=pinned, state=state, home=home)
+        if after is not None and self.space_of(after) is not None:
+            tab.profile = after.profile
+            self._insert_away(tab, after)
+            if url:
+                self.app.shield.when_ready(lambda: tab.alive and tab.view is None and tab.load(url))
+            return tab
         if left:
             tab.last_active = tab.left = left
         self._insert_tab(tab, after, pinned, select)
@@ -566,7 +598,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self.profile.private or not tab.url or pages.kind_of(tab.url) is not None:
             return
         try:
-            db = self.profile.session.get_website_data_manager().get_favicon_database()
+            db = tab.profile.session.get_website_data_manager().get_favicon_database()
         except (AttributeError, GLib.Error):
             return
         if db is None:
@@ -623,6 +655,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.peek_panel.close()  # a page in the peek closed itself
             return
         if tab not in self.tabs:
+            self._close_away(tab)
             return
         if tab.floating:
             # Its video goes back into the tab first, without bringing the
@@ -641,7 +674,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 self.select(others[0])
             return
         if remember:
-            self.closed.append((tab.session_record(), self.tabs.index(tab)))
+            self.closed.append((tab.session_record(), self.tabs.index(tab), self.space))
             self.closed = self.closed[-30:]
         self._remove(tab, close=True)
 
@@ -690,7 +723,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         """The tab in a new window, its page as it is."""
         if tab not in self.tabs or len(self.tabs) < 2 or tab.pinned:
             return
-        new = self.app.empty_window(self.profile.private)
+        new = self.app.empty_window(self.profile.private, self.space)
         new.set_default_size(self.get_width(), self.get_height())
         self.take_out(tab)
         new.adopt_tab(tab)
@@ -721,6 +754,174 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.signin.close()
         self.switcher.stop()
         self.preview.hide()
+
+    # -- spaces -------------------------------------------------------------------------
+
+    def all_tabs(self):
+        """Every tab of the window, its other spaces' too."""
+        return [*self.tabs, *(t for row in self.parked.values() for t in row[0])]
+
+    def space_of(self, tab):
+        """The id of the space `tab` is parked in; None for one on screen."""
+        return next((id for id, row in self.parked.items() if tab in row[0]), None)
+
+    def row_of(self, space):
+        return self.tabs if space.id == self.space else self.parked.get(space.id, ([], None))[0]
+
+    def _swap(self, space):
+        """Another space's row and sign-ins in place of these, with nothing drawn."""
+        self.parked[self.space] = (self.tabs, self.active)
+        self.tabs, self.active = self.parked.pop(space.id, ([], None))
+        self.space, self.profile = space.id, self.app.profile_named(space.profile)
+
+    @contextmanager
+    def in_space(self, space):
+        """For filling a row that stays out of sight."""
+        back = self.app.spaces.get(self.space)
+        self._swap(space)
+        try:
+            yield
+        finally:
+            self._swap(back)
+
+    def go_space(self, space, side=None):
+        """Show a space. Its tabs are as they were left: awake, playing.
+        `side`: where its row comes in from, 1 the right."""
+        if space is None or self.closing or self.space in (None, space.id):
+            return
+        order = [s.id for s in self.app.spaces.list]
+        if side is None:
+            side = 1 if order.index(space.id) > order.index(self.space) else -1
+        self.peek_panel.close(animate=False)
+        self.field.close()
+        self._left()
+        if self.find_bar.get_visible():
+            self.close_find()
+        self._leave(self.active)
+        self._swap(space)
+        self._spaces_changed()
+        self.refresh_rows()
+        self.column.slide_in(side)
+        for t in self.tabs:
+            if t.asleep and t.favicon is None:
+                GLib.idle_add(lambda t=t: (t in self.tabs and self._favicon_for_sleeping(t), False)[1])
+        if self.active is not None:
+            self.select(self.active)
+        else:
+            self._uncover()
+            self.stack.set_visible_child(self.empty)
+            self.tab_changed(None)
+            self.update_progress(None)
+            self.field.open("new")
+        self._show_players()
+
+    def step_space(self, step):
+        """The next space, or the one before; False past the ends."""
+        spaces = self.app.spaces.list
+        i = next((n for n, s in enumerate(spaces) if s.id == self.space), None)
+        if i is None or not 0 <= i + step < len(spaces):
+            return False
+        self.go_space(spaces[i + step], step)
+        return True
+
+    def show_tab(self, tab):
+        """The tab in front, in whichever space it is."""
+        away = self.space_of(tab)
+        if away is not None:
+            tabs, _active = self.parked[away]
+            self.parked[away] = (tabs, tab)
+            self.go_space(self.app.spaces.get(away))
+        else:
+            self.select(tab)
+
+    def new_space(self):
+        from .spaces_page import edit
+        edit(self)
+
+    def _space_menu(self, space, button):
+        from . import spaces_page
+        pop = Gtk.Popover()
+        box = self._menu_box()
+        self._menu_item(box, pop, "Edit…", lambda: spaces_page.edit(self, space))
+        if self.app.spaces.several:
+            self._menu_item(box, pop, "Delete…", lambda: spaces_page.delete(self, space))
+        self._menu_item(box, pop, "All Spaces", lambda: self.open_page("spaces"))
+        pop.set_child(box)
+        pop.set_parent(button)
+        pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
+        pop.popup()
+
+    def _spaces_changed(self):
+        """The buttons at the column's foot, and the colour of the chrome."""
+        spaces = self.app.spaces
+        self.column.set_spaces(spaces.list if spaces.several else [], self.space)
+        here = spaces.get(self.space)
+        for i in range(1, len(COLOURS)):
+            (self.add_css_class if here is not None and here.colour == i else self.remove_css_class)(f"wash-{i}")
+
+    def move_to_space(self, tab, space):
+        """A tab, with its page where the sign-ins are the same; else its
+        address is opened there anew."""
+        if tab not in self.tabs or space.id == self.space:
+            return
+        same = tab.profile is self.app.profile_named(space.profile)
+        self.separate(tab, refresh=False)
+        if same:
+            pinned = tab.pinned
+            self.take_out(tab)
+        else:
+            record = tab.session_record()
+            pinned = tab.pinned
+            self._remove(tab, close=True)
+        with self.in_space(space):
+            if same:
+                self._insert_tab(tab, None, pinned)
+            else:
+                tab = self.open_tab(record["url"], select=False, pinned=pinned, title=record["title"], home=record["home"],
+                                    lazy=True, refresh=False)
+            if self.active is None:
+                self.active = tab
+        self.app.save_soon()
+        self.toast(f"Moved to {space.name}")
+
+    def _insert_away(self, tab, after):
+        """A tab opened by one in another space stays there, out of sight."""
+        away = self.app.spaces.get(self.space_of(after))
+        with self.in_space(away):
+            self._insert_tab(tab, after)
+        self.app.save_soon()
+
+    def _close_away(self, tab):
+        """A page in another space closed itself."""
+        away = self.space_of(tab)
+        if away is None:
+            return
+        if tab.floating:
+            self.app.unfloat(bring_back=False)
+        self.separate(tab, refresh=False)
+        covers.forget(tab)
+        tabs, active = self.parked[away]
+        i = tabs.index(tab)
+        tabs.remove(tab)
+        if active is tab:
+            active = tabs[min(i, len(tabs) - 1)] if tabs else None
+        self.parked[away] = (tabs, active)
+        tab.release()
+        tab.let_go()
+        self.stack.remove(tab.page)
+        self.app.save_soon()
+
+    def drop_space(self, space):
+        """The space is being deleted: its tabs close."""
+        if self.space is None:
+            return
+        if self.space == space.id:
+            if not self.step_space(-1):
+                self.step_space(1)
+        for t in list(self.row_of(space)):
+            self._close_away(t)
+        self.parked.pop(space.id, None)
+        self.closed = [c for c in self.closed if c[2] != space.id]
 
     # -- side by side ------------------------------------------------------------------
 
@@ -805,7 +1006,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _show_players(self):
         playing = []
-        for t in self.tabs:
+        for t in self.all_tabs():
             sound = t.view is not None and t.view.is_playing_audio()
             if not sound and not t.halted:
                 t.sounding = 0.0
@@ -851,7 +1052,9 @@ class BrowserWindow(Adw.ApplicationWindow):
     def reopen_closed(self):
         if not self.closed:
             return
-        rec, i = self.closed.pop()
+        rec, i, space = self.closed.pop()
+        if space != self.space:
+            self.go_space(self.app.spaces.get(space))  # with the sign-ins it had
         tab = self.open_tab(rec["url"], select=False, title=rec["title"], state=rec["state"], lazy=True)
         self.tabs.remove(tab)
         pins = sum(1 for t in self.tabs if t.pinned)
@@ -898,6 +1101,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         if tab is not None and tab not in self.tabs:
             if tab is self.peek_panel.tab:
                 self.peek_panel.update()
+            elif self.space_of(tab) is not None:
+                self.app.save_soon()
             return
         if tab is not None:
             self.update_row(tab)
@@ -1115,6 +1320,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         item = lambda label, fn, accel="": self._menu_item(box, pop, label, fn, accel)  # noqa: E731
         item("New Window", lambda: self.app.new_window(), "Ctrl+N")
         item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
+        if self.space is not None:
+            item("New Space…", self.new_space)
         item("Fold Tabs" if not self.folded else "Unfold Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
         box.append(Gtk.Separator())
 
@@ -1191,10 +1398,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         tab = tab or self._page_tab()
         if tab is None or not tab.url.startswith(("http://", "https://", "file://")):
             return
-        if self.app.bookmarks.find(tab.url) is not None:
+        if self.profile.bookmarks.find(tab.url) is not None:
             self.toast("Already in your bookmarks")
             return
-        self.app.bookmarks.add(tab.title or bare(tab.url), tab.url)
+        self.profile.bookmarks.add(tab.title or bare(tab.url), tab.url)
         self.toast("Bookmarked")
 
     def copy_url(self, tab=None):
@@ -1493,7 +1700,14 @@ class BrowserWindow(Adw.ApplicationWindow):
             actions = {
                 Gdk.KEY_n: lambda: self.field.open("beside" if tab else "new"),
                 Gdk.KEY_c: self.copy_clean,
+                Gdk.KEY_k: lambda: self.step_space(1),
+                Gdk.KEY_j: lambda: self.step_space(-1),
             }
+            if Gdk.KEY_1 <= k <= Gdk.KEY_9 and self.space is not None:
+                spaces = self.app.spaces.list
+                if k - Gdk.KEY_1 < len(spaces):
+                    self.go_space(spaces[k - Gdk.KEY_1])
+                return True
         elif alt:
             actions = {
                 Gdk.KEY_Left: lambda: v and v.go_back(),
@@ -1526,6 +1740,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._stop_grace()
         self._left()
         self.signin.gone()
+        if self.space is not None and self._spaces_changed in self.app.spaces.watchers:
+            self.app.spaces.watchers.remove(self._spaces_changed)
         self.peek_panel.close(animate=False)
         # A closed window keeps the widget that had the focus (a page's view)
         # and, through its handlers, everything that view points back to.
@@ -1554,13 +1770,13 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _let_go_of_tabs(self):
         """Free each tab's place in the app's shared load queue (running or
         waiting) and stop its page, so a closed window holds no slots."""
-        for tab in self.tabs:
+        for tab in self.all_tabs():
             if tab.pair is not None:
                 self.separate(tab, refresh=False)
         running = self.app.load_queue.running
         # Waiting tabs leave the queue first, so a slot freed by one of this
         # window's running tabs never starts another of its own.
-        tabs = sorted(self.tabs, key=lambda t: id(t) in running)
+        tabs = sorted(self.all_tabs(), key=lambda t: id(t) in running)
         for tab in tabs:
             tab.release()
         for tab in tabs:
