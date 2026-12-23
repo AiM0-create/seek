@@ -115,6 +115,10 @@ DEFAULT_SETTINGS = {
     "restore_session": True,
     # "system", "light" or "dark"
     "theme": "system",
+    # Light pages are darkened while Seek is dark; the sites switched by hand
+    # against what they measured, {host: darkened}.
+    "darken_pages": False,
+    "darken_sites": {},
     "smooth_scrolling": False,
     # Shift-click opens a link in a panel over the page.
     "peek": True,

@@ -188,6 +188,9 @@ SECTIONS = [
             Row("Theme", "Light or dark, or whichever the desktop uses", choice(
                 plate.segmented, "theme", [("system", "Auto"), ("light", "Light"), ("dark", "Dark")],
                 lambda page, _v: page.app.apply_theme()), "colour color night mode system"),
+            Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
+                "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
+                "dark mode night dusk black websites"),
             Row("Tabs on the", "The side of the window the tab column is on", choice(
                 plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right")], _set_side), "sidebar column position"),
             Row("Address bar above the page", "Back, forward, reload and the address in a row. Off, Ctrl+L brings the "

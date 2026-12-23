@@ -66,6 +66,9 @@ class Tab:
         self.loading = False
         self.progress = 0.0
         self.reading = False
+        self.darkened = False  # by Seek (dusk.py)
+        self.dark_itself = None  # what its page measured, None until it has
+        self.dusk_choice = None  # switched by hand in a private window
         self.group = None  # the tabs whose pages share this tab's web process (opener and popups)
         self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -405,6 +408,8 @@ class Tab:
         if v is not self.view:
             return
         self.url = v.get_uri() or self.url
+        if not v.is_loading():
+            self.window.app.dusk.moved(self)
         self.window.tab_changed(self)
 
     def _on_title(self, v, _):
@@ -454,6 +459,7 @@ class Tab:
             self.upgraded = None
             self._posting = False
             self.apply_zoom(v)
+            self.window.app.dusk.page_came(self)
             self.window.page_came(self, covers.AFTER_COMMIT_MS)
         if event == WebKit.LoadEvent.FINISHED:
             self.release()

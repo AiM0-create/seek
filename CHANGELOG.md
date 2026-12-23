@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- **Dark pages for sites that have none** (Settings, Appearance; off at first). While Seek is dark, light pages are
+  darkened in their own colours and pictures are left alone. `Ctrl+Shift+L`, or the site's card, switches one site.
+  Frames inside a page from other sites keep their own colours.
+
 ## 0.2 (23 December 2026)
 
 ### New

@@ -10,6 +10,7 @@ usage: drive.py PHASE PORT
   field    the field, the bar above the page, bookmarks, import and the welcome
   tabs     Ctrl+Tab, side by side, the little window, previews, the player, tabs that close
   touches  a waking tab's picture, the link's address, clean links, the news
+  dark     light pages darkened, dark ones left alone, a site switched by hand
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -2792,6 +2793,130 @@ def touches(app):
     d.force_close()
 
 
+DUSK_EYES = """
+const find = (s) => { const [a, b] = s.split(" >>> "); const e = document.querySelector(a); return b ? e.shadowRoot.querySelector(b) : e; };
+const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const lin = (c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const lum = (s, p) => { pen.canvas.width = 1; pen.fillStyle = getComputedStyle(find(s))[p]; pen.fillRect(0, 0, 1, 1);
+  const d = pen.getImageData(0, 0, 1, 1).data; return 0.2126 * lin(d[0]) + 0.7152 * lin(d[1]) + 0.0722 * lin(d[2]); };
+const hue = (s, p) => +(/oklch\\(\\S+ \\S+ ([\\d.]+)/.exec(getComputedStyle(find(s))[p]) || [])[1];
+"""
+DUSK_LOOKS = {
+    "the ground is dark": "lum('body','backgroundColor') < 0.05",
+    "the writing is light": "lum('#p','color') > 0.4",
+    "a link keeps its hue": "Math.abs(hue('#a','color') - 264) < 12",
+    "a border from a variable shows": "lum('#card','borderTopColor') > lum('body','backgroundColor') && lum('#card','borderTopColor') < 0.12",
+    "a dark bar stays dark": "lum('#bar','backgroundColor') < 0.02 && lum('#bar','color') > 0.6",
+    "the cascade's layers hold": "Math.abs(hue('#l','backgroundColor') - 29) < 10",
+    "an icon drawn by a mask is light": "lum('#i','backgroundColor') > 0.4",
+    "a photo is left alone": "getComputedStyle(find('#photo')).filter === 'none'",
+    "writing over a photo is left alone": "lum('#over','color') < 0.02",
+    "a black logo is turned light": "getComputedStyle(find('#logo')).filter.includes('invert')",
+    "colours in attributes": "lum('#t','backgroundColor') < 0.05",
+    "colours in style": "lum('#s','backgroundColor') < 0.05 && lum('#s','color') > 0.4",
+    "a sheet from another site": "lum('#far','backgroundColor') < 0.05 && lum('#far','color') > 0.4",
+    "a gradient from another site": "getComputedStyle(find('#fade')).backgroundImage.includes('oklch(0.2')",
+    "a shadow root": "lum('#root >>> .in','backgroundColor') < 0.05",
+}
+
+
+def dark_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    app.settings["theme"] = "dark"
+    app.apply_theme()
+    port = BASE.rsplit(":", 1)[1]
+    at = lambda name: f"http://{name}.localhost:{port}/dusk/{name}.html"  # noqa: E731
+
+    def asked(tab, what, out):
+        out.clear()
+        tab.run(f"(() => {{ {DUSK_EYES} return JSON.stringify({what}); }})()",
+                lambda v: out.append(json.loads(v.to_string()) if v is not None else None))
+        return lambda: out
+
+    def open_(name):
+        return w.open_tab(at(name))
+
+    out = []
+    light = open_("light")
+    yield ("until", loaded(light, "light"), 15)
+    yield ("wait", 500)
+    yield ("until", asked(light, "typeof window.__seekDusk", out), 5)
+    check("off, a page gets nothing", out == ["undefined"] and not light.darkened, str(out))
+    app.settings["darken_pages"] = True
+    app.dusk.refresh()
+    yield ("until", lambda: light.darkened, 5)
+    yield ("wait", 1500)
+    looks = "{" + ",".join(f"{json.dumps(k)}: (() => {{ try {{ return {v}; }} catch (e) {{ return String(e); }} }})()"
+                           for k, v in DUSK_LOOKS.items()) + "}"
+    yield ("until", asked(light, looks, out), 5)
+    for name in DUSK_LOOKS:
+        check(f"darkened: {name}", out and out[0] and out[0][name] is True, str(out and out[0] and out[0][name]))
+    yield ("until", asked(light, "window.__seekDusk.state()", out), 5)
+    info(json.dumps(out[0]))
+    shot(w, "60-dark-light-page")
+
+    dark = open_("dark")
+    yield ("until", lambda: dark.dark_itself is not None, 10)
+    check("a dark page is left alone", dark.dark_itself and not dark.darkened)
+    answers = open_("answers")
+    yield ("until", lambda: answers.dark_itself is not None, 10)
+    check("so is one that goes dark when asked", answers.dark_itself and not answers.darkened)
+    claims = open_("claims")
+    yield ("until", lambda: claims.darkened, 10)
+    check("one that only says it does is darkened", claims.darkened)
+    huge = open_("huge")
+    yield ("until", lambda: huge.darkened, 10)
+    yield ("wait", 1500)
+    yield ("until", asked(huge, "[window.__seekDusk.state().mode, getComputedStyle(document.documentElement).filter]", out), 5)
+    check("too many styles: the filter does it", out[0][0] == "filter" and "invert" in out[0][1], str(out))
+
+    w.select(light)
+    w.toggle_dusk()
+    yield ("until", lambda: not light.darkened, 5)
+    yield ("until", asked(light, "lum('body','backgroundColor')", out), 5)
+    check("a site switched off is as it was made", out[0] > 0.9 and not light.darkened and app.settings["darken_sites"] == {"light.localhost": False}, str(out))
+    light.view.reload()
+    yield ("wait", 300)
+    yield ("until", loaded(light), 10)
+    yield ("wait", 300)
+    check("and stays so", not light.darkened)
+    w.open_site_card()
+    yield ("wait", 400)
+    card = w._site_card
+    check("the site card has the switch", "dusk" in card.sections and not card.dusk.get_active())
+    card.dusk.set_active(True)
+    yield ("until", lambda: light.darkened, 5)
+    check("switched back, nothing is kept", light.darkened and app.settings["darken_sites"] == {})
+    shot(w, "61-dark-site-card")
+    card.close()
+    check("what a site measured isn't written down", "claims.localhost" in app.dusk.seen and "claims" not in json.dumps(
+        {k: v for k, v in app.settings.values.items()}))
+
+    p = app.new_window(private=True) or app.windows[-1]
+    p.field.close()
+    t = p.open_tab(at("light").replace("light.localhost", "shy.localhost"))
+    yield ("until", lambda: t.darkened, 10)
+    p.toggle_dusk(t)
+    yield ("until", lambda: not t.darkened, 5)
+    check("a private window keeps nothing", not t.darkened and "shy.localhost" not in app.dusk.seen
+          and app.settings["darken_sites"] == {})
+    p.close()
+
+    article = w.open_tab(f"{BASE}/article.html")
+    yield ("until", lambda: article.darkened, 10)
+    w.toggle_reader(article)
+    yield ("until", lambda: article.reading, 5)
+    yield ("wait", 500)
+    yield ("until", asked(article, "[lum('body','backgroundColor'), getComputedStyle(document.documentElement).filter]", out), 5)
+    check("reading mode keeps its own dark look", out[0][0] < 0.05 and out[0][1] == "none", str(out))
+    app.settings["theme"] = "light"
+    app.apply_theme()
+    yield ("until", lambda: not claims.darkened, 5)
+    yield ("until", asked(claims, "lum('body','backgroundColor')", out), 5)
+    check("Seek turned light: so are the pages", out[0] > 0.9 and not claims.darkened, str(out))
+
+
 class Test(A.SeekApp):
     code = 1
 
@@ -2800,7 +2925,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

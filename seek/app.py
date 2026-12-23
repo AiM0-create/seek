@@ -22,7 +22,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import covers, early, memory, news, session, storage  # noqa: E402
+from . import covers, dusk, early, memory, news, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .downloads import Downloads  # noqa: E402
@@ -90,6 +90,7 @@ class SeekApp(Adw.Application):
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
         self.content = Content(self)
+        self.dusk = dusk.Dusk(self)
         self.content.apply_hidden(self.hidden)
         self.shield.start()
         self.profile = Profile(self)  # its network session comes when first used
@@ -381,6 +382,8 @@ class SeekApp(Adw.Application):
                     lst.append(sel)
                 storage.write_json(storage.HIDDEN_FILE, self.hidden)
                 self.content.apply_hidden(self.hidden)
+        elif msg.get("type") == "dusk":
+            self.dusk.heard(msg)
         elif msg.get("type") == "picker-done":
             self.picking = None
 
@@ -492,6 +495,7 @@ class SeekApp(Adw.Application):
 
     def clear_history(self):
         self.history.clear()
+        self.dusk.seen.clear()
         self._toast("History cleared")
 
     def clear_site_data(self):

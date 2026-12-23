@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>light.html</title>
+<link rel=stylesheet href="http://127.0.0.1:PORT/dusk/cdn.css">
+<style>:root{--line:#ddd}body{background:#fff;color:#222;font:16px sans-serif}a{color:#0645ad}
+#card{border:1px solid var(--line);padding:8px}#bar{background:#131921;color:#fff}
+@layer base, theme; @layer theme { #l { background: #f00 } } @layer base { #l { background: #00f } }
+#i{width:20px;height:20px;background-color:#202122;-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect width='20' height='20' fill='%23000'/%3E%3C/svg%3E")}
+.pic{position:relative;width:300px;height:160px}.pic img{position:absolute;inset:0;width:100%;height:100%}.pic h2{position:relative;color:#111}</style>
+<div id=bar>A dark bar</div><p id=p>Text and <a id=a href="#x">a link</a></p><div id=card>Card</div><div id=l>Layers</div><div id=i></div>
+<div class=pic><img id=photo src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='160'%3E%3Crect width='300' height='160' fill='%23eee'/%3E%3C/svg%3E"><h2 id=over>Over the photo</h2></div>
+<img id=logo width=140 height=22 src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='22'%3E%3Crect x='10' y='4' width='60' height='14' fill='%23000'/%3E%3C/svg%3E">
+<table id=t bgcolor="#f6f6ef"><tr><td>Attributes</table><div id=s style="background:#fff;color:#000">Inline</div>
+<div id=far class=cdn>From another site's sheet</div><div id=fade class=cdn-fade></div><div id=root></div>
+<script>const r=document.getElementById("root").attachShadow({mode:"open"});r.innerHTML="<style>.in{background:#fff;color:#111}</style><p class=in>Shadow</p>";
+document.querySelector("link").href=document.querySelector("link").href.replace(":PORT",":"+location.port)</script>

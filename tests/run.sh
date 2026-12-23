@@ -96,6 +96,8 @@ new_profile
 phase tabs 120 x11
 new_profile
 phase touches 60 x11
+new_profile
+phase dark 90 x11
 # memory: at rest, after new filter lists (downloaded), and when it runs short
 new_profile
 phase memory 240 wayland

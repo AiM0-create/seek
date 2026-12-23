@@ -412,6 +412,18 @@ class SiteCard(Gtk.Popover):
             box.append(row)
             self.sections["blocking"] = row
 
+        # and dark pages, for this site
+        if web and host and w.app.dusk.active and not tab.reading:
+            row = _row("card-dusk")
+            text = _label("Darken this site", "card-text", ellipsize=Pango.EllipsizeMode.END)
+            text.set_hexpand(True)
+            row.append(text)
+            self.dusk = Gtk.Switch(focus_on_click=False, valign=Gtk.Align.CENTER, active=tab.darkened)
+            self.dusk.connect("notify::active", lambda s, _p: w.app.dusk.choose(tab, s.get_active()))
+            row.append(self.dusk)
+            box.append(row)
+            self.sections["dusk"] = row
+
         # 6. what the site was allowed or refused this session
         given = w.profile.permissions.of(host) if host else []
         if given:

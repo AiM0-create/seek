@@ -16,6 +16,7 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E
 
 from . import motion, pages, storage  # noqa: E402
 from . import covers, pictures  # noqa: E402
+from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
@@ -60,7 +61,7 @@ SHORTCUTS = (
         ("On the page", [
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
-            ("Hide elements", "Ctrl Shift H"), ("Float the video", "Ctrl Shift P"),
+            ("Hide elements", "Ctrl Shift H"), ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"),
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
         ("Seek", [
             ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"),
@@ -1090,6 +1091,21 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.tab_changed(self.active)
         self.toast(f"Blocking {'on' if on else 'off'} for {host}")
 
+    def toggle_dusk(self, tab=None):
+        """Darken the site this tab is on, or leave it as it was made."""
+        tab = tab or self._page_tab()
+        dusk = self.app.dusk
+        host = tab and tab.view is not None and dusk_site(tab.url)
+        if not host:
+            return
+        if not dusk.active:
+            self.toast("Pages are darkened while Seek is dark" if self.app.settings["darken_pages"]
+                       else "Dark pages are off: Settings, Appearance")
+            return
+        on = not tab.darkened
+        dusk.choose(tab, on)
+        self.toast(f"{host} is darkened" if on else f"{host} is left as it was made")
+
     def _fill_main_menu(self):
         pop = self.main_pop
         box = self._menu_box()
@@ -1153,6 +1169,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         def done(val):
             if val is not None and val.to_boolean():
                 tab.reading = True
+                self.app.dusk.let_go(tab)  # the reader has a dark look of its own
             else:
                 self.toast("Couldn't find an article on this page")
 
@@ -1453,6 +1470,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_n: lambda: self.app.new_window(private=True),
                 Gdk.KEY_r: self.toggle_reader,
                 Gdk.KEY_h: self.start_hiding,
+                Gdk.KEY_l: self.toggle_dusk,
                 Gdk.KEY_p: self.app.toggle_float,
                 Gdk.KEY_c: self.copy_url,
                 Gdk.KEY_d: self.bookmark,
