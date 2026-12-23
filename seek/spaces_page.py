@@ -12,6 +12,32 @@ from .pages import Listed  # noqa: E402
 from .spaces import COLOURS, ICONS  # noqa: E402
 
 
+def choices(buttons, chosen):
+    """Toggles, one of them on."""
+    flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=9, min_children_per_line=6,
+                       homogeneous=True)
+    first = None
+    for value, b in buttons:
+        b.value = value
+        b.set_group(first)
+        first = first or b
+        b.set_active(value == chosen)
+        flow.append(b)
+        b.get_parent().set_focusable(False)
+    flow.chosen = lambda: next(b.value for _v, b in buttons if b.get_active())
+    return flow
+
+
+def swatches(chosen):
+    buttons = []
+    for i, colour in enumerate(COLOURS):
+        b = Gtk.ToggleButton(tooltip_text=colour, halign=Gtk.Align.CENTER)
+        b.add_css_class("swatch")
+        b.add_css_class(f"colour-{i}")
+        buttons.append((i, b))
+    return choices(buttons, chosen)
+
+
 def edit(window, space=None):
     """The dialog: a new space, or `space` changed."""
     app, spaces = window.app, window.app.spaces
@@ -21,21 +47,6 @@ def edit(window, space=None):
     box = plate.vbox("space-edit", 14)
     name = Gtk.Entry(text=space.name if space else "", placeholder_text="Name", max_length=40, activates_default=True)
     box.append(name)
-
-    def choices(buttons, chosen):
-        """Toggles, one of them on."""
-        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=9, min_children_per_line=6,
-                           homogeneous=True)
-        first = None
-        for value, b in buttons:
-            b.value = value
-            b.set_group(first)
-            first = first or b
-            b.set_active(value == chosen)
-            flow.append(b)
-            b.get_parent().set_focusable(False)
-        flow.chosen = lambda: next(b.value for _v, b in buttons if b.get_active())
-        return flow
 
     theme = Gtk.IconTheme.get_for_display(window.get_display())
     have = [i for i in ICONS if theme.has_icon(i + "-symbolic") or (space and i == space.icon)] or [ICONS[0]]
@@ -47,13 +58,7 @@ def edit(window, space=None):
     used = {s.icon for s in spaces.list}
     icon = choices(icons, space.icon if space else next((i for i in have if i not in used), have[0]))
     box.append(icon)
-    swatches = []
-    for i, colour in enumerate(COLOURS):
-        b = Gtk.ToggleButton(tooltip_text=colour, halign=Gtk.Align.CENTER)
-        b.add_css_class("swatch")
-        b.add_css_class(f"colour-{i}")
-        swatches.append((i, b))
-    colour = choices(swatches, space.colour if space else 0)
+    colour = swatches(space.colour if space else 0)
     box.append(colour)
     own = None
     if space is None:

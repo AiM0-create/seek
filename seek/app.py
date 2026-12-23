@@ -22,7 +22,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import covers, dusk, early, memory, news, passwords, session, storage  # noqa: E402
+from . import covers, dusk, early, groups, memory, news, passwords, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
@@ -262,6 +262,9 @@ class SeekApp(Adw.Application):
             w.open_tab(td["url"], select=False, pinned=td["pinned"], title=td["title"],
                        state=td["state"], home=td["home"], lazy=True, refresh=False, left=td["left"])
         opened = list(w.tabs)
+        kept = {id: groups.Group(**g) for id, g in row["groups"].items()}
+        for t, td in zip(opened, row["tabs"]):
+            t.group = kept.get(td["group"])
         for a, b, ratio in row["splits"]:
             if not (opened[a].pinned or opened[b].pinned):
                 w.join(opened[a], opened[b], ratio, select=False)
@@ -269,10 +272,11 @@ class SeekApp(Adw.Application):
 
     @staticmethod
     def _row(tabs, active):
-        """(records, which is in front, splits) of a row of tabs."""
+        """(records, which is in front, splits, groups) of a row of tabs."""
         return ([t.session_record() for t in tabs], tabs.index(active) if active in tabs else 0,
                 [(tabs.index(t), tabs.index(t.pair.tabs[1]), round(t.pair.ratio, 4))
-                 for t in tabs if t.pair is not None and t is t.pair.tabs[0]])
+                 for t in tabs if t.pair is not None and t is t.pair.tabs[0]],
+                [g.record() for g in groups.of(tabs)])
 
     def save_soon(self):
         if self._save_timer is None and not self._quitting and not self._restoring:
@@ -290,10 +294,10 @@ class SeekApp(Adw.Application):
                 continue
             # A page in full screen folds the column only for as long as it lasts.
             before = w._fold_before_page_fullscreen
-            tabs, active, splits = self._row(w.tabs, w.active)
+            tabs, active, splits, kept = self._row(w.tabs, w.active)
             parked = [session.row_record(space, *self._row(*row)) for space, row in w.parked.items() if row[0]]
             windows.append(session.window_record(
-                tabs, active, w.folded if before is None else before, w.get_default_size(), splits, w.space, parked))
+                tabs, active, w.folded if before is None else before, w.get_default_size(), splits, w.space, parked, kept))
         if windows or self._quitting:
             storage.write_json(storage.SESSION_FILE, session.session_record(windows))
         return False

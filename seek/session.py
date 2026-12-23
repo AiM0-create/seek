@@ -8,6 +8,8 @@ default and anything malformed is dropped rather than raised.
 import base64
 import binascii
 
+from . import groups
+
 VERSION = 1
 DEFAULT_SIZE = (1280, 820)
 
@@ -42,7 +44,8 @@ def parse_tab(td):
     left = td.get("left")  # when it was last looked at; None if it isn't known
     if type(left) not in (int, float) or not 0 < left < 1e11:
         left = None
-    return {"url": url, "title": _text(td.get("title")), "pinned": pinned, "home": home, "state": state, "left": left}
+    return {"url": url, "title": _text(td.get("title")), "pinned": pinned, "home": home, "state": state, "left": left,
+            "group": _text(td.get("group")) or None}
 
 
 def _size(value):
@@ -80,6 +83,10 @@ def parse_window(wd, inner=False):
     kept = [i for i, t in enumerate(every) if t is not None]
     if not tabs and not parked:
         return None
+    known = groups.parse(wd.get("groups"))
+    for t in tabs:
+        if t["group"] not in known or known[t["group"]]["pinned"] != t["pinned"]:
+            t["group"] = None
     active = wd.get("active", 0)
     if not isinstance(active, int) or isinstance(active, bool):
         active = 0
@@ -96,6 +103,7 @@ def parse_window(wd, inner=False):
         "splits": _splits(wd.get("splits"), {was: now for now, was in enumerate(kept)}),
         "space": _text(wd.get("space")),
         "parked": parked,
+        "groups": known,
     }
 
 
@@ -106,12 +114,13 @@ def parse_session(data):
     return [w for w in map(parse_window, data["windows"]) if w is not None]
 
 
-def row_record(space, tabs, active, splits=()):
+def row_record(space, tabs, active, splits=(), groups=()):
     """One space's row in a window, out of sight."""
-    return {"space": space, "tabs": tabs, "active": active, "splits": [list(s) for s in splits]}
+    return {"space": space, "tabs": tabs, "active": active, "splits": [list(s) for s in splits],
+            "groups": list(groups)}
 
 
-def window_record(tabs, active, folded, size, splits=(), space="", parked=()):
+def window_record(tabs, active, folded, size, splits=(), space="", parked=(), groups=()):
     """What save_session writes for one window."""
     return {
         "tabs": tabs,
@@ -122,6 +131,7 @@ def window_record(tabs, active, folded, size, splits=(), space="", parked=()):
         "splits": [list(s) for s in splits],
         "space": space,
         "parked": list(parked),
+        "groups": list(groups),
     }
 
 

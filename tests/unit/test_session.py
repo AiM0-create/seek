@@ -19,7 +19,7 @@ class Gtk3Session(unittest.TestCase):
         tabs = self.windows[0]["tabs"]
         self.assertEqual(len(tabs), 6)
         for i, t in enumerate(tabs):
-            self.assertEqual(set(t), {"url", "title", "pinned", "home", "state", "left"})
+            self.assertEqual(set(t), {"url", "title", "pinned", "home", "state", "left", "group"})
             self.assertTrue(t["url"].startswith("http://127.0.0.1:8765/"))
             # The three local tabs keep their GTK 3 state; the three that were
             # remote pages were pointed at local ones and lost theirs.
@@ -53,7 +53,7 @@ class Malformed(unittest.TestCase):
         self.assertEqual(w["size"], list(session.DEFAULT_SIZE))
         self.assertIs(w["folded"], False)
         self.assertEqual(w["tabs"][0], {"url": "https://a.example/", "title": "", "pinned": False,
-                                        "home": None, "state": None, "left": None})
+                                        "home": None, "state": None, "left": None, "group": None})
 
     def test_hidden_sidebar_reads_as_folded(self):
         w = session.parse_session({"windows": [{"sidebar": False, "tabs": [{"url": "x"}]}]})[0]

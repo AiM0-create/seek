@@ -102,6 +102,8 @@ new_profile
 phase passwords 120 x11
 new_profile
 phase spaces 90 x11
+new_profile
+phase groups 90 x11
 # memory: at rest, after new filter lists (downloaded), and when it runs short
 new_profile
 phase memory 240 wayland

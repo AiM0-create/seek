@@ -381,3 +381,15 @@ window.seek-window.dark.wash-4, window.seek-window.dark.wash-4 .column { backgro
 button.swatch.colour-5 { background: @colour_5; }
 window.seek-window.wash-5, window.seek-window.wash-5 .column { background: mix(@frame, @colour_5, 0.07); }
 window.seek-window.dark.wash-5, window.seek-window.dark.wash-5 .column { background: mix(@frame_dark, @colour_5, 0.11); }
+
+/* -- groups and folders --------------------------------------------------------- */
+
+.tab-row.in-group { padding-left: 21px; }
+.group-row, .group-row .title { color: @muted; font-weight: 600; }
+.group-row .count { color: @muted; font-size: 8pt; padding-right: 6px; }
+.dark .group-row, .dark .group-row .title, .dark .group-row .count { color: @muted_dark; }
+.group-row.colour-1, .group-row.colour-1 .title, .dark .group-row.colour-1, .dark .group-row.colour-1 .title { color: @colour_1; }
+.group-row.colour-2, .group-row.colour-2 .title, .dark .group-row.colour-2, .dark .group-row.colour-2 .title { color: @colour_2; }
+.group-row.colour-3, .group-row.colour-3 .title, .dark .group-row.colour-3, .dark .group-row.colour-3 .title { color: @colour_3; }
+.group-row.colour-4, .group-row.colour-4 .title, .dark .group-row.colour-4, .dark .group-row.colour-4 .title { color: @colour_4; }
+.group-row.colour-5, .group-row.colour-5 .title, .dark .group-row.colour-5, .dark .group-row.colour-5 .title { color: @colour_5; }

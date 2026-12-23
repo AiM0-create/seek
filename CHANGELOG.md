@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Tab groups and pin folders.** Right-click a tab, "Move to Group", or press `Ctrl+Alt+G`: its tabs sit together under a
+  coloured heading. Click the heading to fold it; the page in front keeps its row. Drag tabs in and out, or a heading to
+  move the whole group. Pins go in folders the same way, and are rows with their names there. Groups come back with the
+  session, and a closed tab comes back into its group.
 - **Spaces:** rows of tabs that take turns in the column, each with its own name, icon and colour. A space has sign-ins,
   history and bookmarks of its own, or shares another's. Swipe sideways over the tabs, press `Ctrl+Alt+1` to `9`, or
   click its icon at the column's foot. Tabs in the other spaces stay as they were, still playing. Drop a tab on an icon to

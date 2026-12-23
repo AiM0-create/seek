@@ -16,7 +16,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
 from . import motion, pages, storage  # noqa: E402
-from . import covers, pictures  # noqa: E402
+from . import groups, covers, pictures  # noqa: E402
 from .spaces import COLOURS  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
@@ -49,7 +49,7 @@ SHORTCUTS = (
             ("Find an open tab", "Ctrl K"), ("Back to the last used tab, or hold for all", "Ctrl Tab"),
             ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"), ("Open a page beside this one", "Ctrl Alt N"),
             ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"), ("Move tab", "Ctrl Shift PgUp / PgDn"),
-            ("Pin or unpin", "Ctrl D"), ("Fold the tab column", "Ctrl S")]),
+            ("Pin or unpin", "Ctrl D"), ("Put in a new group", "Ctrl Alt G"), ("Fold the tab column", "Ctrl S")]),
         ("Links", [
             ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
             ("Open in front", "Ctrl Shift click"), ("Open beside this page", "Alt click"), ("From the address field", "Alt Enter / Ctrl Enter")]),
@@ -139,7 +139,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.tabs = []
         self.active = None
         self.closing = False  # set once close-request is under way
-        self.closed = []  # (record, index) for Ctrl+Shift+T
+        self.closed = []  # (record, index, space, group) for Ctrl+Shift+T
         self.folded = False
         self._shown = False        # a folded column, slid out over the page
         self._grace = None
@@ -187,7 +187,10 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.column.connect("notify::offset", lambda *_: self.folded and self.root.queue_allocate())
         self.column.connect("tab-activated", lambda _c, t: self.show_tab(t))
         self.column.connect("tab-closed", lambda _c, t: self.close_tab(t))
-        self.column.connect("tab-moved", lambda _c, t, i: self._move_tab(t, i))
+        self.column.connect("tab-moved", lambda _c, t, i, g: self._move_tab(t, i, g))
+        self.column.connect("tab-to-group", lambda _c, t, g: self.put_in(t, g))
+        self.column.connect("group-moved", lambda _c, g, t: self.move_group(g, t))
+        self.column.connect("group-action", lambda _c, g, a: self._group_action(g, a))
         self.column.connect("space", lambda _c, s: self.go_space(s))
         self.column.connect("space-step", lambda _c, step: self.step_space(step))
         self.column.connect("space-menu", lambda _c, s, b: self._space_menu(s, b))
@@ -465,7 +468,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     # -- tabs ------------------------------------------------------------------------
 
     def refresh_rows(self, animate=False):
-        self.tabs = _together(self.tabs)
+        self.tabs = groups.arranged(_together(self.tabs))
         self.column.set_tabs(self.tabs, self.active, animate=animate)
         self.app.save_soon()
 
@@ -477,15 +480,22 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.column.update(tab)
         self._show_players()
 
-    def _move_tab(self, tab, index):
-        """`index`: its place among the others. The two of a split go together."""
-        if tab not in self.tabs or tab.pinned:
+    def _move_tab(self, tab, index, group=None):
+        """`index`: its place among the others. The two of a split go together.
+        `group`: the one it is in from now on; into a folder, it's pinned."""
+        folder = group is not None and group.pinned
+        if tab not in self.tabs or (tab.pinned and not folder):
             return
+        if folder and not tab.pinned:
+            self.separate(tab, refresh=False)
+            tab.pinned, tab.home = True, tab.url
+        for t in tab.pair.tabs if tab.pair is not None else (tab,):
+            t.group = group
         if tab.pair is not None:
             index -= tab.pair.other(tab) in [t for t in self.tabs if t is not tab][:index]
         for t in tab.pair.tabs if tab.pair is not None else (tab,):
             self.tabs.remove(t)
-        pins = sum(1 for t in self.tabs if t.pinned)
+        pins = 0 if tab.pinned else sum(1 for t in self.tabs if t.pinned)
         at = max(pins, min(index, len(self.tabs)))
         if 0 < at < len(self.tabs) and self.tabs[at].pair is not None and self.tabs[at].pair is self.tabs[at - 1].pair:
             at += 1  # not between two that are together
@@ -495,6 +505,14 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _tab_action(self, tab, action):
         if action == "pin":
             self.toggle_pin(tab)
+        elif action == "group-new":
+            self.new_group(tab)
+        elif action == "group-out":
+            self.take_from_group(tab)
+        elif action.startswith("group:"):
+            group = next((g for g in groups.of(self.tabs) if g.id == action[6:]), None)
+            if group is not None:
+                self.put_in(tab, group)
         elif action.startswith("space:"):
             space = self.app.spaces.get(action[6:])
             if space is not None:
@@ -532,6 +550,8 @@ class BrowserWindow(Adw.ApplicationWindow):
             while idx < len(self.tabs) and getattr(self.tabs[idx], "opener", None) is after:
                 idx += 1
             tab.opener = after
+            if not after.pinned:
+                tab.group = after.group
             idx = max(idx, pins)
         else:
             idx = len(self.tabs)
@@ -666,7 +686,9 @@ class BrowserWindow(Adw.ApplicationWindow):
             if tab.view:
                 tab._drop_view(tab.view)
             tab.release()
-            tab.url, tab.state, tab.title = tab.home or tab.url, None, ""
+            if tab.home and tab.home != tab.url:
+                tab.title = ""  # that was another page's
+            tab.url, tab.state = tab.home or tab.url, None
             tab.picture = None
             self.update_row(tab)
             others = [t for t in self.tabs if not t.pinned]
@@ -674,7 +696,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 self.select(others[0])
             return
         if remember:
-            self.closed.append((tab.session_record(), self.tabs.index(tab), self.space))
+            self.closed.append((tab.session_record(), self.tabs.index(tab), self.space, tab.group))
             self.closed = self.closed[-30:]
         self._remove(tab, close=True)
 
@@ -684,6 +706,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.app.unfloat(bring_back=False)
         tab.close_dialogs()
         self._remove(tab, close=False)
+        tab.group = None  # its group stays here
 
     def _remove(self, tab, close):
         partner = tab.pair.other(tab) if tab.pair is not None else None
@@ -923,6 +946,98 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.parked.pop(space.id, None)
         self.closed = [c for c in self.closed if c[2] != space.id]
 
+    # -- groups and folders --------------------------------------------------------------
+
+    def new_group(self, tab=None):
+        """Ask for a name, then put the tab in a group (a pin: in a folder)."""
+        tab = tab or self.active
+        if tab not in self.tabs:
+            return None
+        from .group_edit import edit
+        pinned = tab.pinned
+        used = {g.colour for g in groups.of(self.tabs)}
+        colour = next((c for c in range(1, len(COLOURS)) if c not in used), 1)
+
+        def done(name, colour):
+            if tab in self.tabs and tab.pinned == pinned:
+                self.put_in(tab, groups.Group(name, colour, pinned))
+
+        return edit(self, "Folder" if pinned else "Group", None, done, colour)
+
+    def put_in(self, tab, group):
+        """The tab goes last in the group."""
+        if tab not in self.tabs or tab.group is group:
+            return
+        rest = [t for t in self.tabs if t is not tab]
+        last = next((i for i in range(len(rest) - 1, -1, -1) if rest[i].group is group), None)
+        if last is None:  # a new group: where the tab is
+            self._move_tab(tab, self.tabs.index(tab), group)
+        else:
+            self._move_tab(tab, last + 1, group)
+
+    def take_from_group(self, tab):
+        """Out of its group, to just after it. From a folder it's a square again."""
+        group = tab.group
+        if tab not in self.tabs or group is None:
+            return
+        both = tab.pair.tabs if tab.pair is not None else (tab,)
+        for t in both:
+            t.group = None
+            self.tabs.remove(t)
+        at = next((i + 1 for i in range(len(self.tabs) - 1, -1, -1) if self.tabs[i].group is group), None)
+        if at is None:
+            at = sum(1 for t in self.tabs if t.pinned) if not tab.pinned else 0
+        self.tabs[at:at] = both
+        self.refresh_rows(animate=True)
+
+    def move_group(self, group, before):
+        """The whole group, to where the tab `before` is, or its group; None: last."""
+        if before is not None and (before.group is group or before.pinned != group.pinned):
+            return
+        moving = [t for t in self.tabs if t.group is group]
+        if not moving or (before is None and group.pinned):
+            return
+        if before is not None:
+            whole = before.pair.tabs if before.pair is not None else (before,)
+            front = [i for i, t in enumerate(self.tabs)
+                     if t in whole or (before.group is not None and t.group is before.group)]
+            # Dragged down, it goes past what it's dropped on; up, before it.
+            down = self.tabs.index(moving[0]) < front[0]
+            mark = self.tabs[front[-1] if down else front[0]]
+        rest = [t for t in self.tabs if t.group is not group]
+        at = len(rest) if before is None else rest.index(mark) + down
+        self.tabs = rest[:at] + moving + rest[at:]
+        self.refresh_rows(animate=True)
+
+    def _group_action(self, group, action):
+        members = [t for t in self.tabs if t.group is group]
+        if not members:
+            return
+        if action == "fold":
+            group.collapsed = not group.collapsed
+            self.refresh_rows(animate=True)
+        elif action == "edit":
+            from .group_edit import edit
+
+            def done(name, colour):
+                group.name, group.colour = name, colour
+                self.refresh_rows()
+
+            edit(self, group.word, group, done)
+        elif action == "ungroup":
+            for t in members:
+                t.group = None
+            self.refresh_rows(animate=True)
+        elif action == "close":
+            if self.active in members:
+                # Go elsewhere first, or each one closed would wake the next.
+                i = self.tabs.index(members[-1]) + 1
+                other = next((t for t in [*self.tabs[i:], *reversed(self.tabs[:i])] if t.group is not group), None)
+                if other is not None:
+                    self.select(other)
+            for t in sorted(members, key=lambda t: t is self.active):
+                self.close_tab(t, really=True)
+
     # -- side by side ------------------------------------------------------------------
 
     def on_screen(self, tab):
@@ -945,6 +1060,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         # Lined up after the tab in front, whichever of them that is.
         lead = second if second is self.active else first
         other = pair.other(lead)
+        other.group = lead.group
         self.tabs.remove(other)
         self.tabs.insert(self.tabs.index(lead) + 1, other)
         if select:
@@ -1052,13 +1168,15 @@ class BrowserWindow(Adw.ApplicationWindow):
     def reopen_closed(self):
         if not self.closed:
             return
-        rec, i, space = self.closed.pop()
+        rec, i, space, group = self.closed.pop()
         if space != self.space:
             self.go_space(self.app.spaces.get(space))  # with the sign-ins it had
         tab = self.open_tab(rec["url"], select=False, title=rec["title"], state=rec["state"], lazy=True)
         self.tabs.remove(tab)
         pins = sum(1 for t in self.tabs if t.pinned)
         self.tabs.insert(max(pins, min(i, len(self.tabs))), tab)
+        if group is not None and not group.pinned:
+            tab.group = group  # back again with its first tab, if it had gone
         self._leave(self.active)
         self.active = tab
         self.refresh_rows(animate=True)
@@ -1067,6 +1185,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     def toggle_pin(self, tab):
         self.separate(tab, refresh=False)
         tab.pinned = not tab.pinned
+        tab.group = None
         tab.home = tab.url if tab.pinned else None
         self.tabs.remove(tab)
         pins = sum(1 for t in self.tabs if t.pinned)
@@ -1078,6 +1197,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         t = self.active
         if not t or t.pinned:
             return
+        both = t.pair.tabs if t.pair is not None else (t,)
         # Past one tab, or both of a split. The two of a split move as one.
         items = []
         for x in self.tabs:
@@ -1086,7 +1206,24 @@ class BrowserWindow(Adw.ApplicationWindow):
                 items.append(item)
         i = next(n for n, item in enumerate(items) if t in item)
         j = i + step
-        if 0 <= j < len(items) and not items[j][0].pinned:
+        beyond = items[j][0] if 0 <= j < len(items) and not items[j][0].pinned else None
+        if t.group is not None and (beyond is None or beyond.group is not t.group):
+            for x in both:
+                x.group = None  # at its end: out of the group, and no further
+            self.refresh_rows(animate=True)
+        elif beyond is None:
+            return
+        elif beyond.group is not t.group and not beyond.group.collapsed:
+            for x in both:
+                x.group = beyond.group  # into it, at the near end
+            self.refresh_rows(animate=True)
+        elif beyond.group is not t.group:
+            self.tabs = [x for x in self.tabs if x not in both]
+            past = [n for n, x in enumerate(self.tabs) if x.group is beyond.group]
+            at = past[-1] + 1 if step > 0 else past[0]
+            self.tabs[at:at] = both
+            self.refresh_rows(animate=True)
+        else:
             items[i], items[j] = items[j], items[i]
             self.tabs = [x for item in items for x in item]
             self.refresh_rows(animate=True)
@@ -1702,6 +1839,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 Gdk.KEY_c: self.copy_clean,
                 Gdk.KEY_k: lambda: self.step_space(1),
                 Gdk.KEY_j: lambda: self.step_space(-1),
+                Gdk.KEY_g: self.new_group,
             }
             if Gdk.KEY_1 <= k <= Gdk.KEY_9 and self.space is not None:
                 spaces = self.app.spaces.list

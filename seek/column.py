@@ -15,7 +15,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gsk, Gtk, Pango  # noqa: E402
 
-from . import motion  # noqa: E402
+from . import groups, motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .pages import icon_of  # noqa: E402
 from .names import display  # noqa: E402
@@ -140,7 +140,10 @@ class Column(Gtk.Box):
     __gsignals__ = {
         "tab-activated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "tab-closed": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
-        "tab-moved": (GObject.SignalFlags.RUN_FIRST, None, (object, int)),
+        "tab-moved": (GObject.SignalFlags.RUN_FIRST, None, (object, int, object)),  # its place, its group
+        "tab-to-group": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+        "group-moved": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),  # to where this tab is
+        "group-action": (GObject.SignalFlags.RUN_FIRST, None, (object, str)),
         "tab-action": (GObject.SignalFlags.RUN_FIRST, None, (object, str)),
         # A click on the tab you're on: its site card, from the row.
         "tab-card": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
@@ -165,12 +168,13 @@ class Column(Gtk.Box):
         self.add_css_class("column")
         self.set_hexpand(False)
         self._tabs = []
-        self._shown = []      # unpinned tabs, in row order
-        self._slots = {}      # tab -> _Slot
+        self._shown = []      # what has a row, in order: tabs and the groups' headings
+        self._slots = {}      # tab or group -> _Slot
         self._pins = {}       # tab -> Gtk.Button
         self._active = None
         self._highlight_to = None  # the margin-top the highlight is at or going to
         self._menu_tab = None
+        self._menu_group = None
         self.dragging = None  # the tab being dragged from here
         self._playing = []
         self.width = clamp_width(settings["sidebar_width"])
@@ -423,8 +427,8 @@ class Column(Gtk.Box):
         kept and the others make or give up room on the glide spring."""
         was_row = self._active in self._shown
         self._tabs = list(tabs)
-        pinned = [t for t in self._tabs if t.pinned]
-        shown = [t for t in self._tabs if not t.pinned]
+        pinned = [t for t in self._tabs if t.pinned and t.group is None]
+        shown = groups.lines(self._tabs, active)
         self._set_pins(pinned)
         if animate and not motion.reduced():
             self._reflow(shown)
@@ -435,6 +439,10 @@ class Column(Gtk.Box):
             at = tab.pair.tabs.index(tab) if getattr(tab, "pair", None) is not None else None
             (slot.add_css_class if at == 0 else slot.remove_css_class)("split-first")
             (slot.add_css_class if at == 1 else slot.remove_css_class)("split-second")
+            if isinstance(tab, groups.Group):
+                self._update_heading(tab)
+            else:
+                (slot.row.add_css_class if tab.group is not None else slot.row.remove_css_class)("in-group")
         # The highlight moves from where it is, on the same spring as the rows.
         self._place(active, glide=animate, was_row=was_row)
 
@@ -489,6 +497,9 @@ class Column(Gtk.Box):
 
     def select(self, tab):
         """Scroll the tab's row into view, then glide the highlight to it."""
+        if groups.lines(self._tabs, tab) != self._shown:
+            self.set_tabs(self._tabs, tab, animate=True)  # a folded group shows the tab in front
+            return
         self._place(tab, glide=True)
 
     def _place(self, tab, glide, was_row=None):
@@ -547,7 +558,10 @@ class Column(Gtk.Box):
         GLib.idle_add(lambda: self._scroll_to(y) and False)
 
     def update(self, tab):
-        if tab.pinned:
+        if isinstance(tab, groups.Group):
+            self._update_heading(tab)
+            return
+        if tab.pinned and tab.group is None:
             b = self._pins.get(tab)
             if b is None:
                 return
@@ -618,7 +632,69 @@ class Column(Gtk.Box):
             self.update(tab)
         self.pins.set_visible(bool(pinned))
 
+    def _make_heading(self, group, room):
+        row = Gtk.Box(spacing=8)
+        row.add_css_class("tab-row")
+        row.add_css_class("group-row")
+        row.set_size_request(-1, ROW_H)
+        row.mark = Gtk.Image(pixel_size=12)
+        row.mark.set_size_request(16, 16)
+        row.title = Gtk.Label(xalign=0, hexpand=True)
+        row.title.add_css_class("title")
+        row.title.set_ellipsize(Pango.EllipsizeMode.END)
+        row.count = Gtk.Label()
+        row.count.add_css_class("count")
+        for part in (row.mark, row.title, row.count):
+            row.append(part)
+        bin_ = ScaleBin(row)
+        click = Gtk.GestureClick(button=0)
+
+        def pressed(g, _n, x, y):
+            if g.get_current_button() == 1:
+                _press(g.get_widget(), 0.97)
+            elif g.get_current_button() == 3:
+                g.set_state(Gtk.EventSequenceState.CLAIMED)
+                self._menu_group = group
+                self._show_menu(g.get_widget(), self.group_menu(group), x, y)
+
+        def released(g, *_):
+            if g.get_current_button() == 1:
+                _press(g.get_widget(), 1.0)
+                self.emit("group-action", group, "fold")
+
+        click.connect("pressed", pressed)
+        click.connect("released", released)
+        click.connect("stopped", lambda g: _press(g.get_widget(), 1.0))
+        bin_.add_controller(click)
+        src = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+        src.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(f"group:{group.id}"))
+        src.connect("drag-begin", lambda s, _d: s.set_icon(Gtk.WidgetPaintable.new(s.get_widget()), 20, 14))
+        bin_.add_controller(src)
+        bin_.add_controller(self._drop_target(group))
+        slot = _Slot(bin_, room=room)
+        slot.row = row
+        self._slots[group] = slot
+        return slot
+
+    def _update_heading(self, group):
+        slot = self._slots.get(group)
+        if slot is None:
+            return
+        row = slot.row
+        inside = sum(1 for t in self._tabs if t.group is group)
+        if group.pinned:
+            row.mark.set_from_icon_name("folder-symbolic" if group.collapsed else "folder-open-symbolic")
+        else:
+            row.mark.set_from_icon_name("pan-end-symbolic" if group.collapsed else "pan-down-symbolic")
+        row.title.set_label(group.name)
+        row.count.set_label(str(inside) if group.collapsed else "")
+        row.set_tooltip_text(f"{group.name} · {inside} tab{'' if inside == 1 else 's'}")
+        for i in range(groups.COLOURS):
+            (row.add_css_class if i == group.colour else row.remove_css_class)(f"colour-{i}")
+
     def _make_slot(self, tab, room=PITCH):
+        if isinstance(tab, groups.Group):
+            return self._make_heading(tab, room)
         row = Gtk.Box(spacing=8)
         row.add_css_class("tab-row")
         row.set_size_request(-1, ROW_H)
@@ -728,12 +804,27 @@ class Column(Gtk.Box):
         return target
 
     def _on_drop(self, tab_id, onto):
+        """Something from the column let go on a tab, a group's heading, or
+        (None) the last row."""
+        group = next((g for g in groups.of(self._tabs) if f"group:{g.id}" == tab_id), None)
+        if group is not None:
+            on = onto if not isinstance(onto, groups.Group) else next(t for t in self._tabs if t.group is onto)
+            self.emit("group-moved", group, on)
+            return True
         moving = next((t for t in self._tabs if str(id(t)) == tab_id), None)
-        if moving is None or moving is onto or moving.pinned:
+        if moving is None or moving is onto:
+            return False
+        if isinstance(onto, groups.Group):
+            if moving.pinned and not onto.pinned:
+                return False
+            self.emit("tab-to-group", moving, onto)
+            return True
+        into = onto.group if onto is not None else None
+        if moving.pinned and (into is None or not into.pinned):
             return False
         rest = [t for t in self._tabs if t is not moving]
         index = rest.index(onto) if onto is not None else len(rest)
-        self.emit("tab-moved", moving, index)
+        self.emit("tab-moved", moving, index, into)
         return True
 
     # -- what plays out of sight -----------------------------------------------
@@ -862,8 +953,10 @@ class Column(Gtk.Box):
     # -- the context menu ------------------------------------------------------
 
     def _popup_menu(self, widget, tab, x, y):
-        self._menu_tab = tab
-        menu = self.tab_menu(tab)
+        self._menu_tab, self._menu_group = tab, None
+        self._show_menu(widget, self.tab_menu(tab), x, y)
+
+    def _show_menu(self, widget, menu, x, y):
         pop = Gtk.PopoverMenu.new_from_model(menu)
         pop.set_has_arrow(False)
         pop.set_parent(widget)
@@ -895,6 +988,15 @@ class Column(Gtk.Box):
         if not tab.asleep:
             first.append("Put to Sleep", "column.act::sleep")
         menu.append_section(None, first)
+        into = Gio.Menu()
+        for g in groups.of(self._tabs):
+            if g.pinned == tab.pinned and g is not tab.group:
+                into.append(g.name, f"column.act::group:{g.id}")
+        word = "Folder" if tab.pinned else "Group"
+        into.append(f"New {word}…", "column.act::group-new")
+        first.append_submenu(f"Move to {word}", into)
+        if tab.group is not None:
+            first.append(f"Take Out of {word}", "column.act::group-out")
         others = [s for s in self.spaces if s.id != self.space]
         if others:
             to = Gio.Menu()
@@ -908,9 +1010,21 @@ class Column(Gtk.Box):
         menu.append_section(None, last)
         return menu
 
+    def group_menu(self, group):
+        menu, first, last = Gio.Menu(), Gio.Menu(), Gio.Menu()
+        first.append("Unfold" if group.collapsed else "Fold", "column.act::fold")
+        first.append("Edit…", "column.act::edit")
+        last.append("Delete Folder, Keep Its Pins" if group.pinned else "Ungroup", "column.act::ungroup")
+        last.append("Delete Folder and Its Pins" if group.pinned else "Close Group", "column.act::close")
+        menu.append_section(None, first)
+        menu.append_section(None, last)
+        return menu
+
     def _on_menu_action(self, _action, param):
         tab = self._menu_tab
-        if tab is not None:
+        if self._menu_group is not None:
+            self.emit("group-action", self._menu_group, param.get_string())
+        elif tab is not None:
             self.emit("tab-action", tab, param.get_string())
 
 

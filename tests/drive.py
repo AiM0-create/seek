@@ -13,6 +13,7 @@ usage: drive.py PHASE PORT
   dark     light pages darkened, dark ones left alone, a site switched by hand
   passwords  accounts offered, filled, kept and listed, with made-up ones
   spaces   rows of tabs with sign-ins of their own, switched, moved, kept and deleted
+  groups   tabs under a heading that folds, and pins in folders
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -1477,10 +1478,10 @@ def lifecycle(app):
         w.close_tab(pp)
     yield ("wait", 300)
     alive = yield ("js", op, "String(document.title)")
-    check("lone_survivor_unshared", before == (True, True) and not op.shares_process and op.group is None
+    check("lone_survivor_unshared", before == (True, True) and not op.shares_process and op.kin is None
           and alive == '"Opener"',
           f"shared before {before}; after the popup closed: opener shares {op.shares_process}, "
-          f"group {op.group}, page answers {alive}")
+          f"group {op.kin}, page answers {alive}")
 
     # -- closing a window with shared tabs: nothing comes back into close_tab,
     # select or a wake, and no view is made after the tabs are let go
@@ -2262,7 +2263,7 @@ def pages_phase(app):
     check("Ctrl+Shift+T brings it back", w.active.native is not None and w.active.url == "seek://downloads")
     records = [{k: v for k, v in t.session_record().items() if k != "left"} for t in w.tabs]
     check("the session remembers it by its address", {"url": "seek://downloads", "title": "Downloads", "pinned": False,
-          "home": None, "state": None} in records)
+          "home": None, "state": None, "group": None} in records)
 
     # https first: a site that has only http still opens.
     # Asked for while another page is still on its way, when WebKit names that one.
@@ -2903,6 +2904,204 @@ def spaces_phase(app):
     check("a closed window is freed", ref() is None)
 
 
+# -- groups and folders ------------------------------------------------------------
+
+def groups_phase(app):
+    from seek import groups as G
+    from seek.session import parse_session
+    w = app.windows[0]
+    w.field.close()
+    col = w.column
+    CA = C | Gdk.ModifierType.ALT_MASK
+
+    def rows():
+        """The column's rows as drawn, checked against what it thinks it shows."""
+        names = []
+        for x in col._shown:
+            names.append(x.name.upper() if isinstance(x, G.Group) else x.url.rsplit("?", 1)[-1])
+        real = [c for c in walk(col.rows) if c.get_parent() is col.rows and c.get_can_target()]
+        return " ".join(names) if len(real) == len(col._shown) + 1 else f"{len(real)} widgets for {names}"
+
+    def drop(what, onto):
+        value = f"group:{what.id}" if isinstance(what, G.Group) else str(id(what))
+        return col._on_drop(value, onto)
+
+    def dialog(name):
+        d = w.get_visible_dialog()
+        d.parts[0].set_text(name)
+        d.emit("response", "save")
+        d.force_close()
+
+    t = {}
+    for n in "abcdef":
+        t[n] = w.open_tab(f"{BASE}/page2.html?{n}", select=n == "a")
+        yield ("until", loaded(t[n], n), 15)
+    a, b, c, d, e, f = t.values()
+    check("no groups at first", rows() == "a b c d e f", rows())
+
+    # A group, by the key.
+    w.select(b)
+    key(w, Gdk.KEY_g, CA)
+    yield ("wait", 500)
+    shot(w, "60-group-new")
+    dialog("Trip")
+    yield ("wait", 600)
+    trip = b.group
+    check("Ctrl+Alt+G groups the tab in front", trip and trip.name == "Trip" and rows() == "a TRIP b c d e f", rows())
+    y = col._highlight_to
+    check("the highlight is on its row", y == 6 + 2 * 30 and w.active is b, str(y))
+    drop(d, trip)
+    check("a tab dropped on the heading goes last in it", rows() == "a TRIP b d c e f" and d.group is trip, rows())
+    drop(f, b)
+    check("one dropped on a tab in it takes its place", rows() == "a TRIP f b d c e", rows())
+    new = w.open_tab(f"{BASE}/page2.html?n", after=b, select=False)
+    yield ("until", loaded(new, "n"), 15)
+    check("a link's tab opens in the group", new.group is trip and rows() == "a TRIP f b n d c e", rows())
+    drop(b, c)
+    check("one dropped outside leaves it", b.group is None and rows() == "a TRIP f n d b c e", rows())
+    yield ("wait", 600)
+    shot(w, "61-group")
+
+    # Folding.
+    w.select(a)
+    w._group_action(trip, "fold")
+    yield ("until", lambda: rows() == "a TRIP b c e", 5)
+    check("folded, its tabs have no rows", rows() == "a TRIP b c e" and col._slots[trip].row.count.get_label() == "3", rows())
+    w.cycle(1)
+    yield ("until", lambda: rows() == "a TRIP f b c e", 5)
+    check("the tab in front still has its row", w.active is f and rows() == "a TRIP f b c e", rows())
+    shot(w, "62-folded")
+    w.select(c)
+    yield ("until", lambda: rows() == "a TRIP b c e", 5)
+    check("until another is", rows() == "a TRIP b c e", rows())
+    y = col._highlight_to
+    check("with the highlight where the rows are now", y == 6 + 3 * 30, str(y))
+
+    # Moving by the keys.
+    w.select(b)
+    w.move_active(-1)
+    check("the keys go past a folded group", rows() == "a b TRIP c e", rows())
+    w._group_action(trip, "fold")
+    w.move_active(1)
+    check("into an open one", b.group is trip and rows() == "a TRIP b f n d c e", rows())
+    for _ in range(3):
+        w.move_active(1)
+    check("along it", b.group is trip and rows() == "a TRIP f n d b c e", rows())
+    w.move_active(1)
+    check("and out at its end", b.group is None and rows() == "a TRIP f n d b c e", rows())
+
+    # Whole groups.
+    w.put_in(e, G.Group("Work", 2))
+    work = e.group
+    check("a second group", rows() == "a TRIP f n d b c WORK e", rows())
+    drop(work, a)
+    check("a heading takes its group along, up", rows() == "WORK e a TRIP f n d b c", rows())
+    drop(work, trip)
+    check("down past another", rows() == "a TRIP f n d WORK e b c", rows())
+    drop(work, None)
+    check("and to the end", rows() == "a TRIP f n d b c WORK e", rows())
+    w.join(f, a)
+    check("a split is in one group", a.group is trip and f.group is trip and rows() == "TRIP f a n d b c WORK e", rows())
+    w.separate(a)
+    w.take_from_group(a)
+    check("taken out, to just after it", rows() == "TRIP f n d a b c WORK e", rows())
+
+    # Folders.
+    w.toggle_pin(a)
+    check("a pin is a square", a in col._pins and rows() == "TRIP f n d b c WORK e", rows())
+    w.put_in(a, G.Group("Daily", 3, pinned=True))
+    daily = a.group
+    check("in a folder it's a row, above the rest", a not in col._pins and rows() == "DAILY a TRIP f n d b c WORK e", rows())
+    drop(b, daily)
+    check("a tab dropped on a folder is pinned", b.pinned and b.home == b.url and rows() == "DAILY a b TRIP f n d c WORK e", rows())
+    check("a pin can't go in a group of tabs", not drop(b, trip) and not drop(b, c) and b.group is daily)
+    check("nor a folder among them", (drop(daily, c), rows())[1].startswith("DAILY a b"), rows())
+    drop(b, a)
+    check("pins change places in it", rows().startswith("DAILY b a TRIP"), rows())
+    w.select(b)
+    w.close_tab(b)
+    check("closing one puts it down", b in w.tabs and b.view is None and b.title and w.active is not b)
+    yield ("wait", 600)
+    shot(w, "63-folder")
+
+    def labels(menu, out):
+        for i in range(menu.get_n_items()):
+            v = menu.get_item_attribute_value(i, "label", None)
+            out += [v.get_string()] if v else []
+            for link in ("section", "submenu"):
+                m = menu.get_item_link(i, link)
+                if m is not None:
+                    labels(m, out)
+        return out
+
+    m = labels(col.tab_menu(c), [])
+    check("a tab's menu names the groups", "Move to Group" in m and "Trip" in m and "Work" in m and "Daily" not in m
+          and "Take Out of Group" not in m, str(m))
+    m = labels(col.tab_menu(a), [])
+    check("a pin's the folders", "Move to Folder" in m and "Take Out of Folder" in m and "Trip" not in m, str(m))
+    col._popup_menu(col._slots[c], c, 5, 5)
+    yield ("wait", 300)
+    col._menu_group = None
+    col.activate_action("column.act", GLib.Variant("s", f"group:{work.id}"))
+    check("and puts it in one", c.group is work, rows())
+    w.take_from_group(c)
+
+    # Closing and coming back.
+    w.select(n_ := new)
+    w._group_action(trip, "close")
+    yield ("wait", 600)
+    check("a group closes whole, and the page beside it is in front", "TRIP" not in rows() and n_.view is None
+          and w.active is not None and w.active.group is not trip and len(w.closed) >= 3, rows())
+    w.reopen_closed()
+    w.reopen_closed()
+    yield ("wait", 500)
+    check("its tabs come back into it", rows().count("TRIP") == 1 and sum(x.group is trip for x in w.tabs) == 2, rows())
+    w._group_action(trip, "fold")
+    w.select(c)
+    app.save_session()
+    before = rows()
+    wd = parse_session(storage.read_json(storage.SESSION_FILE, None))[0]
+    check("groups are in the session", {g["name"] for g in wd["groups"].values()} == {"Trip", "Work", "Daily"}, str(wd["groups"]))
+    app._restore()
+    w2 = app.windows[-1]
+    yield ("wait", 800)
+    col, kept = w2.column, w
+    check("and come back from it as they were", w2 is not kept and rows() == before
+          and next(g for g in G.of(w2.tabs) if g.name == "Trip").collapsed, f"{rows()} / {before}")
+    # A space parks them, and has them again.
+    space = app.spaces.add("Other")
+    w2.go_space(space)
+    check("another space has none", not col._shown or rows() == "", rows())
+    app.save_session()
+    w2.go_space(app.spaces.list[0])
+    check("they're there again on the way back", rows() == before, rows())
+    parked = parse_session(storage.read_json(storage.SESSION_FILE, None))[-1]["parked"]
+    check("a parked row keeps its groups in the session", parked and len(parked[0]["groups"]) == 3, str(parked)[:200])
+    w2.close()
+    col = w.column
+    yield ("wait", 500)
+    w._group_action(daily, "ungroup")
+    check("a deleted folder leaves its pins as squares", a in col._pins and b in col._pins and "DAILY" not in rows(), rows())
+    w._group_action(work, "edit")
+    yield ("wait", 300)
+    dialog("Office")
+    check("a group is renamed", "OFFICE" in rows() and col._slots[work].row.title.get_label() == "Office", rows())
+    yield ("wait", 500)
+    shot(w, "64-end")
+    out = w.app.empty_window(False, w.space)
+    w.take_out(e)
+    out.adopt_tab(e)
+    check("a tab in another window is in no group", e.group is None and "OFFICE" not in rows(), rows())
+    ref = weakref.ref(w2)
+    del w2
+    for _ in range(20):
+        gc.collect()
+        yield ("wait", 100)
+        if ref() is None:
+            break
+    check("a closed window is freed", ref() is None)
+
+
 # -- passwords ---------------------------------------------------------------------
 
 def passwords_phase(app):
@@ -3328,7 +3527,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

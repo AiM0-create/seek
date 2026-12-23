@@ -48,6 +48,7 @@ class Tab:
         self.url = url
         self.title = title
         self.pinned = pinned
+        self.group = None  # the group or folder it's in (groups.py)
         self.home = home or (url if pinned else None)
         self.state = state  # serialized back/forward history while asleep
         self.scroll = None
@@ -75,7 +76,7 @@ class Tab:
         self.signin_url = None  # the page that script is in
         self.sent = self.named = self.caret = None  # a sign-in on its way, the name before it, the box in use
         self.moved_on = False  # a new page came since
-        self.group = None  # the tabs whose pages share this tab's web process (opener and popups)
+        self.kin = None  # the tabs whose pages share this tab's web process (opener and popups)
         self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.page.add_css_class("page")
@@ -110,7 +111,7 @@ class Tab:
 
     @property
     def shares_process(self):
-        return self.group is not None
+        return self.kin is not None
 
     @property
     def asleep(self):
@@ -284,7 +285,7 @@ class Tab:
         if self.loading:
             return "still loading"
         front = self.window.active
-        if self.group is not None and front in self.group:
+        if self.kin is not None and front in self.kin:
             return "opened the page on screen"
         return None
 
@@ -367,14 +368,14 @@ class Tab:
         of the group still lives, the view is disposed, which closes its
         page and drops its handlers; otherwise the process is ended. Nothing
         here ever closes the tab (no try_close())."""
-        group, self.group = self.group, None
+        group, self.kin = self.kin, None
         others = []
         if group is not None:
             group.discard(self)
             others = [t for t in group if t.view is not None]
             if len(group) <= 1:
                 for t in group:
-                    t.group = None  # a lone survivor shares its process with nobody now
+                    t.kin = None  # a lone survivor shares its process with nobody now
         if others:
             # Disposed, the view closes its page and drops its handlers (as
             # GTK 3's destroy did); the process stays for the other page.
@@ -394,6 +395,7 @@ class Tab:
             except (GLib.Error, AttributeError):
                 pass
         return {"url": self.url, "title": self.title, "pinned": self.pinned, "home": self.home, "state": state,
+                "group": self.group.id if self.group is not None else None,
                 "left": int(time.time() if self.window.on_screen(self) else self.last_active)}
 
     def run(self, script, callback=None):
@@ -688,9 +690,9 @@ class Tab:
         tab.url = uri
         view = tab.make_view(related=v, url_for_shield=uri)
         # The opener's process is the popup's too.
-        group = self.group if self.group is not None else set()
+        group = self.kin if self.kin is not None else set()
         group.update((self, tab))
-        self.group = tab.group = group
+        self.kin = tab.kin = group
         w.select(tab)
         if put_away is not None:
             # Not inside the opener's own "create": just after it.
