@@ -27,6 +27,7 @@ from .archive import Archive  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
+from .jar import last_look  # noqa: E402
 from .spaces import Spaces  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
@@ -319,13 +320,26 @@ class SeekApp(Adw.Application):
             self.save_session()
         if not self.windows:
             # Unless a window has opened since (a link handed over just now).
-            GLib.idle_add(lambda: (not self.windows and self.quit(), False)[1])
+            self._leave(lambda: not self.windows)
 
     def quit_all(self):
         self._quitting = True
         self.save_session()
         self.unfloat(bring_back=False)
-        self.quit()
+        self._leave(lambda: True)
+
+    def _leave(self, still):
+        """Quit once the session cookies set last are written (jar.py), if
+        `still` says so by then."""
+        self.hold()  # with its last window gone, GTK would end it here
+
+        def done():
+            if still():
+                self.quit()
+            self.release()
+            return False
+
+        last_look([p.jar for p in self.profiles.values()], lambda: GLib.idle_add(done))
 
     # -- tabs left alone ----------------------------------------------------------------
 
@@ -580,8 +594,7 @@ class SeekApp(Adw.Application):
 
         def answered(dialog, res):
             if dialog.choose_finish(res) == "clear":
-                profile.session.get_website_data_manager().clear(
-                    WebKit.WebsiteDataTypes.ALL, 0, None, cleared)
+                profile.clear(cleared)
 
         d.choose(w, None, answered)
 

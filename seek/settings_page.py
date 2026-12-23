@@ -171,7 +171,7 @@ SECTIONS = [
                 "engine google brave duckduckgo startpage kagi"),
         ]),
         ("Starting", [
-            Row("Open the tabs from last time", "Off, Seek starts with an empty window",
+            Row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 toggle("restore_session"), "restore session startup reopen windows"),
             Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
         ]),

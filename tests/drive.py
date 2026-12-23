@@ -14,6 +14,7 @@ usage: drive.py PHASE PORT
   passwords  accounts offered, filled, kept and listed, with made-up ones
   spaces   rows of tabs with sign-ins of their own, switched, moved, kept and deleted
   groups   tabs under a heading that folds, and pins in folders
+  signins  session cookies written down, then (signins2, the same profile) brought back
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -3102,6 +3103,113 @@ def groups_phase(app):
     check("a closed window is freed", ref() is None)
 
 
+# -- session cookies ---------------------------------------------------------------
+
+def _cookie_server():
+    """A site that signs you in with a session cookie: (address, what each
+    request for a path came with)."""
+    import http.server
+    import threading
+    seen = {}
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen[self.path] = self.headers.get("Cookie") or ""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if self.path.startswith("/in"):
+                self.send_header("Set-Cookie", "sid=secret; HttpOnly; SameSite=Strict")
+                self.send_header("Set-Cookie", "lasts=1; Max-Age=9999")
+            self.end_headers()
+            self.wfile.write(b"<title>site</title><p>site")
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://localhost:{server.server_port}", seen
+
+
+def _kept(profile):
+    data = storage.read_json(profile.jar.file, None)
+    return {c["name"]: c["value"] for c in data["cookies"]} if data else None
+
+
+def signins_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    site, seen = _cookie_server()
+    home = app.profile
+    a = w.open_tab(f"{site}/in")
+    yield ("until", loaded(a, "/in"), 15)
+    yield ("until", lambda: _kept(home), 12)
+    check("a sign-in without an expiry is written down, and only that", _kept(home) == {"sid": "secret"}, str(_kept(home)))
+    check("in a file only you can read", home.jar.file.stat().st_mode & 0o777 == 0o600, oct(home.jar.file.stat().st_mode))
+    yield ("js", a, "document.cookie = 'script=1'")
+    yield ("until", lambda: "script" in _kept(home), 12)
+    check("one set by a script too", "script" in _kept(home), str(_kept(home)))
+
+    p = app.new_window(private=True)
+    b = p.open_tab(f"{site}/in?private")
+    yield ("until", loaded(b, "private"), 15)
+    check("a private window keeps none", b.profile.jar is None and seen["/in?private"] == "")
+    p.close()
+    w.present()
+    work = app.spaces.add("Work")
+    w.go_space(work)
+    w.field.close()
+    c = w.open_tab(f"{site}/in?work")
+    yield ("until", loaded(c, "work"), 15)
+    check("a space with sign-ins of its own starts without", seen["/in?work"] == "", seen["/in?work"])
+    yield ("js", c, "document.cookie = 'where=work'")
+    yield ("until", lambda: "where" in (_kept(c.profile) or {}), 12)
+    check("and keeps its own apart", "where" in _kept(c.profile) and "where" not in _kept(home))
+    w.go_space(app.spaces.list[0])
+    yield ("wait", 300)
+    # Quitting a moment after: the harness does, once this returns.
+    yield ("js", a, "document.cookie = 'late=1'")
+    yield ("until", lambda: home.jar.dirty, 5)
+    check("one set just before quitting isn't written yet", "late" not in _kept(home))
+
+
+def signins2_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    site, seen = _cookie_server()
+    home = app.profile
+    # As the first page there is: nothing waits for the jar.
+    a = w.open_tab(f"{site}/who")
+    yield ("until", lambda: "/who" in seen, 15)
+    sent = dict(x.split("=", 1) for x in seen["/who"].split("; ") if x)
+    check("after a restart the first page is signed in", sent == {"sid": "secret", "script": "1", "late": "1", "lasts": "1"}, str(sent))
+    yield ("until", loaded(a, "/who"), 10)
+    r = yield ("js", a, "document.cookie")
+    check("a cookie scripts couldn't read still can't be", "sid" not in r and "script" in r, r)
+    work = app.spaces.list[-1]
+    w.go_space(work)
+    w.field.close()
+    c = w.open_tab(f"{site}/who?work")
+    yield ("until", loaded(c, "who?work"), 15)
+    check("each space has its own back", "where=work" in seen["/who?work"] and "late" not in seen["/who?work"], seen["/who?work"])
+    w.go_space(app.spaces.list[0])
+
+    done = []
+    home.clear(lambda *_: done.append(1))
+    yield ("until", lambda: done, 10)
+    check("clearing the site data takes the file", not home.jar.file.exists())
+    yield ("wait", 6500)
+    b = w.open_tab(f"{site}/who?cleared")
+    yield ("until", loaded(b, "cleared"), 10)
+    check("and it stays away", not home.jar.file.exists() and seen["/who?cleared"] == "", seen["/who?cleared"])
+    check("the other space keeps its own", "where" in _kept(c.profile))
+    app.settings["restore_session"] = False
+    c.profile.jar.changed()
+    yield ("until", lambda: not c.profile.jar.file.exists(), 12)
+    check("without last time's tabs nothing is kept", not c.profile.jar.file.exists())
+    app.settings["restore_session"] = True
+
+
 # -- passwords ---------------------------------------------------------------------
 
 def passwords_phase(app):
@@ -3527,7 +3635,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

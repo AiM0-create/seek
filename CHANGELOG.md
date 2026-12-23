@@ -2,6 +2,9 @@
 
 ## Next
 
+- **You stay signed in after a restart**, on the sites whose sign-in has no expiry too. Seek keeps those cookies for two
+  weeks from when it was last used, in a file only you can read, one for each space with sign-ins of its own. Private
+  windows keep none, clearing the site data clears them, and with "Open the tabs from last time" off they aren't kept.
 - **Tab groups and pin folders.** Right-click a tab, "Move to Group", or press `Ctrl+Alt+G`: its tabs sit together under a
   coloured heading. Click the heading to fold it; the page in front keeps its row. Drag tabs in and out, or a heading to
   move the whole group. Pins go in folders the same way, and are rows with their names there. Groups come back with the

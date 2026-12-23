@@ -157,6 +157,7 @@ this, so they never touch your real browser.
 | `seek/shield.py` | Downloads the filter lists, runs the compiler, loads the rules into WebKit, per-site off switch |
 | `seek/compile.py` | Compiles the rules in a process of its own, so the window never pays for it |
 | `seek/youtube.js`, `seek/youtube-mute.js` | YouTube's own ads, which no filter list can stop (from Search, MIT) |
+| `seek/jar.py` | Session cookies, kept from one run to the next |
 | `seek/groups.py`, `seek/group_edit.py` | Tab groups and pin folders, and the dialog that names one |
 | `seek/spaces.py`, `seek/spaces_page.py` | Spaces and the profile each uses, and `seek://spaces` |
 | `seek/dusk.py`, `seek/dusk.js` | Dark pages for sites that have none (the script is from Search, MIT) |

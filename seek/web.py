@@ -13,7 +13,7 @@ gi.require_version("JavaScriptCore", "6.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
-from . import address, bookmarks, spaces, storage  # noqa: E402
+from . import address, bookmarks, jar, spaces, storage  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .history import History  # noqa: E402
 from .address import is_local  # noqa: E402, F401
@@ -188,6 +188,7 @@ class Profile:
         if key:
             self._data.mkdir(parents=True, exist_ok=True)
         self._history = self._bookmarks = None
+        self.jar = None if private else jar.Jar(app.settings, self._data)  # its session cookies
         self._session = None
         self.permissions = SitePermissions()
         self.http_only = set()  # hosts found to have no https, until Seek quits
@@ -214,7 +215,22 @@ class Profile:
         self.history.clear()
         self.bookmarks.tree = []
         self.bookmarks.changed()
-        self.session.get_website_data_manager().clear(WebKit.WebsiteDataTypes.ALL, 0, None, None)
+        self.clear()
+
+    def clear(self, done=None):
+        """Its cookies and site data. done(manager, result) after."""
+        self.session  # opened first, or it would be filled from the file after this
+        if self.jar is not None:
+            self.jar.forget()
+
+        def cleared(manager, res):
+            if self.jar is not None:
+                self.jar.forget()  # and what was read meanwhile
+                self.jar.changed()
+            if done is not None:
+                done(manager, res)
+
+        self.session.get_website_data_manager().clear(WebKit.WebsiteDataTypes.ALL, 0, None, cleared)
 
     @property
     def session(self):
@@ -231,6 +247,7 @@ class Profile:
         if self.private:
             session = WebKit.NetworkSession.new_ephemeral()
         else:
+            back = self.jar.before()
             session = WebKit.NetworkSession.new(str(self._data / "web"), str(self._cache / "web"))
             session.get_cookie_manager().set_persistent_storage(
                 str(self._data / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE
@@ -238,6 +255,8 @@ class Profile:
         session.set_itp_enabled(True)  # Intelligent Tracking Prevention
         session.get_website_data_manager().set_favicons_enabled(True)
         self._apply_cookies(session)
+        if self.jar is not None:
+            self.jar.open(session.get_cookie_manager(), back)
         session.connect("download-started", lambda _s, download: app.downloads.start(download, self))
         return session
 
