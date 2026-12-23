@@ -15,6 +15,7 @@ usage: drive.py PHASE PORT
   spaces   rows of tabs with sign-ins of their own, switched, moved, kept and deleted
   groups   tabs under a heading that folds, and pins in folders
   signins  session cookies written down, then (signins2, the same profile) brought back
+  reader   which part of a page is the article, and how it is set
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -1315,10 +1316,10 @@ def lifecycle(app):
             ("peek", "go_forward"), ("peek", "reload")]
     check("peek_keys_act_on_peek",
           calls == want and zoomed == (1.1, 1.0) and reset and a.url == a_url and hiding
-          and copied == [peeked_url] and reader_ran == ["__seek.reader()"],
+          and copied == [peeked_url] and len(reader_ran) == 1 and reader_ran[0].startswith("// Reading mode"),
           f"reload/back/forward/F5 went to {calls}; zoom (Peek, under) {zoomed}, reset {reset}; "
           f"Ctrl+Shift+H picked in the Peek {hiding}; Ctrl+Shift+C copied {copied} (Peek {peeked_url}); "
-          f"reader ran {reader_ran}; tab under still at {a.url == a_url}")
+          f"reader ran {[r[:20] for r in reader_ran]}; tab under still at {a.url == a_url}")
 
     # -- tls_dialog_closes_with_tab: the "isn't proving who it is" dialog goes with its tab
     tt = w.open_tab(f"{BASE}/page2.html?tls", select=True)
@@ -3210,6 +3211,87 @@ def signins2_phase(app):
     app.settings["restore_session"] = True
 
 
+# -- reading mode ------------------------------------------------------------------
+
+def reader_phase(app):
+    w = app.windows[0]
+    w.field.close()
+    out = []
+
+    def ask(tab, script):
+        out.clear()
+        tab.run(f"JSON.stringify((() => {{ const q = (s) => document.querySelector('#seek-reader ' + s); "
+                f"const css = (s, p) => getComputedStyle(typeof s === 'string' ? q(s) : s)[p]; const text = document.body.innerText; {script} }})())",
+                lambda v: out.append(json.loads(v.to_string()) if v is not None else None))
+        return lambda: out
+
+    def read(name):
+        tab = w.open_tab(f"{BASE}/reader/{name}.html")
+        yield ("until", loaded(tab, name), 15)
+        yield ("wait", 300)
+        t0 = time.monotonic()
+        w.toggle_reader(tab)
+        yield ("until", lambda: tab.reading, 4)
+        return tab, time.monotonic() - t0
+
+    tab, _t = yield from read("comments")
+    yield ("until", ask(tab, "return [text.includes('article 7'), text.includes('Nice, thanks'), text.includes('Rail'), q('h1').textContent]"), 5)
+    check("the article, without its comments or the links beside it", out == [[True, False, False, "With comments"]], str(out))
+    tab, _t = yield from read("cited")
+    yield ("until", ask(tab, "return [text.includes('cited 7'), text.includes('stray')]"), 5)
+    check("an article full of sources is still the article", out == [[True, False]], str(out))
+    tab, _t = yield from read("plain")
+    yield ("until", ask(tab, "return [text.includes('bare 3'), document.querySelectorAll('h1').length]"), 5)
+    check("a page that is all text", out == [[True, 1]], str(out))
+    tab, _t = yield from read("breaks")
+    yield ("until", ask(tab, "return [text.includes('broken 0'), text.includes('broken 8'), text.includes('Essays')]"), 5)
+    check("an old page with line breaks for paragraphs", out == [[True, True, False]], str(out))
+    tab, _t = yield from read("docs")
+    yield ("until", ask(tab, "return [text.includes('opening.'), text.includes('noted.'), !!q('copy-button, my-note'), text.includes('all link'), q('p:not([class])').innerText.slice(0, 8)]"), 5)
+    check("first paragraphs outside the box come, a site's own buttons don't", out == [[True, True, False, False, "opening."]], str(out))
+    tab, _t = yield from read("none")
+    check("a page of links has no article, and is left alone", not tab.reading)
+    tab, took = yield from read("deep")
+    check("a deep page is quick", tab.reading and took < 1.5, f"{took:.2f} s")
+
+    tab, _t = yield from read("news")
+    yield ("wait", 500)
+    yield ("until", ask(tab, """return {
+        order: [...document.querySelectorAll('#seek-reader > *')].slice(0, 5).map((e) => e.className || e.tagName),
+        lead: !!q('#lead') && q('#lead').naturalWidth, h1: document.querySelectorAll('h1').length,
+        has: ['A. Writer', 'comes down to', 'A caption', 'story 2', 'rest of it', 'boxed 1', 'last.'].filter((x) => !text.includes(x)),
+        not: ['The Paper', 'Not shown', 'screen reader', 'Skip this', 'Sign up', 'aside', 'Foot'].filter((x) => document.body.textContent.includes(x))}"""), 5)
+    r = out[0]
+    check("the title, byline, subheading, then the picture", r["order"][0] == "H1" and r["order"][1] == "seek-from"
+          and "seek-above" in r["order"][2] and r["lead"] > 100 and r["h1"] == 1, str(r))
+    check("nothing of the article is missing", r["has"] == [], str(r["has"]))
+    check("nothing hidden or arranged around it is there", r["not"] == [], str(r["not"]))
+    yield ("until", ask(tab, """return {
+        list: css('#list', 'listStyleType'), size: css('p:not([class])', 'fontSize'), ground: css(document.body, 'backgroundColor'),
+        wide: document.documentElement.scrollWidth <= innerWidth, pressed: !!q('#pressed') && !q('button'), late: q('#late').naturalWidth,
+        gone: ['#broken', '#ad', '#fake', 'form', 'input', 'style'].filter((s) => q(s)), film: q('#film') && q('#film').src,
+        table: q('#t').parentNode.className, link: q('#link').href}"""), 5)
+    r = out[0]
+    check("the site's styles are gone and Seek's apply, where the site allows no others",
+          r["list"] == "disc" and r["size"] == "18px" and r["ground"] in ("rgb(255, 255, 255)", "rgb(28, 28, 28)") and r["wide"], str(r))
+    check("pictures: in a button, not loaded yet, broken", r["pressed"] and r["late"] > 100 and r["gone"] == [], str(r))
+    check("a film stays, an ad's frame doesn't", (r["film"] or "").endswith("/embed/none") and r["table"] == "seek-wide"
+          and r["link"].endswith("page2.html"), str(r))
+    shot(w, "70-reader")
+    for theme, ground in (("dark", "rgb(28, 28, 28)"), ("light", "rgb(255, 255, 255)")):
+        app.settings["theme"] = theme
+        app.apply_theme()
+        yield ("wait", 600)
+        yield ("until", ask(tab, "return css(document.body, 'backgroundColor')"), 5)
+        check(f"it follows the window: {theme}", out == [ground], str(out))
+        shot(w, f"71-reader-{theme}")
+    w.toggle_reader(tab)
+    yield ("wait", 300)
+    yield ("until", loaded(tab, "news"), 10)
+    yield ("until", ask(tab, "return [!!document.getElementById('seek-reader'), !!document.querySelector('aside')]"), 5)
+    check("and the page is back as it was", not tab.reading and out == [[False, True]], str(out))
+
+
 # -- passwords ---------------------------------------------------------------------
 
 def passwords_phase(app):
@@ -3635,7 +3717,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

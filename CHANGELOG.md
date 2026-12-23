@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Reading mode finds the article better.** It leaves out comments and rails of links, keeps articles that cite many
+  sources, and reads old pages that use line breaks for paragraphs. The opening picture, byline and first paragraphs come
+  along, late-loading pictures show, and films and charts stay. It follows light and dark, and says so when a page has no
+  article instead of showing its menus.
 - **You stay signed in after a restart**, on the sites whose sign-in has no expiry too. Seek keeps those cookies for two
   weeks from when it was last used, in a file only you can read, one for each space with sign-ins of its own. Private
   windows keep none, clearing the site data clears them, and with "Open the tabs from last time" off they aren't kept.

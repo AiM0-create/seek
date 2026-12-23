@@ -31,7 +31,7 @@ from .switcher import Switcher  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .address import clean  # noqa: E402
 from .names import address as shown_address  # noqa: E402
-from .web import bare, host_of  # noqa: E402
+from .web import HERE, bare, host_of  # noqa: E402
 
 GAP = 8           # around the card
 HOT_EDGE = 4      # the strip that brings a folded column out
@@ -1521,7 +1521,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             else:
                 self.toast("Couldn't find an article on this page")
 
-        tab.run("__seek.reader()", done)
+        tab.run((HERE / "reader.js").read_text(), done)
 
     def start_hiding(self, tab=None):
         tab = tab or self._page_tab()

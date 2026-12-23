@@ -137,80 +137,6 @@
     return true;
   }
 
-  // ---- Reading mode ----------------------------------------------------------
-  // The article is the part of the page carrying the most prose, punished for
-  // every link in it: navigation, related-article rails and comment threads
-  // are made of links, and prose is not.
-
-  function findArticle() {
-    const direct = document.querySelector("article [itemprop=articleBody], [itemprop=articleBody], article");
-    const scores = new Map();
-    for (const p of document.querySelectorAll("p, pre, blockquote, li")) {
-      const len = (p.innerText || "").trim().length;
-      if (len < 40) continue;
-      const add = (el, amount) => el && scores.set(el, (scores.get(el) || 0) + amount);
-      add(p.parentElement, len);
-      add(p.parentElement && p.parentElement.parentElement, len / 2);
-    }
-    let best = null, bestScore = 0;
-    for (const [el, s] of scores) {
-      const text = (el.innerText || "").length || 1;
-      const links = [...el.querySelectorAll("a")].reduce((n, a) => n + (a.innerText || "").length, 0);
-      const score = s * (1 - Math.min(0.9, links / text));
-      if (score > bestScore) { best = el; bestScore = score; }
-    }
-    if (direct && (direct.innerText || "").length > 600 && (!best || direct.contains(best))) return direct;
-    return best;
-  }
-
-  function cleanCopy(el) {
-    const copy = el.cloneNode(true);
-    copy.querySelectorAll("script,style,noscript,iframe,form,button,input,select,textarea,nav,aside,footer,svg,[aria-hidden=true],[role=navigation],[class*=share],[class*=social],[class*=related],[class*=newsletter],[class*=promo],[id*=comments]").forEach((n) => n.remove());
-    copy.querySelectorAll("*").forEach((n) => {
-      for (const a of [...n.attributes]) {
-        if (!["href", "src", "alt", "srcset", "colspan", "rowspan"].includes(a.name)) n.removeAttribute(a.name);
-      }
-      if (n.tagName === "IMG" && n.getAttribute("src") && !/^(https?:|data:)/.test(n.getAttribute("src"))) {
-        try { n.setAttribute("src", new URL(n.getAttribute("src"), location.href).href); } catch (e) {}
-      }
-      if (n.tagName === "A" && n.getAttribute("href")) {
-        try { n.setAttribute("href", new URL(n.getAttribute("href"), location.href).href); } catch (e) {}
-      }
-    });
-    return copy;
-  }
-
-  function reader() {
-    const article = findArticle();
-    if (!article) return false;
-    const h1 = document.querySelector("h1");
-    const title = (h1 && h1.innerText.trim()) || document.title;
-    const body = cleanCopy(article);
-    body.querySelectorAll("h1").forEach((h) => { if (h.innerText.trim() === title) h.remove(); });
-    const minutes = Math.max(1, Math.round((body.innerText || "").split(/\s+/).length / 230));
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title></title><style>
-      :root{color-scheme:${dark ? "dark" : "light"}}
-      body{margin:0;background:${dark ? "#1b1b1d" : "#fbfaf7"};color:${dark ? "#e4e2dd" : "#24231f"};font:20px/1.65 Charter,"Bitstream Charter","Noto Serif",Georgia,serif}
-      main{max-width:680px;margin:0 auto;padding:56px 28px 120px}
-      h1{font:700 38px/1.2 system-ui,sans-serif;margin:0 0 10px;letter-spacing:-.01em}
-      .meta{font:14px system-ui,sans-serif;opacity:.6;margin-bottom:40px}
-      h2,h3,h4{font-family:system-ui,sans-serif;line-height:1.3;margin-top:1.8em}
-      img,video,figure{max-width:100%;height:auto;border-radius:6px} figure{margin:1.5em 0} figcaption{font-size:15px;opacity:.7}
-      a{color:${dark ? "#8ab4f8" : "#1a5fb4"}} pre{overflow:auto;font-size:15px;background:${dark ? "#2a2a2d" : "#f0eee8"};padding:14px;border-radius:6px}
-      blockquote{margin:1.5em 0;padding-left:20px;border-left:3px solid ${dark ? "#555" : "#ccc"};opacity:.85}
-      table{border-collapse:collapse;font-size:16px} td,th{border:1px solid #8884;padding:4px 8px}
-    </style></head><body><main><h1></h1><div class="meta"></div></main></body></html>`;
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    doc.title = title;
-    doc.querySelector("h1").textContent = title;
-    doc.querySelector(".meta").textContent = `${location.hostname.replace(/^www\./, "")} · ${minutes} min read`;
-    doc.querySelector("main").append(doc.importNode(body, true));
-    document.documentElement.replaceWith(doc.importNode(doc.documentElement, true));
-    scrollTo(0, 0);
-    return true;
-  }
-
   // ---- Floating video --------------------------------------------------------
   // WebKitGTK has no picture-in-picture. So the page itself is changed: all
   // but the video is made invisible and the video fills the viewport, then
@@ -270,7 +196,6 @@
     stopPicker,
     outline,
     unhide,
-    reader,
     float,
     hasVideo: () => !!bestVideo(),
     scroll: () => [scrollX, scrollY],
