@@ -21,6 +21,40 @@ def pss_mb(pid="self"):
     return 0.0
 
 
+def pages_mb():
+    """What the pages' processes hold between them. Only what is theirs alone,
+    a little under what they cost: it is read once a minute while somebody
+    browses, and the exact figure takes the kernel far longer."""
+    parent, pages, total = {}, [], 0
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{p}/stat") as f:
+                name, rest = f.read().split("(", 1)[1].rsplit(")", 1)
+            parent[p] = rest.split()[1]
+            if name.startswith("WebKitWebProc"):
+                pages.append(p)
+        except (OSError, IndexError):
+            pass
+    me = str(os.getpid())
+    for p in pages:
+        up = p
+        while up in parent and up != me:  # the sandbox's processes stand between
+            up = parent[up]
+        if up != me:
+            continue
+        try:
+            with open(f"/proc/{p}/status") as f:
+                total += next(int(line.split()[1]) for line in f if line.startswith("RssAnon:")) / 1024
+        except (OSError, StopIteration):
+            pass
+    return total
+
+
+def allowed_mb(percent):
+    """How much `percent` of this computer's memory is."""
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024 / 1024 * percent / 100
+
+
 def trim():
     """Hand freed memory back to the system now."""
     global _libc, _last

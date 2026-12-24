@@ -2127,6 +2127,28 @@ def memory_phase(app):
           f"on a warning, asleep after a second's idling: {sum(early)}; critical: {sum(t.view is None for t in tabs[:3])}"
           f"/3 idle tabs asleep, the one typed in awake {typing.view is not None}, the front one {tab.view is not None}")
 
+    # The pages over their limit: the tab unused longest sleeps, and no more than it takes.
+    heavy = [w.open_tab(f"{BASE}/page2.html?h{i}", select=False) for i in range(3)]
+    yield ("until", lambda: all(loaded(t)() for t in heavy), 15)
+    for t in heavy:
+        yield ("js", t, "window.held = Array.from({length: 40}, () => new Uint8Array(1 << 20).fill(7)); 1")
+    for i, t in enumerate(heavy):
+        t.last_active = time.time() - 1000 + i
+    held = memory.pages_mb()
+    real = memory.allowed_mb
+    memory.allowed_mb = lambda _p: held - 30
+    app._fit_pages()
+    yield ("until", lambda: not app._sleeping, 15)
+    asleep = [t.view is None for t in heavy]
+    memory.allowed_mb = lambda _p: 1
+    app._fit_pages()
+    yield ("until", lambda: not app._sleeping, 30)
+    memory.allowed_mb = real
+    check("pages_kept_to_their_limit", held > 120 and asleep == [True, False, False] and all(t.view is None for t in heavy)
+          and typing.view is not None and tab.view is not None,
+          f"pages held {held:.0f} MB; 30 MB over: asleep {asleep}; far over: {[t.view is None for t in heavy]}, "
+          f"the one typed in awake {typing.view is not None}, the front one {tab.view is not None}")
+
 
 # -- Seek's own pages ---------------------------------------------------------------
 

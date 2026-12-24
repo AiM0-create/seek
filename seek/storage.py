@@ -109,6 +109,9 @@ DEFAULT_SETTINGS = {
     # Minutes a background tab is left alone before it gives its page back.
     # 0 turns sleeping off.
     "sleep_after_minutes": 30,
+    # The share of the computer's memory open pages may hold, in percent.
+    # Past it, tabs go to sleep before their time. 0: no limit.
+    "pages_memory_percent": 25,
     # Days between filter list refreshes.
     "adblock_refresh_days": 4,
     "block_third_party_cookies": True,

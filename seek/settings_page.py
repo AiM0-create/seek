@@ -9,11 +9,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from . import __version__, motion, news, plate, storage  # noqa: E402
+from . import __version__, memory, motion, news, plate, storage  # noqa: E402
 from .settings_index import matches, text_of  # noqa: E402
 
 ROW = 30       # a section in the rail
 SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
+SHARE = [0, 10, 15, 25, 50]
 REFRESH = [1, 2, 4, 7, 14]
 CLOSE = [0, 12, 24, 168, 720]
 DESKTOP_ID = "seek.desktop"  # install.sh
@@ -81,6 +82,10 @@ def minutes(n):
     if n < 60 or n % 60:
         return f"{n} min"
     return f"{n // 60} hour" + ("s" if n > 60 else "")
+
+
+def share(n):
+    return f"{n}% · {memory.allowed_mb(n) / 1024:.1f} GB" if n else "No limit"
 
 
 def hours(n):
@@ -207,6 +212,9 @@ SECTIONS = [
             Row("Put unused tabs to sleep after", "A sleeping tab gives its memory back and opens where you left it. "
                 "Tabs playing sound, in a call or with something typed in them stay awake",
                 stepper("sleep_after_minutes", SLEEP, minutes), "suspend discard ram idle background minutes"),
+            Row("Memory open pages may use", "Past it, the tabs unused longest sleep early, until the rest fit. A tab used in "
+                "the last 5 minutes stays, and so does any the row above keeps awake",
+                stepper("pages_memory_percent", SHARE, share), "limit ram cap gigabytes"),
         ]),
         ("Spaces", [
             Row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways "

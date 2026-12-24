@@ -36,7 +36,8 @@ HERE = Path(__file__).resolve().parent
 STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
 SLEEP_CHECK_S = 60
-LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory
+LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
+PAGE_GONE_S = 3  # for a sleeping tab's process to end, before the rest are weighed
 SLEEP_ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
 FLOAT_SIZE = (480, 270)
 FLOAT_NOTE = "Playing in a floating window · Ctrl+Shift+P to bring it back"
@@ -346,6 +347,7 @@ class SeekApp(Adw.Application):
     def _look_over_tabs(self):
         self._close_old()
         self._sleep_tabs()
+        self._fit_pages()
         return True
 
     def _close_old(self):
@@ -386,16 +388,47 @@ class SeekApp(Adw.Application):
                 return True  # never
         if self._sleeping:
             return True
-        cutoff = time.time() - wait
-        idle = [t for w in self.windows for t in w.all_tabs()
-                if t.view is not None and t.last_active <= cutoff and not t.keeps_awake()]
-        idle.sort(key=lambda t: t.last_active)
+        idle = self._idle_tabs(wait)
         if idle:
             self._sleeping = True
             self._sleep_next(idle)
         return True
 
-    def _sleep_next(self, idle):
+    def _idle_tabs(self, wait):
+        """The tabs that may sleep, left alone for `wait` seconds, longest first."""
+        cutoff = time.time() - wait
+        idle = [t for w in self.windows for t in w.all_tabs()
+                if t.view is not None and t.last_active <= cutoff and not t.keeps_awake()]
+        return sorted(idle, key=lambda t: t.last_active)
+
+    def _fit_pages(self, wait=LOW_MEMORY_WAIT_S):
+        """While the open pages hold more than Settings allows, put the tab
+        unused longest to sleep and weigh the rest again (from Search, MIT).
+        The clock alone bounds nothing: a morning of heavy pages adds up."""
+        percent = self.settings["pages_memory_percent"]
+        if self._sleeping or percent <= 0 or self.settings["sleep_after_minutes"] <= 0:
+            return
+        limit = memory.allowed_mb(percent)
+        tried = set()  # each is asked once: what stays awake may be over by itself
+
+        def look():
+            idle = [t for t in self._idle_tabs(wait) if t not in tried]
+            if not idle or memory.pages_mb() <= limit:
+                self._sleeping = False
+                if tried:
+                    memory.trim_if_grown()
+                return False
+            tried.add(idle[0])
+            self._sleep_next(idle[:1], lambda: GLib.timeout_add_seconds(PAGE_GONE_S, look))
+            return False
+
+        self._sleeping = True
+        look()
+
+    def _sleep_next(self, idle, then=None):
+        if not idle and then:
+            then()
+            return
         if not idle:
             self._sleeping = False
             memory.trim_if_grown()
@@ -407,7 +440,7 @@ class SeekApp(Adw.Application):
             nonlocal went_on
             if not went_on:
                 went_on = True
-                self._sleep_next(idle)
+                self._sleep_next(idle, then)
             return False
 
         if tab.alive and tab.view is not None and not tab.keeps_awake():
