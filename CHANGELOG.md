@@ -14,6 +14,7 @@
   - Your profile's folders are closed to other people on the computer, and pictures of pages go when Seek quits.
   - A download's name can't hide what it is, and a long address keeps the end that says whose it is.
   - Started from a folder with someone else's files in it, Seek runs none of them.
+- **A page that hangs can be stopped.** Seek says it isn't responding and offers to wait or stop it; your other tabs go on.
 - A page that keeps stopping isn't reloaded for ever.
 - **Reading mode finds the article better.** It leaves out comments and rails of links, keeps articles that cite many
   sources, and reads old pages that use line breaks for paragraphs. The opening picture, byline and first paragraphs come

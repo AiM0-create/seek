@@ -3417,6 +3417,31 @@ def guard_phase(app):
     check("a page that keeps stopping isn't loaded for ever", a.title == "This page keeps stopping", f"{a.title!r} {a.url}")
     dead.close()
 
+    # A page that hangs: the window goes on, and offers to stop it.
+    a.load(page)
+    yield ("until", loaded(a, "page2"), 10)
+    b = w.open_tab(f"{BASE}/article.html")
+    yield ("until", loaded(b, "article"), 10)
+    w.select(a)
+    a.view.evaluate_javascript("setTimeout(() => { for (;;) {} }, 50); 1", -1, None, None, None, None)
+    yield ("wait", 400)
+    a.view.stop_loading()
+    a.view.go_back()
+    yield ("until", lambda: w.get_visible_dialog() is not None, 15)
+    d = w.get_visible_dialog()
+    said = d.get_heading() if d else None
+    ticks = []
+    GLib.timeout_add(20, lambda: (ticks.append(time.monotonic()), len(ticks) < 40)[1])
+    yield ("until", lambda: len(ticks) >= 40, 5)
+    longest = max(y - x for x, y in zip(ticks, ticks[1:])) if len(ticks) > 1 else 9
+    if d:
+        d.set_close_response("stop")
+        d.close()
+    yield ("until", lambda: a.title == "You stopped this page", 8)
+    check("a page that hangs can be stopped, and holds nothing else up", said == "This page isn't responding" and longest < 0.2
+          and a.title == "You stopped this page" and b.view is not None,
+          f"said {said!r}; the window's longest pause meanwhile {longest * 1000:.0f} ms; then {a.title!r}")
+
     # The computer's own addresses, through WebRTC.
     a.load(page)
     yield ("until", loaded(a, "page2"), 10)

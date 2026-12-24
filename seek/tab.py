@@ -27,10 +27,16 @@ WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "
 NEVER_OUT = ("smb", "cifs", "nfs", "sftp", "ftp", "ftps", "dav", "davs", "afp", "ssh", "telnet", "vnc", "rdp", "file")
 
 CRASHES, CRASH_WINDOW_S = 2, 60  # a page that stops more often than this isn't loaded again
-STOPPED = """<!doctype html><meta name="color-scheme" content="light dark"><title>This page keeps stopping</title>
+
+
+def _notice(title, words):
+    return f"""<!doctype html><meta name="color-scheme" content="light dark"><title>{title}</title>
 <body style="font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center">
-<h1 style="font-size:22px;margin:0 0 .4em">This page keeps stopping</h1>
-<p style="margin:0;opacity:.7">Seek has stopped loading it. Press Ctrl+R to try again.</p>"""
+<h1 style="font-size:22px;margin:0 0 .4em">{title}</h1><p style="margin:0;opacity:.7">{words}</p>"""
+
+
+STOPPED = _notice("This page keeps stopping", "Seek has stopped loading it. Press Ctrl+R to try again.")
+HUNG = _notice("You stopped this page", "It wasn't responding. Press Ctrl+R to load it again.")
 
 
 def _encode_state(view):
@@ -67,6 +73,7 @@ class Tab:
         self.here = None  # the address of the page that is there; url may be one on its way
         self._asked = None  # the address you chose, until its page comes
         self._apps = None  # another app being asked about; False: refused, for this page
+        self._stuck = None  # the question about a page that doesn't answer
         self._crashes = []  # when its page last stopped
         self.upgraded = None  # the http address being tried over https
         self._leaving = None  # the page still on its way as https was asked for: it may yet arrive
@@ -189,6 +196,7 @@ class Tab:
             ("notify::estimated-load-progress", self._on_progress),
             ("notify::is-playing-audio", self._on_sound),
             ("notify::is-loading", self._on_loading),
+            ("notify::is-web-process-responsive", self._on_answering),
             ("load-changed", self._on_load_changed),
             ("load-failed", self._on_load_failed),
             ("load-failed-with-tls-errors", self._on_tls_error),
@@ -814,6 +822,43 @@ class Tab:
 
     def _on_hover(self, v, hit, mods):
         self.window.show_link(hit.get_link_uri() if hit.context_is_link() else None)
+
+    def _on_answering(self, v, _):
+        """Its page stopped answering, or answers again. Only that page hangs:
+        the window and the other tabs go on, and here is the way out."""
+        if v is not self.view:
+            return
+        if v.get_is_web_process_responsive():
+            if self._stuck is not None:
+                self._stuck.close()
+            return
+        if self._stuck is not None or not self.window.on_screen(self):
+            return
+        d = Adw.AlertDialog.new("This page isn't responding",
+                                f"{host_of(self.here or '') or 'It'} has been busy for a while. You can wait, or stop it. "
+                                "Your other tabs aren't affected.")
+        d.add_response("wait", "Wait")
+        d.add_response("stop", "Stop Page")
+        d.set_default_response("wait")
+        d.set_close_response("wait")
+        d.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def answered(dialog, res):
+            try:
+                answer = dialog.choose_finish(res)
+            except GLib.Error:
+                answer = "wait"
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            if self._stuck is dialog:
+                self._stuck = None
+            if answer == "stop" and self.view is v:
+                v.terminate_web_process()
+                v.load_alternate_html(HUNG, self.url, None)
+
+        self._stuck = d
+        self.dialogs.append(d)
+        d.choose(self.window, None, answered)
 
     def _on_crash(self, v, reason):
         if reason == WebKit.WebProcessTerminationReason.TERMINATED_BY_API:
