@@ -1667,7 +1667,7 @@ def site_card(app):
     ways["ctrl+i"] = is_open(a)
     card = w._site_card
     card.actions["find"].emit("clicked")  # an action runs: the card goes first
-    yield ("wait", 300)
+    yield ("until", lambda: not is_open() and w.find_bar.get_visible(), 5)
     goes["action"] = not is_open() and w.find_bar.get_visible()
     w.close_find()
     # The field keeps its caret while the card is up, and Escape is the card's first.
