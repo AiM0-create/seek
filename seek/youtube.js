@@ -3,14 +3,18 @@
 // In the page's own world on YouTube, before its scripts: takes the ad schedule
 // out of the player's data, and answers YouTube's ad reports with an empty 200,
 // because it counts a failed one as a blocker. Anything not shaped like
-// YouTube's data passes through untouched.
+// YouTube's data passes through untouched. The player's own request for a video
+// is asked as one that comes with no ad schedule, so nothing holds the video back.
 (function () {
   'use strict';
   if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"].indexOf(location.hostname) < 0) return;
   // Taken now, before the page runs: what the page puts in their
   // place later is never what this calls.
   var apply = Reflect.apply, owns = Object.prototype.hasOwnProperty,
-      define = Object.defineProperty, isArray = Array.isArray;
+      define = Object.defineProperty, isArray = Array.isArray,
+      rawParse = JSON.parse, rawStringify = JSON.stringify, assign = Object.assign,
+      rawAtob = window.atob, rawBtoa = window.btoa,
+      rawDecode = window.decodeURIComponent, rawEncode = window.encodeURIComponent;
   var ads = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
   var marks = ['responseContext', 'playabilityStatus', 'streamingData', 'videoDetails'];
   function plain(o) { return o !== null && typeof o === 'object' && !isArray(o); }
@@ -105,12 +109,152 @@
   function answered(u) {
     try { return tested.test(String(new URL(u, location.href))); } catch (e) { return false; }
   }
+  // The player's own request for a video, asked as one that comes
+  // with no ad schedule (#2028). Taking the schedule out of the
+  // answer isn't enough: an answer issued with a pre-roll has the
+  // video stream hold back the video for most of that ad's length,
+  // black with a spinner, whatever the player is told afterwards.
+  // So the request for a video on YouTube's website (client WEB or
+  // MWEB: never Music, an embed or a TV) goes out with `ask` added
+  // to its player params (protobuf fields appended, the request's
+  // own kept: a clip's or a preview's still say what they said) and
+  // a mark on its referer, and the server answers with no ads to
+  // hold for. The video, the account and everything else in the
+  // request go as they came. Per request: should YouTube answer it
+  // with a status other than OK, the request is sent again as it
+  // came and that answer is the one the page gets; an HTTP 4xx does
+  // the same and stops asking this way for the page. `ask` is null
+  // when it is turned off (shield.youtubeAsk, YouTubeAds.asks).
+  var ask = 'oAEBogYBLg', askRefused = false;
+  function playerRequest(u) {
+    try {
+      var url = new URL(u, location.href);
+      return (url.pathname === '/youtubei/v1/player' || url.pathname === '/youtubei/v1/get_watch')
+        && ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"].indexOf(url.hostname) >= 0;
+    } catch (e) { return false; }
+  }
+  // The request's params with `ask`'s fields appended (in a
+  // protobuf the last value of a field wins), in the same alphabet,
+  // padding and percent-encoding; null if they can't be read.
+  function withAsk(params) {
+    if (params === undefined || params === null || params === '') return ask;
+    if (typeof params !== 'string' || typeof rawAtob !== 'function' || typeof rawBtoa !== 'function') return null;
+    var decoded = params, pct = false;
+    if (params.indexOf('%') >= 0) {
+      if (typeof rawDecode !== 'function' || typeof rawEncode !== 'function') return null;
+      try { decoded = rawDecode(params); } catch (e) { return null; }
+      pct = decoded !== params;
+    }
+    var url = /[-_]/.test(decoded), padded = decoded.indexOf('=') >= 0, text = decoded.replace(/=+$/, '');
+    var std = text.replace(/-/g, '+').replace(/_/g, '/');
+    while (std.length % 4) std += '=';
+    var mine = ask.replace(/-/g, '+').replace(/_/g, '/');
+    while (mine.length % 4) mine += '=';
+    var joined;
+    try { joined = apply(rawBtoa, window, [apply(rawAtob, window, [std]) + apply(rawAtob, window, [mine])]); } catch (e) { return null; }
+    if (url) joined = joined.replace(/\+/g, '-').replace(/\//g, '_');
+    var out = padded ? joined : joined.replace(/=+$/, '');
+    return pct ? rawEncode(out) : out;
+  }
+  // The request's text as it should go, or null to send it as it is.
+  // Handles both /youtubei/v1/player (top-level videoId/params) and
+  // /youtubei/v1/get_watch (nested under playerRequest).
+  function rephrase(text) {
+    if (!ask || askRefused || typeof text !== 'string') return null;
+    var o;
+    try { o = apply(rawParse, JSON, [text]); } catch (e) { return null; }
+    if (!plain(o) || !plain(o.context) || !plain(o.context.client)) return null;
+    var name = o.context.client.clientName;
+    if (name !== 'WEB' && name !== 'MWEB') return null;
+    var target = plain(o.playerRequest) ? o.playerRequest : o;
+    if (typeof target.videoId !== 'string') return null;
+    var params = withAsk(target.params);
+    if (params === null) return null;
+    target.params = params;
+    var playback = target.playbackContext, content = plain(playback) && playback.contentPlaybackContext;
+    if (plain(content) && typeof content.referer === 'string' && content.referer.indexOf('#') < 0) content.referer += '#reloadxhr';
+    return apply(rawStringify, JSON, [o]);
+  }
+  // A request whose body may be gzip, as the player sends it: read,
+  // rephrased, and packed again the same way. Null: send as it is.
+  var RawRequest = window.Request, RawResponse = window.Response, RawBlob = window.Blob;
+  var Unzip = window.DecompressionStream, Zip = window.CompressionStream;
+  var Encoder = window.TextEncoder, Decoder = window.TextDecoder;
+  function bytesOf(input, init) {
+    var body = init && init.body;
+    if (typeof body === 'string') return Promise.resolve(body);
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return Promise.resolve(body);
+    if (body == null && RawRequest && input instanceof RawRequest && input.method === 'POST') return input.clone().arrayBuffer();
+    return null;
+  }
+  function rephraseBody(body) {
+    if (typeof body === 'string') return Promise.resolve(rephrase(body));
+    var view = new Uint8Array(ArrayBuffer.isView(body) ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) : body);
+    var zipped = view.length > 2 && view[0] === 0x1f && view[1] === 0x8b;
+    if (zipped && !(Unzip && Zip)) return Promise.resolve(null);
+    if (!zipped && !(Encoder && Decoder)) return Promise.resolve(null);
+    var text = zipped
+      ? new RawResponse(new RawBlob([view]).stream().pipeThrough(new Unzip('gzip'))).text()
+      : Promise.resolve(new Decoder().decode(view));
+    return text.then(function (t) {
+      var again = rephrase(t);
+      if (again === null) return null;
+      if (!zipped) return new Encoder().encode(again);
+      return new RawResponse(new RawBlob([again]).stream().pipeThrough(new Zip('gzip'))).arrayBuffer();
+    });
+  }
+  // Whether an answer to an asked request is one to keep: HTTP OK
+  // and a playability status of OK (top-level or inside get_watch's
+  // playerResponse). Anything unreadable is kept.
+  function playabilityOf(o) {
+    if (!plain(o)) return null;
+    if (plain(o.playabilityStatus) && typeof o.playabilityStatus.status === 'string') return o.playabilityStatus.status;
+    if (plain(o.playerResponse) && plain(o.playerResponse.playabilityStatus)
+        && typeof o.playerResponse.playabilityStatus.status === 'string') return o.playerResponse.playabilityStatus.status;
+    return null;
+  }
+  function playable(response) {
+    if (!response || typeof response.status !== 'number') return Promise.resolve(true);
+    if (response.status >= 400 && response.status < 500) { askRefused = true; return Promise.resolve(false); }
+    if (!response.ok || typeof response.clone !== 'function') return Promise.resolve(true);
+    return response.clone().text().then(function (t) {
+      var o = apply(rawParse, JSON, [t]);
+      var status = null;
+      if (isArray(o)) {
+        for (var i = 0; i < o.length && i < 8 && status === null; i++) status = playabilityOf(o[i]);
+      } else {
+        status = playabilityOf(o);
+      }
+      return typeof status !== 'string' || status === 'OK';
+    }, function () { return true; }).then(null, function () { return true; });
+  }
   try {
     var fetch = window.fetch;
     if (typeof fetch === 'function') {
       window.fetch = ({ fetch(input, init) {
         var u = typeof input === 'string' || input instanceof URL ? input : input && input.url;
         if (u && answered(u)) return Promise.resolve(new Response('', { status: 200, statusText: 'OK' }));
+        if (u && ask && !askRefused && playerRequest(u)) {
+          var self = this, args = arguments, read = null, original = args;
+          try {
+            // The request as it came, kept whole for a second send.
+            if (RawRequest && input instanceof RawRequest) original = [input.clone()];
+            read = bytesOf(input, init);
+          } catch (e) { read = null; }
+          if (read) {
+            var asIs = function () { return apply(fetch, self, original); };
+            return read.then(rephraseBody).then(function (body) {
+              if (body === null) return asIs();
+              var changed = assign({}, init, { body: body });
+              var sent = RawRequest && input instanceof RawRequest
+                ? apply(fetch, self, [new RawRequest(input, changed)])
+                : apply(fetch, self, [input, changed]);
+              return sent.then(function (response) {
+                return playable(response).then(function (keep) { return keep ? response : asIs(); });
+              });
+            }, asIs);
+          }
+        }
         return apply(fetch, this, arguments);
       } }).fetch;
     }
@@ -249,30 +393,57 @@
       return new URLSearchParams(location.search).get('v');
     } catch (e) { return null; }
   }
+  function currentShortsId() {
+    try {
+      if (location.pathname.indexOf('/shorts/') !== 0) return null;
+      var m = location.pathname.match(/^\/shorts\/([^/?]+)/);
+      return m ? m[1] : null;
+    } catch (e) { return null; }
+  }
+  function currentPageVideoId() { return currentWatchId() || currentShortsId(); }
+  function playerForPage() {
+    if (location.pathname.indexOf('/shorts') === 0) {
+      return document.getElementById('shorts-player') || document.getElementById('movie_player');
+    }
+    return document.getElementById('movie_player');
+  }
+  // On a playlist, loadVideoById drops the queue; playVideoAt(idx)
+  // reloads the same item through /youtubei/v1/get_watch (which gets
+  // askParams) while keeping the playlist and its index intact.
+  function playlistIndex(player, id) {
+    if (!player || typeof player.getPlaylist !== 'function' || typeof player.getPlaylistIndex !== 'function'
+        || typeof player.playVideoAt !== 'function') return -1;
+    var pl = player.getPlaylist(), idx = player.getPlaylistIndex();
+    return isArray(pl) && typeof idx === 'number' && idx >= 0 && pl[idx] === id ? idx : -1;
+  }
   try {
     document.addEventListener('DOMContentLoaded', function () {
       try {
         if (location.pathname !== '/watch' || location.hostname.indexOf('music.') === 0) return;
         var query = new URLSearchParams(location.search), id = query.get('v');
-        if (!id || query.get('list')) return;
-        if (!cutFirst && !stripped[id]) return;
+        if (!id) return;
+        var listed = !!query.get('list');
         var at = seconds(query.get('t') || query.get('start')), href = location.href;
+        if (listed && at > 0) return;
+        if (!cutFirst && !stripped[id]) return;
         var until = Date.now() + 10000, retried = false, kickAt = 0;
         (function look() {
           if (location.href !== href || Date.now() > until) return;
           var player = document.getElementById('movie_player');
-          if (player && typeof player.loadVideoById === 'function') {
+          if (player && (listed ? typeof player.playVideoAt === 'function' : typeof player.loadVideoById === 'function')) {
             var video = player.querySelector('video');
             if (videoPlaying(video)) return;
             var data = typeof player.getVideoData === 'function' ? player.getVideoData() : null;
             // Wait until the player has bound this video (when it reports one)
             // so Polymer's own initial setup doesn't immediately overwrite the kick (#2028).
             if (data && data.video_id && data.video_id !== id) { setTimeout(look, 100); return; }
+            var idx = listed ? playlistIndex(player, id) : -1;
+            if (listed && idx < 0) { setTimeout(look, 100); return; }
             if (!kickAt) {
               if (kickedLately(id)) return;
               kicked[id] = Date.now();
               kickAt = Date.now();
-              try { player.loadVideoById(id, at); } catch (e) {}
+              try { if (listed) player.playVideoAt(idx); else player.loadVideoById(id, at); } catch (e) {}
               setTimeout(look, 100);
               return;
             }
@@ -284,7 +455,7 @@
             if (!retried && Date.now() - kickAt >= 2500) {
               retried = true;
               kicked[id] = Date.now();
-              try { player.loadVideoById(id, at); } catch (e) {}
+              try { if (listed) player.playVideoAt(idx); else player.loadVideoById(id, at); } catch (e) {}
               return;
             }
             if (retried) return;
@@ -299,7 +470,7 @@
   // re-arm later(id) immediately (#2028).
   function checkNav() {
     try {
-      var id = currentWatchId();
+      var id = currentPageVideoId();
       if (id && stripped[id]) later(id);
     } catch (e) {}
   }
@@ -317,14 +488,12 @@
   // is left alone.
   function later(id) {
     if (kickedLately(id) || watching[id]) return;
-    // Shorts and the next video fetched ahead never get a watch page.
-    if (location.pathname.indexOf('/shorts') === 0) return;
     // Never drop the video the user actually navigated to because
     // prefetched thumbnails filled the watch cap: evict the oldest
     // non-current entry instead (#2028).
     var keys = Object.keys(watching);
     if (keys.length >= 3) {
-      var active = currentWatchId(), drop = null;
+      var active = currentPageVideoId(), drop = null;
       for (var i = 0; i < keys.length; i++) {
         if (keys[i] !== active) { drop = keys[i]; break; }
       }
@@ -339,43 +508,60 @@
         if (watching[id] !== token) return;
         if (kickedLately(id) || Date.now() > until) { delete watching[id]; return; }
         var query = new URLSearchParams(location.search);
-        var player = document.getElementById('movie_player');
+        var onWatch = location.pathname === '/watch' && query.get('v') === id;
+        var onShorts = currentShortsId() === id;
+        if (!onWatch && !onShorts) { setTimeout(look, 100); return; }
+        var player = playerForPage();
         var data = player && typeof player.getVideoData === 'function' ? player.getVideoData() : null;
-        if (location.pathname === '/watch' && query.get('v') === id && data && data.video_id === id
-            && typeof player.loadVideoById === 'function') {
-          if (query.get('list') || location.hostname.indexOf('music.') === 0) { delete watching[id]; return; }
-          var video = player.querySelector('video');
-          // Playing this video: require sustained playback (~300ms) so a
-          // reused <video> transiently holding the previous video's
-          // currentTime/readyState on a related click never aborts the watch (#2028).
-          if (videoPlaying(video)) {
-            if (!playingSince) playingSince = Date.now();
-            if (Date.now() - playingSince >= 300) { delete watching[id]; return; }
-            setTimeout(look, 100);
-            return;
+        if (!player || !data || data.video_id !== id) { setTimeout(look, 100); return; }
+        // Shorts have no t, list or playlist index: only a plain
+        // loadVideoById on #shorts-player (#2278).
+        var listed = false, t = null, idx = -1;
+        if (onWatch) {
+          if (location.hostname.indexOf('music.') === 0) { delete watching[id]; return; }
+          listed = !!query.get('list');
+          t = query.get('t') || query.get('start');
+          if (listed) {
+            if (t || typeof player.playVideoAt !== 'function') { delete watching[id]; return; }
+            idx = playlistIndex(player, id);
+            if (idx < 0) { setTimeout(look, 100); return; }
           }
-          // Played, then paused by the person: nothing held, and
-          // never started again from under them (#2051 review).
-          // Only on the way out of playing: reset every look, since
-          // would never reach its second.
-          if (playingSince) {
-            if (video && video.paused) { delete watching[id]; return; }
-            playingSince = 0;
-            since = 0;
-          }
-          // A video starts within a second of the player having it;
-          // one held stays black for 5 or more. Only one still not
-          // playing a second after the player has it is started again, at
-          // the page's own t if it has one, else where YouTube
-          // would start it.
-          if (!since) since = Date.now();
-          if (Date.now() - since >= 1000) {
-            delete watching[id];
-            kicked[id] = Date.now();
-            var t = query.get('t') || query.get('start');
-            if (t) player.loadVideoById(id, seconds(t)); else player.loadVideoById({ videoId: id });
-            return;
-          }
+        }
+        if (!listed && typeof player.loadVideoById !== 'function') {
+          delete watching[id]; return;
+        }
+        var video = player.querySelector('video');
+        // Playing this video: require sustained playback (~300ms) so a
+        // reused <video> transiently holding the previous video's
+        // currentTime/readyState on a related click never aborts the watch (#2028).
+        if (videoPlaying(video)) {
+          if (!playingSince) playingSince = Date.now();
+          if (Date.now() - playingSince >= 300) { delete watching[id]; return; }
+          setTimeout(look, 100);
+          return;
+        }
+        // Played, then paused by the person: nothing held, and
+        // never started again from under them (#2051 review).
+        // Only on the way out of playing: reset every look, since
+        // would never reach its second.
+        if (playingSince) {
+          if (video && video.paused) { delete watching[id]; return; }
+          playingSince = 0;
+          since = 0;
+        }
+        // A video starts within a second of the player having it;
+        // one held stays black for 5 or more. Only one still not
+        // playing a second after the player has it is started again, at
+        // the page's own t if it has one, else where YouTube
+        // would start it.
+        if (!since) since = Date.now();
+        if (Date.now() - since >= 1000) {
+          delete watching[id];
+          kicked[id] = Date.now();
+          if (listed) player.playVideoAt(idx);
+          else if (t) player.loadVideoById(id, seconds(t));
+          else player.loadVideoById({ videoId: id });
+          return;
         }
       } catch (e) {}
       setTimeout(look, 100);
