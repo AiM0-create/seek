@@ -8,7 +8,8 @@ Each run is a fresh throwaway profile; the browsers take turns. Memory is PSS
 process the browser started, so nothing is counted twice or left out.
   empty   no site open, 30 s after launch
   five    five pages handed over at launch, 60 s after it
-  asleep  Seek only: the same five, then the four behind put to sleep
+  asleep  Seek only: the same five with tabs set to sleep after a minute, 150 s
+          after launch: the four behind are asleep, the one in front is not
 """
 import json
 import os
@@ -73,6 +74,19 @@ def weigh(root, prof):
 
 
 def end(proc, prof):
+    # A snap takes no signals from outside, but systemd ends the scope it runs
+    # in: this run's own, found by its processes. One left open would also
+    # share its memory with the next run and make that look lighter.
+    scopes = set()
+    for p in family(proc.pid, prof):
+        try:
+            unit = open(f"/proc/{p}/cgroup").read().strip().rsplit("/", 1)[1]
+        except (OSError, IndexError):
+            continue
+        if unit.startswith("snap.") and unit.endswith(".scope"):
+            scopes.add(unit)
+    for unit in scopes:
+        subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
     for sig, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 3)):
         for p in family(proc.pid, prof):
             try:
@@ -84,11 +98,15 @@ def end(proc, prof):
             proc.poll()
             time.sleep(0.2)
     proc.poll()
+    left = family(proc.pid, prof) - {proc.pid}
+    if left:
+        sys.exit(f"still running after its run: {sorted(left)}; the next would be weighed wrong")
 
 
-def run(name, urls, wait):
-    # Not in /tmp: a snap has one of its own there.
-    prof = tempfile.mkdtemp(prefix="compare-", dir=os.path.join(HERE, ".cache"))
+def run(name, urls, wait, minutes=None):
+    # Not in /tmp: a snap has one of its own there, and can't read hidden folders.
+    snap = os.path.expanduser(f"~/snap/{name.lower()}/common")  # where one may write
+    prof = tempfile.mkdtemp(prefix="compare-", dir=snap if os.path.isdir(snap) else os.path.join(HERE, ".cache"))
     env = dict(os.environ)
     if name == "Seek":
         os.makedirs(os.path.join(prof, "data"))
@@ -97,7 +115,7 @@ def run(name, urls, wait):
         os.makedirs(os.path.join(prof, "config"), exist_ok=True)
         for d in ("data", "config"):
             with open(os.path.join(prof, d, "settings.json"), "w") as f:
-                json.dump({"little_window": False}, f)
+                json.dump({"little_window": False, **({"sleep_after_minutes": minutes} if minutes else {})}, f)
         env.update(SEEK_PROFILE=prof, SEEK_NO_WELCOME="1", SECRET_BACKEND="file",
                    SECRET_FILE_TEST_PATH=os.path.join(prof, "k"), SECRET_FILE_TEST_PASSWORD="test")
     proc = subprocess.Popen(command(name, prof, urls), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -116,9 +134,11 @@ def main():
     names = sys.argv[3:] or ["Seek", "Brave", "Chrome", "Firefox"]
     runs = {}
     for r in range(rounds):
-        for kind, urls, wait in (("empty", [], 30), ("five", SITES, 60)):
+        for kind, urls, wait in (("empty", [], 30), ("five", SITES, 60), ("asleep", SITES, 150)):
             for n in names:
-                got = run(n, urls, wait)["loaded"]
+                if kind == "asleep" and n != "Seek":
+                    continue
+                got = run(n, urls, wait, 1 if kind == "asleep" else None)["loaded"]
                 runs.setdefault(kind, {}).setdefault(n, []).append(got)
                 print(r + 1, kind, n, got, flush=True)
                 with open(dest, "w") as f:

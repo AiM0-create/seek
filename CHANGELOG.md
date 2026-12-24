@@ -4,6 +4,7 @@
 
 - **Open pages are kept to a share of your memory.** Past a quarter of it, the tabs unused longest sleep early, until the
   rest fit. Settings, Tabs changes the share or turns it off.
+- **Tabs sleep after 10 minutes,** not 30, and a page gives memory back sooner. If you chose a time yourself, it stays.
 - **YouTube without its ads, and without the wait.** The player now asks for a video that comes with no ads, so it no longer
   holds the video back for as long as the ad would have been. Shorts and playlists too.
 - **Safer.**

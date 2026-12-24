@@ -113,7 +113,7 @@ DEFAULT_SETTINGS = {
     "sidebar_width": 232,
     # Minutes a background tab is left alone before it gives its page back.
     # 0 turns sleeping off.
-    "sleep_after_minutes": 30,
+    "sleep_after_minutes": 10,
     # The share of the computer's memory open pages may hold, in percent.
     # Past it, tabs go to sleep before their time. 0: no limit.
     "pages_memory_percent": 25,

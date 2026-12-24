@@ -51,7 +51,7 @@ second copy of Chromium.
 - **Back and forward.** `Alt+←`/`Alt+→`, `Ctrl+[`/`Ctrl+]`, the mouse's side
   buttons (buttons 8 and 9), or a two-finger swipe on a touchpad.
 - **Tabs that sleep.**
-  - A tab you haven't looked at for 30 minutes gives its memory back.
+  - A tab you haven't looked at for 10 minutes gives its memory back.
   - When you return, it comes back with its back/forward history and scroll
     position.
   - Tabs playing audio and pinned tabs stay awake.

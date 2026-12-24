@@ -25,7 +25,9 @@ WORLD = "seek"
 YOUTUBE = ("*://*.youtube.com/*", "*://*.youtube-nocookie.com/*")
 # A page process starts giving memory back past a third of this, and gives
 # all it can past half (WebKit's own figure is 3 GB). Never killed for it.
-PAGE_MEMORY_MB = 1024
+# At 1024 a YouTube tab held 400 to 620 MB, at 512 about 400, for the same
+# work of the processor (25 Dec 2026).
+PAGE_MEMORY_MB = 512
 
 
 def address_for(text, settings):
