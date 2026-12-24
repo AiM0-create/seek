@@ -340,14 +340,7 @@ class SiteCard(Gtk.Popover):
         self.sections["head"] = head
 
         # 2. the connection
-        errors = False
-        if url.startswith("https://") and tab.view is not None:
-            try:
-                ok, _cert, flags = tab.view.get_tls_info()
-                errors = bool(ok and int(flags))
-            except (TypeError, ValueError):
-                errors = False
-        conn = connection(url, errors)
+        conn = connection(url, url.startswith("https://") and not tab.safe)
         if conn is not None:
             kind, words, icon = conn
             row = _row("card-connection", spacing=10)

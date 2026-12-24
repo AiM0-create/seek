@@ -16,11 +16,21 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import covers, pages  # noqa: E402
 from .address import clean  # noqa: E402
-from .web import WORLD, bare, host_of, is_local, web_context  # noqa: E402
+from .web import WORLD, bare, host_of, is_local, origin, web_context  # noqa: E402
 
 HTTPS_WAIT_S = 4  # for a site that never answers over https
 
 WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "webkit", "view-source")
+
+
+# Other computers' files: opened by itself, a link to one tells them who you are.
+NEVER_OUT = ("smb", "cifs", "nfs", "sftp", "ftp", "ftps", "dav", "davs", "afp", "ssh", "telnet", "vnc", "rdp", "file")
+
+CRASHES, CRASH_WINDOW_S = 2, 60  # a page that stops more often than this isn't loaded again
+STOPPED = """<!doctype html><meta name="color-scheme" content="light dark"><title>This page keeps stopping</title>
+<body style="font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center">
+<h1 style="font-size:22px;margin:0 0 .4em">This page keeps stopping</h1>
+<p style="margin:0;opacity:.7">Seek has stopped loading it. Press Ctrl+R to try again.</p>"""
 
 
 def _encode_state(view):
@@ -54,6 +64,10 @@ class Tab:
         self.scroll = None
         self.view = None
         self.native = None  # one of Seek's own pages, in place of a view
+        self.here = None  # the address of the page that is there; url may be one on its way
+        self._asked = None  # the address you chose, until its page comes
+        self._apps = None  # another app being asked about; False: refused, for this page
+        self._crashes = []  # when its page last stopped
         self.upgraded = None  # the http address being tried over https
         self._leaving = None  # the page still on its way as https was asked for: it may yet arrive
         self._posting = False  # a form is on its way: not to be asked for again
@@ -110,6 +124,19 @@ class Tab:
         return self in w.all_tabs() or (peek is not None and peek.tab is self)
 
     @property
+    def safe(self):
+        """Whether its page came over a connection nobody else can read."""
+        if not self.url.startswith("https://"):
+            return False
+        if self.view is None:
+            return True
+        try:
+            ok, _cert, errors = self.view.get_tls_info()
+            return not (ok and int(errors))
+        except (TypeError, ValueError):
+            return True
+
+    @property
     def shares_process(self):
         return self.kin is not None
 
@@ -151,6 +178,7 @@ class Tab:
             self.placeholder.set_visible(False)
         self.page.append(view)
         self.view = view
+        self.here = None
         return view
 
     def _connect(self, v):
@@ -208,6 +236,7 @@ class Tab:
             if self.view is None:
                 self.make_view(url_for_shield=url)
             self._posting = False
+            self._asked = url
             # Before it is asked for: as the load starts, WebKit may still
             # name the page this one takes over from.
             self._leaving = (self.view.get_uri() or "about:blank") if self.view.is_loading() else None
@@ -420,7 +449,10 @@ class Tab:
     def _on_uri(self, v, _):
         if v is not self.view:
             return
-        self.url = v.get_uri() or self.url
+        uri = v.get_uri()
+        if not uri or origin(uri) != origin(self.here):
+            return  # a page on its way: its address shows when it's here
+        self.url = self.here = uri
         if not v.is_loading():
             self.window.app.dusk.moved(self)
         self.window.tab_changed(self)
@@ -459,7 +491,13 @@ class Tab:
         if event == WebKit.LoadEvent.STARTED:
             if self._other_way(v, v.get_uri() or ""):
                 return
+            self._on_its_way(v.get_uri() or "")
         if event == WebKit.LoadEvent.COMMITTED:
+            self._asked = self._apps = None
+            self.here = v.get_uri()
+            if self.here:
+                self.url = self.here
+                self.window.tab_changed(self)
             self.reading = False
             if self._leaving is None or v.get_uri() != self._leaving:
                 self.upgraded = self._leaving = None
@@ -483,6 +521,21 @@ class Tab:
                 self.scroll = None
                 self.run(f"__seek.scrollTo({x},{y})")
             self.window.app.save_soon()
+
+    def _on_its_way(self, uri):
+        """A page is asked for. One you chose may show its address at once;
+        one the page there went to shows when it comes, or that page would
+        stand under the other's name for as long as the other takes."""
+        if self._asked and host_of(uri) == host_of(self._asked):
+            return
+        self._stay()
+
+    def _stay(self):
+        """The page that is there is still the one."""
+        self._asked = None
+        if self.here and self.url != self.here:
+            self.url = self.here
+            self.window.tab_changed(self)
 
     def _other_way(self, v, uri):
         """Whether `uri` is to be loaded in a new view, or over https, instead."""
@@ -545,6 +598,14 @@ class Tab:
                 return True
         elif self.upgraded is not None and uri == self.upgraded:
             return True  # stopped by _try_https: https is on its way
+        if error.matches(WebKit.NetworkError.quark(), WebKit.NetworkError.CANCELLED) or error.matches(
+                WebKit.PolicyError.quark(), WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE):
+            if not v.is_loading():
+                self._stay()  # stopped, or it became a download
+        else:
+            self._asked = None
+            self.url = self.here = uri  # WebKit's page saying so takes its place
+            self.window.tab_changed(self)
         self.window.page_came(self)
         self.release()
         return False
@@ -585,7 +646,50 @@ class Tab:
         if answer == "go":
             self.profile.session.allow_tls_certificate_for_host(cert, host)
             if self.view is v:
+                self._asked = self.url = failing_uri
                 v.load_uri(failing_uri)
+        elif self.view is v:
+            self._stay()
+
+    def _ask_external(self, uri, scheme, gesture):
+        """A link another app opens. The site is asked about by name first:
+        any page, or an ad in it, can send one."""
+        if scheme in NEVER_OUT:
+            return
+        if scheme == "mailto" and gesture:
+            self._open_external(uri, scheme)
+            return
+        if self._apps is False and gesture:
+            self._apps = None  # refused before, but this one was clicked
+        if self._apps is not None:
+            return
+        app = Gio.AppInfo.get_default_for_uri_scheme(scheme)
+        if app is None:
+            if gesture:
+                self.window.toast(f"No app opens {scheme}: links")
+            return
+        d = Adw.AlertDialog.new(f"Open {app.get_display_name()}?",
+                                f"{host_of(self.here or '') or 'This page'} wants to open a link in it.")
+        d.add_response("no", "Cancel")
+        d.add_response("open", "Open")
+        d.set_default_response("no")
+        d.set_close_response("no")
+        self._apps = d
+
+        def answered(dialog, res):
+            try:
+                answer = dialog.choose_finish(res)
+            except GLib.Error:
+                answer = "no"
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            if self._apps is dialog:
+                self._apps = None if answer == "open" else False
+            if answer == "open":
+                self._open_external(uri, scheme)
+
+        self.dialogs.append(d)
+        d.choose(self.window, None, answered)
 
     def _open_external(self, uri, scheme):
         def finished(launcher, res):
@@ -615,7 +719,7 @@ class Tab:
         if self._posting or action.get_navigation_type() == WebKit.NavigationType.FORM_SUBMITTED:
             self.window.app.passwords.form_sent(self)
         if scheme not in WEB_SCHEMES:
-            self._open_external(uri, scheme)
+            self._ask_external(uri, scheme, action.is_user_gesture())
             decision.ignore()
             return True
         mods = action.get_modifiers()
@@ -687,8 +791,9 @@ class Tab:
             else:
                 after = peek.keep()
         tab = w.open_tab(None, after=after, select=True)
-        tab.url = uri
         view = tab.make_view(related=v, url_for_shield=uri)
+        # Blank until its page comes: until then the opener can write in it.
+        tab.url = tab.here = "about:blank"
         # The opener's process is the popup's too.
         group = self.kin if self.kin is not None else set()
         group.update((self, tab))
@@ -712,6 +817,12 @@ class Tab:
 
     def _on_crash(self, v, reason):
         if reason == WebKit.WebProcessTerminationReason.TERMINATED_BY_API:
+            return
+        now = time.monotonic()
+        self._crashes = [t for t in self._crashes if now - t < CRASH_WINDOW_S] + [now]
+        if len(self._crashes) > CRASHES:
+            self._crashes = []
+            v.load_alternate_html(STOPPED, self.url, None)
             return
         self.window.toast("This page stopped working, so it was reloaded")
         GLib.timeout_add(500, lambda: (v.reload(), False)[1])
@@ -738,6 +849,9 @@ class Tab:
             act = item.get_stock_action()
             if act == A.OPEN_LINK_IN_NEW_WINDOW and hit.context_is_link():
                 link = hit.get_link_uri()
+                if not link.lower().startswith(("http://", "https://")):
+                    menu.remove(item)  # Seek's own pages and your files aren't a site's to open
+                    continue
                 gaction = Gio.SimpleAction.new("open-in-tab", None)
                 gaction.connect("activate", lambda *_: self.window.open_tab(link, after=self, select=False))
                 menu.remove(item)

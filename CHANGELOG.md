@@ -2,6 +2,19 @@
 
 ## Next
 
+- **Open pages are kept to a share of your memory.** Past a quarter of it, the tabs unused longest sleep early, until the
+  rest fit. Settings, Tabs changes the share or turns it off.
+- **YouTube without its ads, and without the wait.** The player now asks for a video that comes with no ads, so it no longer
+  holds the video back for as long as the ad would have been. Shorts and playlists too.
+- **Safer.**
+  - A link that opens another app asks first, naming the site, and links to other computers' files are refused.
+  - A page's address shows when its page is there. A popup has no address until then.
+  - A site with a bad certificate you let through no longer gets the lock, and a Peek says when a page isn't secure.
+  - Sharing your screen has a question of its own, asked every time.
+  - Your profile's folders are closed to other people on the computer, and pictures of pages go when Seek quits.
+  - A download's name can't hide what it is, and a long address keeps the end that says whose it is.
+  - Started from a folder with someone else's files in it, Seek runs none of them.
+- A page that keeps stopping isn't reloaded for ever.
 - **Reading mode finds the article better.** It leaves out comments and rails of links, keeps articles that cite many
   sources, and reads old pages that use line breaks for paragraphs. The opening picture, byline and first paragraphs come
   along, late-loading pictures show, and films and charts stay. It follows light and dark, and says so when a page has no

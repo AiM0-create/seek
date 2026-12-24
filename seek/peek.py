@@ -11,6 +11,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
 from . import motion  # noqa: E402
+from .names import display  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .tab import Tab  # noqa: E402
 from .web import host_of  # noqa: E402
@@ -59,7 +60,11 @@ class Peek(Gtk.Box):
         self.host = Gtk.Label(xalign=0)
         self.host.add_css_class("peek-host")
         self.host.set_hexpand(True)
-        self.host.set_ellipsize(Pango.EllipsizeMode.END)
+        self.host.set_ellipsize(Pango.EllipsizeMode.START)  # the end of a host says whose it is
+        self.lock = Gtk.Image()
+        self.lock.set_pixel_size(12)
+        self.lock.add_css_class("unsafe")
+        bar.append(self.lock)
         bar.append(self.host)
         keep = Gtk.Button(label="Open as Tab")
         keep.add_css_class("peek-keep")
@@ -113,7 +118,10 @@ class Peek(Gtk.Box):
 
     def update(self):
         if self.tab is not None:
-            self.host.set_label(host_of(self.tab.url) or self.tab.url or "")
+            url = self.tab.url or ""
+            self.host.set_label(display(host_of(url)) or url)
+            self.lock.set_from_icon_name("channel-insecure-symbolic")
+            self.lock.set_visible(url.startswith(("http://", "https://")) and not self.tab.safe)
 
     def _enter(self):
         if motion.reduced():

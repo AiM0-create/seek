@@ -75,7 +75,7 @@ class AddressBar(Gtk.WindowHandle):
             self.label.set_markup(f'<span alpha="{int(DIM * 100)}%">Search or enter address</span>')
         web = url.startswith(("http://", "https://"))
         self.site.set_visible(web)
-        safe = url.startswith("https://")
+        safe = tab is not None and tab.safe
         self.lock.set_from_icon_name("channel-secure-symbolic" if safe else "channel-insecure-symbolic")
         (self.lock.remove_css_class if safe else self.lock.add_css_class)("unsafe")
         (self.lock.add_css_class if safe else self.lock.remove_css_class)("safe")

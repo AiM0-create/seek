@@ -16,6 +16,7 @@ usage: drive.py PHASE PORT
   groups   tabs under a heading that folds, and pins in folders
   signins  session cookies written down, then (signins2, the same profile) brought back
   reader   which part of a page is the article, and how it is set
+  guard    pages that pass for another site, or reach out of the browser
   pages    Seek's own pages: history, downloads and settings
   memory   memory at rest, after new filter lists, and when it runs short
   frames   frame gaps during selection glides and fold slides
@@ -3314,6 +3315,121 @@ def reader_phase(app):
     check("and the page is back as it was", not tab.reading and out == [[False, True]], str(out))
 
 
+# -- what a page can't do ------------------------------------------------------------
+
+def guard_phase(app):
+    """Pages that try to pass for another site, or to reach out of the browser."""
+    import socket
+
+    w = app.windows[0]
+    w.field.close()
+    dead = socket.create_server(("127.0.0.1", 0))  # takes a connection and never answers
+    slow = f"http://localhost:{dead.getsockname()[1]}/bank"
+    page = f"{BASE}/page2.html"
+
+    def shown():
+        return w.column._host.get_label()
+
+    a = w.open_tab(page)
+    yield ("until", loaded(a), 10)
+    yield ("js", a, f"location.href = '{slow}'; 1")
+    yield ("until", lambda: a.loading, 5)
+    yield ("wait", 500)
+    asked = []
+    real = w.ask_permission
+    w.ask_permission = lambda host, *rest: (asked.append(host), rest[-2]())[0] and True
+    yield ("js", a, "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1")
+    yield ("wait", 500)
+    w.ask_permission = real
+    check("a page going to a slow site keeps its own name", a.url == page and shown() == "127.0.0.1",
+          f"tab says {a.url}, column {shown()!r}, WebKit {a.view.get_uri()}")
+    check("and asks for the location in its own", asked == ["127.0.0.1"], str(asked))
+    a.view.stop_loading()
+    yield ("wait", 300)
+    check("stopped, it is still there", a.url == page and shown() == "127.0.0.1", a.url)
+    a.load(slow)
+    yield ("wait", 500)
+    typed = a.url
+    yield ("js", a, f"location.href = '{BASE}/article.html'; 1")
+    yield ("until", loaded(a, "article"), 10)
+    check("an address you typed shows at once", typed == slow and a.url.endswith("article.html"), f"{typed}, then {a.url}")
+
+    yield ("js", a, "history.pushState({}, '', '/elsewhere'); 1")
+    yield ("wait", 300)
+    check("a page's own steps show", a.url == f"{BASE}/elsewhere", a.url)
+
+    gone = socket.create_server(("127.0.0.1", 0))
+    nowhere = f"http://127.0.0.1:{gone.getsockname()[1]}/"
+    gone.close()  # nothing listens there
+    a.load(nowhere)
+    yield ("until", lambda: not a.loading, 10)
+    yield ("wait", 500)
+    check("a page that can't be had says its own address", a.url == nowhere, a.url)
+    a.load(page)
+    yield ("until", loaded(a, "page2"), 10)
+
+    # A popup is blank until its page comes: the opener can write in it.
+    app.web_settings.set_javascript_can_open_windows_automatically(True)
+    n = len(w.tabs)
+    yield ("js", a, f"window.pop = window.open('{slow}'); 1")
+    yield ("until", lambda: len(w.tabs) > n, 5)
+    yield ("wait", 500)
+    pop = w.active
+    check("a popup has no name before its page", pop is not a and pop.url == "about:blank" and not w.column.site_button.get_visible(),
+          f"{pop.url}, site shown {w.column.site_button.get_visible()}")
+    w.close_tab(pop, really=True)
+    app.web_settings.set_javascript_can_open_windows_automatically(False)
+    w.select(a)
+
+    # Links other apps open.
+    class App:
+        @staticmethod
+        def get_display_name():
+            return "Test App"
+
+    opened = []
+    real_app = Gio.AppInfo.get_default_for_uri_scheme
+    Gio.AppInfo.get_default_for_uri_scheme = staticmethod(lambda scheme: App)
+    a._open_external = lambda uri, scheme: opened.append(uri)
+    a.load(f"{BASE}/guard.html")  # by itself, not clicked: smb, then twice an app
+    yield ("until", loaded(a, "guard"), 10)
+    yield ("wait", 600)
+    quiet = w.get_visible_dialog() is None
+    yield ("until", lambda: w.get_visible_dialog() is not None, 5)
+    d = w.get_visible_dialog()
+    words = (d.get_heading(), d.get_body()) if d else None
+    before = list(opened)
+    if d:
+        d.close()
+    yield ("until", lambda: w.get_visible_dialog() is None, 5)
+    yield ("wait", 5000)
+    check("another app opens only when you say so", quiet and words is not None and words[0] == "Open Test App?"
+          and "127.0.0.1" in words[1] and not before and not opened and w.get_visible_dialog() is None,
+          f"smb quiet {quiet}; asked {words}; opened {opened}; asks again {w.get_visible_dialog() is not None}")
+    Gio.AppInfo.get_default_for_uri_scheme = real_app
+    del a._open_external
+
+    # A page that stops as often as it's loaded.
+    for _ in range(3):
+        a._on_crash(a.view, WebKit.WebProcessTerminationReason.CRASHED)
+        yield ("wait", 700)
+    yield ("until", lambda: a.title == "This page keeps stopping", 5)
+    check("a page that keeps stopping isn't loaded for ever", a.title == "This page keeps stopping", f"{a.title!r} {a.url}")
+    dead.close()
+
+    # The computer's own addresses, through WebRTC.
+    a.load(page)
+    yield ("until", loaded(a, "page2"), 10)
+    yield ("js", a, "window.ice = []; (async () => { try { const p = new RTCPeerConnection(); p.createDataChannel('x');"
+                    "p.onicecandidate = (e) => e.candidate && ice.push(e.candidate.candidate); await p.setLocalDescription(await p.createOffer()); }"
+                    "catch (e) { ice.push('error ' + e) } })(); 1")
+    yield ("wait", 3000)
+    got = []
+    a.run("JSON.stringify(window.ice || [])", lambda v: got.append(v and v.to_string()))
+    yield ("until", lambda: got, 5)
+    info(f"WebRTC candidates: {got}")
+
+
 # -- passwords ---------------------------------------------------------------------
 
 def passwords_phase(app):
@@ -3739,7 +3855,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

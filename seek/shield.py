@@ -57,6 +57,7 @@ LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
+MOST_BYTES = 32 << 20  # in one list; the biggest is about 2 MB
 QUIET_POLL_MS = 250  # how often new rules look for a moment between animations
 
 
@@ -79,7 +80,12 @@ def compiler_path():
 def download(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Seek/0.1"})
     with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read()
+        if not r.geturl().startswith("https://"):
+            raise OSError("sent on to an address that isn't secure")
+        data = r.read(MOST_BYTES + 1)
+        if len(data) > MOST_BYTES:
+            raise OSError("too big to be a filter list")
+        return data
 
 
 def keep(path, data):

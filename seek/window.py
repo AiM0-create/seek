@@ -1251,7 +1251,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.column.set_site("", False)
             return
         self.set_title(tab.title or bare(tab.url) or "New Tab")
-        self.column.set_site(tab.url, tab.url.startswith(("https://", "file://")))
+        self.column.set_site(tab.url, tab.safe or tab.url.startswith("file://"))
         self.app.save_soon()
 
     def update_progress(self, tab):
@@ -1693,12 +1693,18 @@ class BrowserWindow(Adw.ApplicationWindow):
                 request.deny()
             return True
         if isinstance(request, WebKit.UserMediaPermissionRequest):
+            screen = WebKit.user_media_permission_is_for_display_device(request)
             audio, video = request.props.is_for_audio_device, request.props.is_for_video_device
-            if audio and not video:
+            if screen:
+                what, asked = "see your screen", []  # asked every time
+            elif audio and not video:
                 what, asked = "use your microphone", ["microphone"]
             elif video and not audio:
                 what, asked = "use your camera", ["camera"]
-        return self.ask_permission(host_of(view.get_uri()), what, asked, request.allow, request.deny, tab)
+        # The page that is there, not one on its way: a page can start for
+        # another site and ask in its name.
+        here = tab.here if tab is not None else view.get_uri()
+        return self.ask_permission(host_of(here or ""), what, asked, request.allow, request.deny, tab)
 
     def ask_permission(self, host, what, kinds, allow, deny, tab=None):
         """Ask whether `host` may `what` ("know your location"), unless it was
@@ -1706,7 +1712,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         microphone, location, notifications). The answer is remembered for
         them; the site card's Forget lets the site ask again. Exactly one of
         allow() and deny() is called, once."""
-        store = self.profile.permissions
+        store = (tab.profile if tab is not None else self.profile).permissions
+        if not host:
+            kinds = []  # nobody to remember it for
         known = store.answer(host, kinds)
         if known is not None:
             (allow if known else deny)()

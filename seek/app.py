@@ -336,6 +336,7 @@ class SeekApp(Adw.Application):
 
         def done():
             if still():
+                covers.start()  # no pictures of pages left behind
                 self.quit()
             self.release()
             return False
@@ -474,9 +475,11 @@ class SeekApp(Adw.Application):
         if not isinstance(msg, dict):
             return
         if msg.get("type") == "hide":
-            host = (msg.get("host") or "").removeprefix("www.")
+            # The site is the picked tab's own, whatever the message says, and
+            # the selector only a selector.
+            host = host_of(self.picking.here or "") if self.picking is not None else ""
             sel = msg.get("selector")
-            if host and sel:
+            if host and isinstance(sel, str) and sel and not set(sel) & set("{}"):
                 lst = self.hidden.setdefault(host, [])
                 if sel not in lst:
                     lst.append(sel)
@@ -604,6 +607,7 @@ class SeekApp(Adw.Application):
     def clear_history(self, profile):
         profile.history.clear()
         self.dusk.seen.clear()
+        covers.start()  # pictures of pages, too
         self._toast("History cleared")
 
     def clear_site_data(self):

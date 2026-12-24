@@ -273,7 +273,7 @@ class Column(Gtk.Box):
         self._lock.set_pixel_size(12)
         self._host = Gtk.Label(xalign=0)
         self._host.add_css_class("host")
-        self._host.set_ellipsize(Pango.EllipsizeMode.END)
+        self._host.set_ellipsize(Pango.EllipsizeMode.START)  # the end of a host says whose it is
         site.append(self._lock)
         site.append(self._host)
         self.site_button.set_child(site)

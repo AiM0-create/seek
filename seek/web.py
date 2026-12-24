@@ -83,6 +83,15 @@ def host_of(url):
         return ""
 
 
+def origin(url):
+    """The part of an address a page can't change without another page coming."""
+    try:
+        p = urlparse(url or "")
+        return p.scheme, p.netloc
+    except ValueError:
+        return None
+
+
 _IP_HOST = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)$", re.I)
 
 

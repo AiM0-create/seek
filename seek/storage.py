@@ -7,6 +7,7 @@ file -- settings, session, history, cookies, caches -- goes under it instead.
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 
 
@@ -22,6 +23,10 @@ DATA = _base("data", Path.home() / ".local/share")
 CACHE = _base("cache", Path.home() / ".cache")
 for _d in (CONFIG, DATA, CACHE):
     _d.mkdir(parents=True, exist_ok=True)
+    try:
+        _d.chmod(0o700)  # sign-ins and history: nobody else's on this computer
+    except OSError:
+        pass
 
 SESSION_FILE = DATA / "session.json"
 HIDDEN_FILE = DATA / "hidden.json"
@@ -41,7 +46,7 @@ def read_json(path, default):
 def write_json(path, value):
     """Write atomically, so a crash mid-write never leaves half a file."""
     tmp = Path(str(path) + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
         json.dump(value, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
@@ -178,9 +183,10 @@ def download_path(folder, suggested):
     """Where a download goes in folder: its own name, or "name (2).ext" and
     so on if that is taken. Never outside folder."""
     folder = Path(folder)
-    name = os.path.basename(suggested or "") or "download"
-    if name in (".", ".."):
-        name = "download"
+    # No characters that can't be seen: one that turns the writing round makes
+    # "gpj.desktop" read as a picture. No leading dot: it would be hidden.
+    name = "".join(c for c in os.path.basename(suggested or "") if unicodedata.category(c) not in ("Cc", "Cf"))
+    name = name.strip().lstrip(".") or "download"
     path = folder / name
     stem, suffix, n = path.stem, path.suffix, 2
     while path.exists():
