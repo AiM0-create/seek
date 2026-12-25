@@ -3457,6 +3457,125 @@ def guard_phase(app):
 
 # -- passwords ---------------------------------------------------------------------
 
+def asleep_phase(app):
+    """Tabs sleep within minutes to spare memory: nothing may be lost by it."""
+    import socket
+    from seek.app import HEARD_WAIT_S
+
+    w = app.windows[0]
+    w.field.close()
+    page = f"{BASE}/sleeper.html"
+    front = w.open_tab(f"{BASE}/article.html")
+    yield ("until", loaded(front, "article"), 10)
+
+    def opened(n):
+        t = w.open_tab(f"{page}?{n}")
+        return t
+
+    def slept(t, early=True):
+        done = []
+        w.select(front)
+        t.sleep(if_idle=True, done=lambda: done.append(1), early=early)
+        return lambda: bool(done)
+
+    # The page's sessionStorage is there again before the page's own scripts.
+    a = opened("a")
+    yield ("until", lambda: a.title == "token null", 10)
+    yield ("js", a, "sessionStorage.setItem('token', 'it\\'s \"mine\" </script> \u00e9'); 1")
+    yield ("until", slept(a), 10)
+    gone = a.view is None
+    other = opened("other")
+    w.select(a)
+    yield ("until", lambda: a.title.startswith("token it"), 10)
+    yield ("until", lambda: other.title.startswith("token "), 10)
+    check("a sleeping page keeps its session", gone and a.title == "token it's \"mine\" </script> \u00e9", f"asleep {gone}, {a.title!r}")
+    check("and no other tab gets it", other.title == "token null", other.title)
+    yield ("until", lambda: not a.loading, 10)
+    a.load(f"{page}?again")
+    yield ("until", lambda: a.url.endswith("again") and a.title.startswith("token it"), 10)
+    content = app.content
+    check("handed over once, with nothing left of it", content._own[a.view.get_user_content_manager()][1] is None
+          and a.session is None and content.like(a.view) is content.blocking)
+    had = len(app.shield.managers)
+    w.select(front)
+    yield ("js", a, "sessionStorage.clear(); 1")
+    yield ("until", slept(a), 10)
+    check("its own script list goes with its page", not content._own and len(app.shield.managers) == had - 1,
+          f"{len(content._own)} left, {had} -> {len(app.shield.managers)} managers")
+
+    # At something: it stays for now, and sleeps when its time has come.
+    b = opened("b")
+    yield ("until", lambda: b.title == "token null" and not b.loading, 10)
+    yield ("js", b, "setInterval(() => { document.getElementById('log').append(' more'); }, 200); 1")
+    yield ("until", slept(b), 10)
+    early = b.view is not None
+    yield ("until", slept(b, early=False), 10)
+    check("a page still being written to isn't put to sleep early", early and b.view is None, f"early awake {early}, later {b.view}")
+
+    c = opened("c")
+    yield ("until", lambda: c.title == "token null" and not c.loading, 10)
+    yield ("js", c, "const i = document.createElement('iframe'); i.src = 'page2.html'; document.body.append(i);"
+                    "i.onload = () => { i.contentWindow.focus(); }; 1")
+    yield ("wait", 1000)
+    yield ("until", slept(c), 10)
+    check("nor one with a frame you were in", c.view is not None)
+
+    # Something typed inside a component's own tree.
+    d = opened("d")
+    yield ("until", lambda: d.title == "token null" and not d.loading, 10)
+    d.view.grab_focus()
+    yield ("js", d, "const h = document.createElement('div'); document.body.append(h); const s = h.attachShadow({mode: 'open'});"
+                    "s.innerHTML = '<textarea></textarea>'; s.firstChild.focus(); document.execCommand('insertText', false, 'draft'); 1")
+    yield ("until", slept(d, early=False), 10)
+    check("a draft in a shadow tree keeps its tab awake", d.view is not None)
+
+    # An upload under way.
+    dead = socket.create_server(("127.0.0.1", 0))
+    e = opened("e")
+    yield ("until", lambda: e.title == "token null" and not e.loading and not e.sending, 10)
+    rest = (dict(e.sending), e.keeps_awake())
+    yield ("js", e, f"window.up = new AbortController(); fetch('http://127.0.0.1:{dead.getsockname()[1]}/', "
+                    "{method: 'POST', mode: 'no-cors', body: 'x', signal: up.signal}).catch(() => {}); 1")
+    yield ("until", lambda: bool(e.sending), 5)
+    w.select(front)
+    during = e.keeps_awake()
+    yield ("js", e, "up.abort(); 1")
+    yield ("until", lambda: not e.sending, 5)
+    check("an upload keeps its tab awake until it's over", rest == ({}, "on screen") and during == "sending something"
+          and e.keeps_awake() is None, f"before {rest}, during {during!r}, after {e.keeps_awake()!r} {e.sending}")
+    dead.close()
+
+    # A track paused a while ago, by the clock and when memory is short.
+    long_ago = time.time() - 3600
+    e.last_active, e.heard = long_ago, long_ago
+    by_clock = e in app._idle_tabs(600, HEARD_WAIT_S)
+    check("a paused track waits longer, unless memory is short", not by_clock and e in app._idle_tabs(600), f"by the clock {by_clock}")
+    e.heard = 0.0
+
+    # Only as many as it takes, the longest left first; never the last one left.
+    tabs = [opened(f"f{i}") for i in range(4)]
+    for t in tabs:
+        yield ("until", lambda t=t: t.title == "token null" and not t.loading, 10)
+        yield ("js", t, "window.held = Array.from({length: 40}, () => new Uint8Array(1 << 20).fill(7)); 1")
+    for t in (a, b, c, d, e, other):
+        w.close_tab(t, really=True, remember=False)
+    w.select(front)
+    for i, t in enumerate(tabs):
+        t.last_active, t.stirred = time.time() - 300 + i, 0.0
+    yield ("wait", 2500)
+    app.settings["pages_recent_mb"] = memory.pages_mb() - 30
+    app._fit_recent()
+    yield ("until", lambda: not app._sleeping, 20)
+    some = [t.view is None for t in tabs]
+    app.settings["pages_recent_mb"] = 1
+    app._fit_recent()
+    yield ("until", lambda: not app._sleeping, 40)
+    most = [t.view is None for t in tabs]
+    app.settings["pages_recent_mb"] = 0
+    check("the recent pages stay, the others make room", some == [True, False, False, False] and most == [True, True, True, False]
+          and front.view is not None, f"a little over {some}, far over {most}")
+
+
 def passwords_phase(app):
     w = app.windows[0]
     w.field.close()
@@ -3880,7 +3999,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

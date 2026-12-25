@@ -14,6 +14,7 @@ from .settings_index import matches, text_of  # noqa: E402
 
 ROW = 30       # a section in the rail
 SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
+RECENT = [0, 300, 500, 1000, 2000, 4000]
 SHARE = [0, 10, 15, 25, 50]
 REFRESH = [1, 2, 4, 7, 14]
 CLOSE = [0, 12, 24, 168, 720]
@@ -82,6 +83,10 @@ def minutes(n):
     if n < 60 or n % 60:
         return f"{n} min"
     return f"{n // 60} hour" + ("s" if n > 60 else "")
+
+
+def recent(n):
+    return (f"{n} MB" if n < 1000 else f"{n // 1000} GB") if n else "All of them"
 
 
 def share(n):
@@ -212,6 +217,9 @@ SECTIONS = [
             Row("Put unused tabs to sleep after", "A sleeping tab gives its memory back and opens where you left it. "
                 "Tabs playing sound, in a call or with something typed in them stay awake",
                 stepper("sleep_after_minutes", SLEEP, minutes), "suspend discard ram idle background minutes"),
+            Row("Keep recent pages ready, up to", "While open pages hold more than this, the ones you left over 2 minutes ago sleep "
+                "early. The page you were on before this one stays, and so does any still doing something",
+                stepper("pages_recent_mb", RECENT, recent), "memory saver ram working set light"),
             Row("Memory open pages may use", "Past it, the tabs unused longest sleep early, until the rest fit. A tab used in "
                 "the last 5 minutes stays, and so does any the row above keeps awake",
                 stepper("pages_memory_percent", SHARE, share), "limit ram cap gigabytes"),

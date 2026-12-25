@@ -176,6 +176,29 @@
     el.isConnected && !/^(checkbox|radio|range|color|search)$/.test(el.type || "")
     && String(el.isContentEditable ? el.textContent : el.value).trim() !== "");
 
+  // Before a page sleeps soon after it was left: is it still at something? One
+  // being written to (an answer coming in, a build's log) shows it in its
+  // words; one with a frame you were in may hold words this script can't see.
+  let inFrame = false;
+  addEventListener("blur", () => {
+    if (document.activeElement && document.activeElement.tagName === "IFRAME") inFrame = true;
+  });
+  const words = () => document.body ? document.body.textContent : "";
+  const busy = async () => {
+    if (inFrame) return true;
+    const before = words();
+    await new Promise((done) => setTimeout(done, 1500));
+    return words() !== before;
+  };
+
+  // The page's sessionStorage, which WebKit doesn't keep with its history.
+  const session = () => {
+    try {
+      const items = Object.keys(sessionStorage).map((k) => [k, sessionStorage.getItem(k)]);
+      return items.length ? JSON.stringify([location.origin, items]) : null;
+    } catch (e) { return null; }
+  };
+
   // ---- Pausing from the column's player ------------------------------------------
 
   let halted = [];
@@ -190,6 +213,8 @@
 
   window.__seek = {
     typed,
+    busy,
+    session,
     pause,
     play,
     picker: startPicker,

@@ -37,6 +37,8 @@ STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
 SLEEP_CHECK_S = 60
 LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
+RECENT_WAIT_S = 2 * 60  # and when only the pages not used lately hold more than Settings keeps ready
+HEARD_WAIT_S = 2 * 60 * 60  # since a page last played: woken, it would start from the beginning
 PAGE_GONE_S = 3  # for a sleeping tab's process to end, before the rest are weighed
 SLEEP_ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
 FLOAT_SIZE = (480, 270)
@@ -349,6 +351,7 @@ class SeekApp(Adw.Application):
         self._close_old()
         self._sleep_tabs()
         self._fit_pages()
+        self._fit_recent()
         return True
 
     def _close_old(self):
@@ -379,7 +382,7 @@ class SeekApp(Adw.Application):
             if old:
                 w.toast(f"{len(old)} old tab{'s' if len(old) > 1 else ''} closed · seek://closed")
 
-    def _sleep_tabs(self, wait=None):
+    def _sleep_tabs(self, wait=None, heard=0):
         """Put to sleep the tabs left alone for `wait` seconds (or as long as
         Settings says), the longest left first and one at a time: together,
         they would ask for the most memory just when there is least."""
@@ -387,19 +390,21 @@ class SeekApp(Adw.Application):
             wait = self.settings["sleep_after_minutes"] * 60
             if wait <= 0:
                 return True  # never
+            heard = HEARD_WAIT_S
         if self._sleeping:
             return True
-        idle = self._idle_tabs(wait)
+        idle = self._idle_tabs(wait, heard)
         if idle:
             self._sleeping = True
             self._sleep_next(idle)
         return True
 
-    def _idle_tabs(self, wait):
-        """The tabs that may sleep, left alone for `wait` seconds, longest first."""
-        cutoff = time.time() - wait
+    def _idle_tabs(self, wait, heard=0):
+        """The tabs that may sleep, left alone for `wait` seconds, longest first;
+        one that played something, silent for `heard` too."""
+        cutoff, silent = time.time() - wait, time.time() - heard
         idle = [t for w in self.windows for t in w.all_tabs()
-                if t.view is not None and t.last_active <= cutoff and not t.keeps_awake()]
+                if t.view is not None and t.last_active <= cutoff and t.heard <= silent and not t.keeps_awake()]
         return sorted(idle, key=lambda t: t.last_active)
 
     def _fit_pages(self, wait=LOW_MEMORY_WAIT_S):
@@ -426,7 +431,35 @@ class SeekApp(Adw.Application):
         self._sleeping = True
         look()
 
-    def _sleep_next(self, idle, then=None):
+    def _fit_recent(self):
+        """The pages in front and the last ones used stay ready; the others,
+        while the pages hold more than Settings keeps for that, sleep within
+        minutes. Looking at one thing with ten open then costs about what one
+        thing does. Only pages at rest go this early (Tab.busy), and never the
+        last one left: going back and forth between two waits for neither."""
+        limit = self.settings["pages_recent_mb"]
+        if self._sleeping or limit <= 0 or self.settings["sleep_after_minutes"] <= 0:
+            return
+        tried = set()
+
+        def look():
+            behind = [t for w in self.windows for t in w.all_tabs() if t.view is not None and not w.on_screen(t)]
+            last = max(behind, key=lambda t: t.last_active, default=None)
+            idle = [t for t in self._idle_tabs(RECENT_WAIT_S, HEARD_WAIT_S)
+                    if t not in tried and t is not last and not t.busy()]
+            if not idle or memory.pages_mb() <= limit:
+                self._sleeping = False
+                if tried:
+                    memory.trim_if_grown()
+                return False
+            tried.add(idle[0])
+            self._sleep_next(idle[:1], lambda: GLib.timeout_add_seconds(PAGE_GONE_S, look), early=True)
+            return False
+
+        self._sleeping = True
+        look()
+
+    def _sleep_next(self, idle, then=None, early=False):
         if not idle and then:
             then()
             return
@@ -441,12 +474,12 @@ class SeekApp(Adw.Application):
             nonlocal went_on
             if not went_on:
                 went_on = True
-                self._sleep_next(idle, then)
+                self._sleep_next(idle, then, early)
             return False
 
         if tab.alive and tab.view is not None and not tab.keeps_awake():
             GLib.timeout_add_seconds(SLEEP_ANSWER_S, go_on)
-            tab.sleep(if_idle=True, done=go_on)
+            tab.sleep(if_idle=True, done=go_on, early=early)
         else:
             go_on()
 

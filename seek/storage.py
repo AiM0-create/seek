@@ -114,6 +114,9 @@ DEFAULT_SETTINGS = {
     # Minutes a background tab is left alone before it gives its page back.
     # 0 turns sleeping off.
     "sleep_after_minutes": 10,
+    # What pages may hold, in MB, before the ones not used in the last minutes
+    # sleep early. 0: they wait their time.
+    "pages_recent_mb": 500,
     # The share of the computer's memory open pages may hold, in percent.
     # Past it, tabs go to sleep before their time. 0: no limit.
     "pages_memory_percent": 25,

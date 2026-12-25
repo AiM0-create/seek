@@ -180,6 +180,10 @@ class Shield:
         for flt in self.filters.values():
             manager.add_filter(flt)
 
+    def detach(self, manager):
+        if manager in self.managers:
+            self.managers.remove(manager)
+
     def start(self):
         self._to_load = len(GROUPS)
         for group in GROUPS:

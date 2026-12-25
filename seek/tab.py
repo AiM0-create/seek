@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import json
 import time
 import weakref
 from urllib.parse import urlparse
@@ -25,6 +26,10 @@ WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "
 
 # Other computers' files: opened by itself, a link to one tells them who you are.
 NEVER_OUT = ("smb", "cifs", "nfs", "sftp", "ftp", "ftps", "dav", "davs", "afp", "ssh", "telnet", "vnc", "rdp", "file")
+
+SENDING_S = 60 * 60  # an upload not over by then never will be
+SETTLED_S = 10  # since it was left: a title until then is still the page's coming
+STIRRED_S = 10 * 60  # a page that changed its title with nobody looking is at something
 
 CRASHES, CRASH_WINDOW_S = 2, 60  # a page that stops more often than this isn't loaded again
 
@@ -84,6 +89,10 @@ class Tab:
         self.picture = None  # a small one of its page (pictures.py)
         self.pair = None  # the split it's in (split.py)
         self.sounding = 0.0  # since when it has been playing
+        self.heard = 0.0  # when its page last played
+        self.sending = {}  # what its page is asking for now -> since when, if it sends something
+        self.stirred = 0.0  # when its page last changed its title with nobody looking
+        self.session = None  # the page's sessionStorage while asleep
         self.halted = False  # paused from the column's player
         self.hushed = False  # muted by it, its sound being out of reach
         self.floating = False
@@ -169,9 +178,11 @@ class Tab:
         self.placeholder.set_label(text)
         self.placeholder.set_visible(True)
 
-    def make_view(self, related=None, url_for_shield=None):
+    def make_view(self, related=None, url_for_shield=None, session=None):
         w = self.window
         ucm = w.app.content.for_host(host_of(url_for_shield or self.url))
+        if session:
+            ucm = w.app.content.giving(ucm, session)
         props = dict(settings=w.app.web_settings, user_content_manager=ucm)
         if related is not None:
             props["related_view"] = related  # inherits the session
@@ -198,6 +209,7 @@ class Tab:
             ("notify::is-loading", self._on_loading),
             ("notify::is-web-process-responsive", self._on_answering),
             ("load-changed", self._on_load_changed),
+            ("resource-load-started", self._on_resource),
             ("load-failed", self._on_load_failed),
             ("load-failed-with-tls-errors", self._on_tls_error),
             ("decide-policy", self._on_decide_policy),
@@ -286,7 +298,8 @@ class Tab:
     def _wake_now(self):
         if self.view is not None:
             return
-        view = self.make_view()
+        session, self.session = self.session, None
+        view = self.make_view(session=session)
         saved = Tab.decode_state({"state": self.state})
         if saved is not None:
             try:
@@ -324,12 +337,26 @@ class Tab:
         front = self.window.active
         if self.kin is not None and front in self.kin:
             return "opened the page on screen"
+        if any(since and time.monotonic() - since < SENDING_S for since in self.sending.values()):
+            return "sending something"
         return None
 
-    def sleep(self, if_idle=False, done=None):
+    def busy(self):
+        """Why this tab isn't put to sleep early, only to spare memory, though
+        it may be once it has been left alone for as long as Settings says."""
+        if self.sending:
+            return "still asking for something"
+        if time.time() - self.stirred < STIRRED_S:
+            return "its title changed"
+        if self.kin is not None and any(t is not self and t.view is not None for t in self.kin):
+            return "shares its process"
+        return None
+
+    def sleep(self, if_idle=False, done=None, early=False):
         """Give the web process back; keep what it takes to come back. With
         if_idle, not when something was typed into the page, or something
-        else keeps it awake by now. done() is called once either way."""
+        else keeps it awake by now; with early, not when it is busy either.
+        done() is called once either way."""
         done = done or (lambda: None)
         if self.view is None:
             self.release()  # a queued, never-started tab must leave the queue
@@ -341,16 +368,18 @@ class Tab:
         view = self.view
 
         def got_scroll(v, res):
-            typed = False
+            typed, session = False, None
             try:
-                x, y, typed = v.evaluate_javascript_finish(res).to_string().split(",")
-                self.scroll, typed = [int(float(x)), int(float(y))], typed == "true"
+                x, y, typed, session = json.loads(v.call_async_javascript_function_finish(res).to_string())
+                self.scroll = [int(x), int(y)]
             except Exception:  # noqa: BLE001
                 self.scroll = None
-            if if_idle and (typed or self.view is not view or self.keeps_awake()):
+                typed = early  # no answer: not sure enough to let it go early
+            if self.view is not view or if_idle and (typed or self.keeps_awake() or early and self.busy()):
                 self.scroll = None
                 self.state = None
             else:
+                self.session = session
                 self._drop_view(view)
             done()
 
@@ -358,8 +387,20 @@ class Tab:
             self.state = _encode_state(view)
         except (GLib.Error, AttributeError):
             self.state = None
-        ask = "[...__seek.scroll(), __seek.typed()].join(',')"
-        covers.save(self, lambda: view.evaluate_javascript(ask, -1, WORLD, None, None, got_scroll))
+        busy = "await __seek.busy() || " if early else ""  # asked last, typed() is what was typed meanwhile too
+        ask = f"const busy = {busy}false; return JSON.stringify([...__seek.scroll(), busy || __seek.typed(), __seek.session()])"
+        covers.save(self, lambda: view.call_async_javascript_function(ask, -1, None, WORLD, None, None, got_scroll))
+
+    def _on_resource(self, v, resource, request):
+        """What the page asks for, until it has it: a page still sending or
+        waiting for something isn't one to put to sleep."""
+        if v is not self.view:
+            return
+        sends = request.get_http_method() not in ("GET", "HEAD", "OPTIONS")
+        key = object()
+        self.sending[key] = time.monotonic() if sends else 0
+        going = self.sending  # this page's: the next has its own
+        resource.connect("finished", lambda _r: going.pop(key, None))
 
     def _drop_view(self, view):
         if self.view is not view:
@@ -368,6 +409,7 @@ class Tab:
         self.view = None
         self.halted = self.hushed = False
         self.loading = False
+        self.sending = {}
         self.page.remove(view)
         self._retire(view)
         self.release()
@@ -405,6 +447,7 @@ class Tab:
         of the group still lives, the view is disposed, which closes its
         page and drops its handlers; otherwise the process is ended. Nothing
         here ever closes the tab (no try_close())."""
+        self.window.app.content.let_go(view)
         group, self.kin = self.kin, None
         others = []
         if group is not None:
@@ -471,7 +514,10 @@ class Tab:
         title = v.get_title() or ""
         if not title and self.title and v.is_loading():
             return  # a new page is on its way: the old name until it has one
+        changed = title != self.title and time.time() - self.last_active > SETTLED_S
         self.title = title
+        if changed and not self.window.on_screen(self):
+            self.stirred = time.time()
         if self.title and not self.profile.private:
             self.profile.history.set_title(self.url, self.title)
         self.window.tab_changed(self)
@@ -479,6 +525,7 @@ class Tab:
     def _on_sound(self, v, _):
         if v.is_playing_audio() and not self.hushed:
             self.halted = False  # playing again, whoever started it
+        self.heard = time.time()
         self.window.update_row(self)
 
     def _on_favicon(self, v, _):
@@ -503,6 +550,7 @@ class Tab:
         if event == WebKit.LoadEvent.COMMITTED:
             self._asked = self._apps = None
             self.here = v.get_uri()
+            self.heard = self.stirred = 0.0
             if self.here:
                 self.url = self.here
                 self.window.tab_changed(self)
@@ -515,6 +563,7 @@ class Tab:
             self.window.app.passwords.page_came(self)
             self.window.page_came(self, covers.AFTER_COMMIT_MS)
         if event == WebKit.LoadEvent.FINISHED:
+            self.window.app.content.given(v)
             self.release()
             self.window.page_came(self)
             if self.moved_on:
@@ -550,7 +599,7 @@ class Tab:
         # A site you've turned blocking off for needs the other content
         # manager, which is fixed when a view is made: so, a new view.
         want = self.window.app.content.for_host(host_of(uri))
-        if uri.startswith("http") and v.get_user_content_manager() is not want and not self.floating:
+        if uri.startswith("http") and self.window.app.content.like(v) is not want and not self.floating:
             v.stop_loading()
             GLib.idle_add(self._rebuild_later, v, uri)
             return True

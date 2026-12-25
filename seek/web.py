@@ -230,6 +230,9 @@ class Profile:
 
     def clear(self, done=None):
         """Its cookies and site data. done(manager, result) after."""
+        for tab in self.app.every_tab():
+            if tab.profile is self:
+                tab.session = None  # a sleeping page's, which would come back with it
         self.session  # opened first, or it would be filled from the file after this
         if self.jar is not None:
             self.jar.forget()
@@ -288,17 +291,60 @@ class Content:
 
     def __init__(self, app):
         self.app = app
-        self.blocking = self._make()
-        self.plain = self._make()
-        app.shield.attach(self.blocking)
+        self._own = {}  # a view's own manager -> (the one it is like, the script that gives its session back)
+        self._hidden = ({}, None)
+        self.blocking = self._make(True)
+        self.plain = self._make(False)
+
+    def _make(self, blocks):
+        ucm = self._bare()
+        if not blocks:
+            return ucm
+        self.app.shield.attach(ucm)
         # YouTube serves its ads itself, so no rule can stop them (youtube.js).
         F, T = WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserScriptInjectionTime.START
-        self.blocking.add_script(WebKit.UserScript.new(
+        ucm.add_script(WebKit.UserScript.new(
             (HERE / "youtube.js").read_text(), F, T, YOUTUBE, None))
-        self.blocking.add_script(WebKit.UserScript.new_for_world(
+        ucm.add_script(WebKit.UserScript.new_for_world(
             (HERE / "youtube-mute.js").read_text(), F, T, WORLD, YOUTUBE, None))
+        return ucm
 
-    def _make(self):
+    def giving(self, like, session):
+        """A manager for one view alone, that has the page it wakes find its
+        sessionStorage as it left it, before any script of its own runs: some
+        sites keep a sign-in or a form half filled only there. In a shared one
+        the script would reach the site's other tabs too."""
+        ucm = self._make(like is self.blocking)
+        script = WebKit.UserScript.new_for_world(
+            f"""try {{
+              const [origin, items] = {session};
+              if (location.origin === origin && !sessionStorage.length)
+                for (const [k, v] of items) sessionStorage.setItem(k, v);
+            }} catch (e) {{}}""",
+            WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, WORLD, None, None)
+        ucm.add_script(script)
+        self._own[ucm] = [like, script]
+        self._hide(ucm, *self._hidden)
+        return ucm
+
+    def given(self, view):
+        """Its page has come: what it kept is its own again."""
+        own = self._own.get(view.get_user_content_manager())
+        if own is not None and own[1] is not None:
+            view.get_user_content_manager().remove_script(own[1])
+            own[1] = None
+
+    def like(self, view):
+        """Which of the two managers this view's is, or was made like."""
+        ucm = view.get_user_content_manager()
+        return self._own.get(ucm, (ucm,))[0]
+
+    def let_go(self, view):
+        ucm = view.get_user_content_manager()
+        if self._own.pop(ucm, None) is not None:
+            self.app.shield.detach(ucm)
+
+    def _bare(self):
         ucm = WebKit.UserContentManager()
         ucm.add_script(
             WebKit.UserScript.new_for_world(
@@ -321,19 +367,23 @@ class Content:
     def apply_hidden(self, hidden, reveal=None):
         """Every remembered selector as a user style sheet; `reveal`, a
         (host, selector), is left out (the site card shows it on hover)."""
-        for ucm in (self.blocking, self.plain):
-            ucm.remove_all_style_sheets()
-            for host, selectors in hidden.items():
-                allow = [f"*://{host}/*", f"*://*.{host}/*"]
-                for sel in selectors:
-                    if reveal == (host, sel):
-                        continue
-                    ucm.add_style_sheet(
-                        WebKit.UserStyleSheet.new(
-                            f"{sel} {{ display: none !important; }}",
-                            WebKit.UserContentInjectedFrames.TOP_FRAME,
-                            WebKit.UserStyleLevel.USER,
-                            allow,
-                            None,
-                        )
+        self._hidden = (hidden, reveal)
+        for ucm in (self.blocking, self.plain, *self._own):
+            self._hide(ucm, hidden, reveal)
+
+    def _hide(self, ucm, hidden, reveal):
+        ucm.remove_all_style_sheets()
+        for host, selectors in hidden.items():
+            allow = [f"*://{host}/*", f"*://*.{host}/*"]
+            for sel in selectors:
+                if reveal == (host, sel):
+                    continue
+                ucm.add_style_sheet(
+                    WebKit.UserStyleSheet.new(
+                        f"{sel} {{ display: none !important; }}",
+                        WebKit.UserContentInjectedFrames.TOP_FRAME,
+                        WebKit.UserStyleLevel.USER,
+                        allow,
+                        None,
                     )
+                )
