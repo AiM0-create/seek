@@ -116,6 +116,7 @@ def cut(root):
         controllers = list(widget.observe_controllers())
         for c in controllers:
             GObject.signal_handlers_destroy(c)
-            widget.remove_controller(c)
+            if not isinstance(widget, Gtk.TextView):  # it asks its own one more thing as it goes
+                widget.remove_controller(c)
         if not isinstance(widget, ScaleBin):  # its handlers free its child; none point at the window
             GObject.signal_handlers_destroy(widget)
