@@ -11,7 +11,7 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gtk, Pango  # noqa: E402
 
 from . import plate  # noqa: E402
-from .web import base_domain  # noqa: E402  # noqa: E402
+from .web import base_domain  # noqa: E402
 from .timer import Timer  # noqa: E402
 
 SHOWN_S = 0.5     # a list that has only just appeared takes no click meant for the page

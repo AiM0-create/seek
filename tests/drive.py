@@ -455,6 +455,7 @@ def first(app):
     tab = w.active
     ok = yield ("until", loaded(tab, "article.html"), 15)
     check("typed address loads the page", ok, tab.url)
+    yield ("until", lambda: tab.title, 3)  # it can come a moment after the load ends
     check("tab title from page", tab.title == "The Quiet Article", tab.title)
     check("address got https? no: local gets http", tab.url.startswith("http://127.0.0.1"), tab.url)
 
@@ -767,9 +768,9 @@ def layout_and_motion(app):
 
     # -- the field settles in
     w.field.open("new")
-    o0 = w.field.get_opacity()
+    o0 = w.field._bin.get_opacity()
     yield ("wait", 500)
-    o1 = w.field.get_opacity()
+    o1 = w.field._bin.get_opacity()
     shot(w, "14-field")
     check("field_settles_in", o0 < 1.0 and abs(o1 - 1.0) < 1e-6, f"right after open {o0:.3f}, +500 ms {o1:.3f}")
     w.field.close()

@@ -90,7 +90,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.closing = False  # set once close-request is under way
         self.closed = []  # (record, index, space, group) for Ctrl+Shift+T
         self.folded = False
-        self.column_shown = False        # a folded column, slid out over the page
+        self.column_shown = False  # a folded column, slid out over the page
         self._grace, self._picture_timer, self._toast_timer, self._link_timer = self._timers = [Timer() for _ in range(4)]
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
@@ -129,32 +129,61 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.root.set_child(self.box)
         self.root.connect("get-child-position", self._column_position)
 
+        self._build_column()
+        self._build_card()
+        self._build_drops()
+        self.preview = Preview(self)
+        self.root.add_overlay(self.preview)
+        self.switcher = Switcher(self)
+        self.root.add_overlay(self.switcher)
+        self.signin = SignIn(self)
+
+        self.set_content(self.root)
+        self._place_column()
+        self.show_bar(self.app.settings["address_bar"])
+
+        # The hot edge and the grace for a folded column.
+        edge = Gtk.EventControllerMotion()
+        edge.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        edge.connect("motion", self._on_root_motion)
+        edge.connect("leave", lambda *_: self._start_grace())
+        self.root.add_controller(edge)
+        self._edge = edge
+        over = Gtk.EventControllerMotion()
+        over.connect("enter", lambda *_: self._grace.stop())
+        over.connect("leave", lambda *_: self._start_grace())
+        self.column.add_controller(over)
+        self._over_column = over
+
+    def _build_column(self):
         self.column = Column(self.app.settings)
-        self.column.connect("notify::offset", lambda *_: self.folded and self.root.queue_allocate())
-        self.column.connect("tab-activated", lambda _c, t: self.show_tab(t))
-        self.column.connect("tab-closed", lambda _c, t: self.close_tab(t))
-        self.column.connect("tab-moved", lambda _c, t, i, g: self._move_tab(t, i, g))
-        self.column.connect("tab-to-group", lambda _c, t, g: self.put_in(t, g))
-        self.column.connect("group-moved", lambda _c, g, t: self.move_group(g, t))
-        self.column.connect("group-action", lambda _c, g, a: self._group_action(g, a))
-        self.column.connect("space", lambda _c, s: self.go_space(s))
-        self.column.connect("space-step", lambda _c, step: self.step_space(step))
-        self.column.connect("space-menu", lambda _c, s, b: self._space_menu(s, b))
-        self.column.connect("space-new", lambda _c: self.new_space())
-        self.column.connect("tab-to-space", lambda _c, t, s: self.move_to_space(t, s))
-        self.column.connect("new-tab", lambda _c: self.field.open("new"))
-        self.column.connect("tab-out", lambda _c, t: self.tear_off(t))
-        self.column.connect("pin-hover", lambda _c, t: self.preview.over(t))
-        self.column.connect("play-pause", lambda _c, t: self.play_pause(t))
-        self.column.connect("tab-action", lambda _c, t, a: self._tab_action(t, a))
-        self.column.connect("tab-card", lambda _c, t: self.open_site_card(t, self.column.anchor_for(t)))
+        heard = self.column.connect
+        heard("notify::offset", lambda *_: self.folded and self.root.queue_allocate())
+        heard("tab-activated", lambda _c, t: self.show_tab(t))
+        heard("tab-closed", lambda _c, t: self.close_tab(t))
+        heard("tab-moved", lambda _c, t, i, g: self._move_tab(t, i, g))
+        heard("tab-to-group", lambda _c, t, g: self.put_in(t, g))
+        heard("group-moved", lambda _c, g, t: self.move_group(g, t))
+        heard("group-action", lambda _c, g, a: self._group_action(g, a))
+        heard("space", lambda _c, s: self.go_space(s))
+        heard("space-step", lambda _c, step: self.step_space(step))
+        heard("space-menu", lambda _c, s, b: self._space_menu(s, b))
+        heard("space-new", lambda _c: self.new_space())
+        heard("tab-to-space", lambda _c, t, s: self.move_to_space(t, s))
+        heard("new-tab", lambda _c: self.field.open("new"))
+        heard("tab-out", lambda _c, t: self.tear_off(t))
+        heard("pin-hover", lambda _c, t: self.preview.over(t))
+        heard("play-pause", lambda _c, t: self.play_pause(t))
+        heard("tab-action", lambda _c, t, a: self._tab_action(t, a))
+        heard("tab-card", lambda _c, t: self.open_site_card(t, self.column.anchor_for(t)))
         self.column.site_button.connect(
             "clicked", lambda b: self.open_site_card(self.active, b))
         self.main_pop = Menu()
         self.column.menu_button.set_popover(self.main_pop)
         self.column.menu_button.set_create_popup_func(lambda _b: self._fill_main_menu())
 
-        # the card: the page, and what floats over it
+    def _build_card(self):
+        """The page, and what floats over it."""
         self.card = Gtk.Overlay()
         self.card.add_css_class("card")
         self.card.set_overflow(Gtk.Overflow.HIDDEN)
@@ -218,6 +247,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.field = Field(self)
         self.card.add_overlay(self.field)
 
+    def _build_drops(self):
+        """Where a tab dragged out of the column can go."""
         self.drop_hint = Gtk.Box(visible=False, can_target=False)
         self.drop_hint.add_css_class("drop-hint")
         self.card.add_overlay(self.drop_hint)
@@ -233,28 +264,6 @@ class BrowserWindow(Adw.ApplicationWindow):
         stay.connect("accept", lambda *_: self.column.dragging is not None)
         stay.connect("drop", lambda *_: True)
         self.root.add_controller(stay)
-        self.preview = Preview(self)
-        self.root.add_overlay(self.preview)
-        self.switcher = Switcher(self)
-        self.root.add_overlay(self.switcher)
-        self.signin = SignIn(self)
-
-        self.set_content(self.root)
-        self._place_column()
-        self.show_bar(self.app.settings["address_bar"])
-
-        # The hot edge and the grace for a folded column.
-        edge = Gtk.EventControllerMotion()
-        edge.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        edge.connect("motion", self._on_root_motion)
-        edge.connect("leave", lambda *_: self._start_grace())
-        self.root.add_controller(edge)
-        self._edge = edge
-        over = Gtk.EventControllerMotion()
-        over.connect("enter", lambda *_: self._grace.stop())
-        over.connect("leave", lambda *_: self._start_grace())
-        self.column.add_controller(over)
-        self._over_column = over
 
     def show_bar(self, on):
         """The row above the page, or not (Settings, Appearance)."""

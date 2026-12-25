@@ -323,44 +323,58 @@ class SiteCard(Gtk.Popover):
     # -- what's on it -------------------------------------------------------------
 
     def rebuild(self):
-        w, tab = self.window, self.tab
-        if w is None or tab is None:
+        """Each part gives its row, or None when it has nothing to say here."""
+        if self.window is None or self.tab is None:
             return
-        url = tab.url or ""
-        host = display(host_of(url))
-        web = url.startswith(("http://", "https://"))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.add_css_class("site-card-box")
         box.set_size_request(WIDTH, -1)
         self.sections = {}
+        url = self.tab.url or ""
+        host = display(host_of(url))
+        site = host if url.startswith(("http://", "https://")) else ""
+        for name, row in (
+            ("head", self._head(url)), ("connection", self._connection(url)), ("address", self._address(url)),
+            ("zoom", self._zoom_row()), ("blocking", self._blocking(site)), ("dusk", self._dusk(site)),
+            ("permissions", self._permissions(host)), ("hidden", self._hidden(host)), ("actions", self._actions()),
+        ):
+            if row is not None:
+                box.append(row)
+                self.sections[name] = row
+        old = self._bin.get_child()
+        self._bin.set_child(box)
+        if old is not None:
+            # After the click that may have asked for this has finished.
+            GLib.idle_add(lambda: (cut(old), False)[1])
 
-        # 1. the site, and its host
-        name, under = heading(url, tab.title)
+    def _head(self, url):
+        """The site, and its host."""
+        name, under = heading(url, self.tab.title)
         head = _row("card-head", vertical=True, spacing=1)
         self.name_label = _label(name, "card-name", ellipsize=Pango.EllipsizeMode.END)
         self.host_label = _label(under, "card-host", ellipsize=Pango.EllipsizeMode.MIDDLE)
         head.append(self.name_label)
         head.append(self.host_label)
-        box.append(head)
-        self.sections["head"] = head
+        return head
 
-        # 2. the connection
-        conn = connection(url, url.startswith("https://") and not tab.safe)
-        if conn is not None:
-            kind, words, icon = conn
-            row = _row("card-connection", spacing=10)
-            self.lock = Gtk.Image.new_from_icon_name(icon)
-            self.lock.set_pixel_size(14)
-            self.lock.add_css_class("lock")
-            self.lock.add_css_class(kind)
-            self.lock.set_valign(Gtk.Align.START)
-            self.connection_label = _label(words, "card-text", wrap=True)
-            row.append(self.lock)
-            row.append(self.connection_label)
-            box.append(row)
-            self.sections["connection"] = row
+    def _connection(self, url):
+        """The connection."""
+        conn = connection(url, url.startswith("https://") and not self.tab.safe)
+        if conn is None:
+            return None
+        kind, words, icon = conn
+        row = _row("card-connection", spacing=10)
+        self.lock = Gtk.Image.new_from_icon_name(icon)
+        self.lock.set_pixel_size(14)
+        self.lock.add_css_class("lock")
+        self.lock.add_css_class(kind)
+        self.lock.set_valign(Gtk.Align.START)
+        self.connection_label = _label(words, "card-text", wrap=True)
+        row.append(self.lock)
+        row.append(self.connection_label)
+        return row
 
-        # 3. the address
+    def _address(self, url):
         row = _row("card-address-row")
         self.address = _label(url, "card-address", wrap=True)
         self.address.set_wrap_mode(Pango.WrapMode.CHAR)
@@ -372,10 +386,9 @@ class SiteCard(Gtk.Popover):
         self.copy_button.connect("clicked", lambda *_: self._copy())
         row.append(self.address)
         row.append(self.copy_button)
-        box.append(row)
-        self.sections["address"] = row
+        return row
 
-        # 4. zoom
+    def _zoom_row(self):
         row = _row("card-zoom")
         row.append(_label("Zoom", "card-text", ellipsize=Pango.EllipsizeMode.END))
         self.zoom_out = _button(Gtk.Image.new_from_icon_name("list-remove-symbolic"), "Zoom Out (Ctrl+−)", "card-step")
@@ -385,106 +398,112 @@ class SiteCard(Gtk.Popover):
         self.zoom_reset.connect("clicked", lambda *_: self._zoom(0))
         self.zoom_in.connect("clicked", lambda *_: self._zoom(0.1))
         for b in (self.zoom_out, self.zoom_reset, self.zoom_in):
-            b.set_sensitive(tab.view is not None)
+            b.set_sensitive(self.tab.view is not None)
             row.append(b)
-        box.append(row)
-        self.sections["zoom"] = row
+        return row
 
-        # 5. the blocker, for this site
-        if web and host:
-            row = _row("card-blocking")
-            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-            words.set_hexpand(True)
-            words.append(_label("Block ads and trackers", "card-text", ellipsize=Pango.EllipsizeMode.END))
-            shield = w.app.shield
-            self.rules_label = _label(rules_line(shield.status, shield.rule_count()), "card-dim",
-                                      ellipsize=Pango.EllipsizeMode.END)
-            words.append(self.rules_label)
-            row.append(words)
-            self.blocking = Gtk.Switch()
-            self.blocking.set_focus_on_click(False)
-            self.blocking.set_valign(Gtk.Align.CENTER)
-            self.blocking.set_active(not w.app.shield.is_allowed(host))
-            self.blocking.connect("notify::active", lambda s, _p: self._set_blocking(host, s.get_active()))
-            row.append(self.blocking)
-            box.append(row)
-            self.sections["blocking"] = row
+    def _blocking(self, host):
+        """The blocker, for this site."""
+        if not host:
+            return None
+        row = _row("card-blocking")
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        words.set_hexpand(True)
+        words.append(_label("Block ads and trackers", "card-text", ellipsize=Pango.EllipsizeMode.END))
+        shield = self.window.app.shield
+        self.rules_label = _label(rules_line(shield.status, shield.rule_count()), "card-dim",
+                                  ellipsize=Pango.EllipsizeMode.END)
+        words.append(self.rules_label)
+        row.append(words)
+        self.blocking = Gtk.Switch()
+        self.blocking.set_focus_on_click(False)
+        self.blocking.set_valign(Gtk.Align.CENTER)
+        self.blocking.set_active(not shield.is_allowed(host))
+        self.blocking.connect("notify::active", lambda s, _p: self._set_blocking(host, s.get_active()))
+        row.append(self.blocking)
+        return row
 
-        # and dark pages, for this site
-        if web and host and w.app.dusk.active and not tab.reading:
-            row = _row("card-dusk")
-            text = _label("Darken this site", "card-text", ellipsize=Pango.EllipsizeMode.END)
-            text.set_hexpand(True)
-            row.append(text)
-            self.dusk = Gtk.Switch(focus_on_click=False, valign=Gtk.Align.CENTER, active=tab.darkened)
-            self.dusk.connect("notify::active", lambda s, _p: w.app.dusk.choose(tab, s.get_active()))
-            row.append(self.dusk)
-            box.append(row)
-            self.sections["dusk"] = row
+    def _dusk(self, host):
+        """Dark pages, for this site."""
+        tab, dusk = self.tab, self.window.app.dusk
+        if not host or not dusk.active or tab.reading:
+            return None
+        row = _row("card-dusk")
+        text = _label("Darken this site", "card-text", ellipsize=Pango.EllipsizeMode.END)
+        text.set_hexpand(True)
+        row.append(text)
+        self.dusk = Gtk.Switch(focus_on_click=False, valign=Gtk.Align.CENTER, active=tab.darkened)
+        self.dusk.connect("notify::active", lambda s, _p: dusk.choose(tab, s.get_active()))
+        row.append(self.dusk)
+        return row
 
-        # 6. what the site was allowed or refused this session
-        given = w.profile.permissions.of(host) if host else []
-        if given:
-            sect = _row("card-permissions", vertical=True, spacing=0)
-            sect.append(_label("Permissions", "card-section-title"))
-            self.forget_buttons = {}
-            for kind, allowed in given:
-                line = Gtk.Box(spacing=8)
-                line.add_css_class("card-line")
-                line.append(_label(PERMISSION_NAMES[kind], "card-text", ellipsize=Pango.EllipsizeMode.END))
-                state = _label("Allowed" if allowed else "Refused", "card-dim")
-                state.set_hexpand(False)
-                line.append(state)
-                forget = _button("Forget", f"Ask again next time {host} wants your {PERMISSION_NAMES[kind].lower()}",
-                                 "card-pill")
-                forget.connect("clicked", lambda _b, k=kind: self._forget(host, k))
-                line.append(forget)
-                self.forget_buttons[kind] = forget
-                sect.append(line)
-            box.append(sect)
-            self.sections["permissions"] = sect
+    def _permissions(self, host):
+        """What the site was allowed or refused this session."""
+        given = self.window.profile.permissions.of(host) if host else []
+        if not given:
+            return None
+        sect = _row("card-permissions", vertical=True, spacing=0)
+        sect.append(_label("Permissions", "card-section-title"))
+        self.forget_buttons = {}
+        for kind, allowed in given:
+            line = Gtk.Box(spacing=8)
+            line.add_css_class("card-line")
+            line.append(_label(PERMISSION_NAMES[kind], "card-text", ellipsize=Pango.EllipsizeMode.END))
+            state = _label("Allowed" if allowed else "Refused", "card-dim")
+            state.set_hexpand(False)
+            line.append(state)
+            forget = _button("Forget", f"Ask again next time {host} wants your {PERMISSION_NAMES[kind].lower()}",
+                             "card-pill")
+            forget.connect("clicked", lambda _b, k=kind: self._forget(host, k))
+            line.append(forget)
+            self.forget_buttons[kind] = forget
+            sect.append(line)
+        return sect
 
-        # 7. what you've hidden on the site
-        hidden = list(w.app.hidden.get(host, [])) if host else []
-        if hidden:
-            sect = _row("card-hidden", vertical=True, spacing=0)
-            toggle = Gtk.Box(spacing=8)
-            self.hidden_label = _label(hidden_count(len(hidden)), "card-text", ellipsize=Pango.EllipsizeMode.END)
-            toggle.append(self.hidden_label)
-            chevron = Gtk.Image.new_from_icon_name("pan-down-symbolic" if self.expanded else "pan-end-symbolic")
-            chevron.add_css_class("card-dim")
-            toggle.append(chevron)
-            self.hidden_toggle = _button(toggle, None, "card-disclosure")
-            self.hidden_toggle.connect("clicked", lambda *_: self._expand(not self.expanded))
-            sect.append(self.hidden_toggle)
-            self.hidden_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            self.hidden_list.set_visible(self.expanded)
-            self.hidden_rows = []
-            for sel in hidden:
-                line = Gtk.Box(spacing=8)
-                line.add_css_class("card-line")
-                line.add_css_class("card-hidden-row")
-                line.set_tooltip_text(sel)
-                line.append(_label(describe_selector(sel), "card-text", ellipsize=Pango.EllipsizeMode.END))
-                back = _button("Bring back", None, "card-pill")
-                back.connect("clicked", lambda _b, s=sel: self._unhide(host, s))
-                line.append(back)
-                hover = Gtk.EventControllerMotion()
-                hover.connect("enter", lambda *_a, s=sel: self._reveal(host, s))
-                hover.connect("leave", lambda *_a, s=sel: self._unreveal(s))
-                line.add_controller(hover)
-                line.selector, line.back = sel, back
-                self.hidden_rows.append(line)
-                self.hidden_list.append(line)
-            self.bring_back_all = _button("Bring back all", None, "card-pill", "card-all")
-            self.bring_back_all.set_halign(Gtk.Align.END)
-            self.bring_back_all.connect("clicked", lambda *_: self._unhide(host, None))
-            self.hidden_list.append(self.bring_back_all)
-            sect.append(self.hidden_list)
-            box.append(sect)
-            self.sections["hidden"] = sect
+    def _hidden(self, host):
+        """What you've hidden on the site."""
+        hidden = list(self.window.app.hidden.get(host, [])) if host else []
+        if not hidden:
+            return None
+        sect = _row("card-hidden", vertical=True, spacing=0)
+        toggle = Gtk.Box(spacing=8)
+        self.hidden_label = _label(hidden_count(len(hidden)), "card-text", ellipsize=Pango.EllipsizeMode.END)
+        toggle.append(self.hidden_label)
+        chevron = Gtk.Image.new_from_icon_name("pan-down-symbolic" if self.expanded else "pan-end-symbolic")
+        chevron.add_css_class("card-dim")
+        toggle.append(chevron)
+        self.hidden_toggle = _button(toggle, None, "card-disclosure")
+        self.hidden_toggle.connect("clicked", lambda *_: self._expand(not self.expanded))
+        sect.append(self.hidden_toggle)
+        self.hidden_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.hidden_list.set_visible(self.expanded)
+        self.hidden_rows = []
+        for sel in hidden:
+            line = Gtk.Box(spacing=8)
+            line.add_css_class("card-line")
+            line.add_css_class("card-hidden-row")
+            line.set_tooltip_text(sel)
+            line.append(_label(describe_selector(sel), "card-text", ellipsize=Pango.EllipsizeMode.END))
+            back = _button("Bring back", None, "card-pill")
+            back.connect("clicked", lambda _b, s=sel: self._unhide(host, s))
+            line.append(back)
+            hover = Gtk.EventControllerMotion()
+            hover.connect("enter", lambda *_a, s=sel: self._reveal(host, s))
+            hover.connect("leave", lambda *_a, s=sel: self._unreveal(s))
+            line.add_controller(hover)
+            line.selector, line.back = sel, back
+            self.hidden_rows.append(line)
+            self.hidden_list.append(line)
+        self.bring_back_all = _button("Bring back all", None, "card-pill", "card-all")
+        self.bring_back_all.set_halign(Gtk.Align.END)
+        self.bring_back_all.connect("clicked", lambda *_: self._unhide(host, None))
+        self.hidden_list.append(self.bring_back_all)
+        sect.append(self.hidden_list)
+        return sect
 
-        # 8. what you do to the page
+    def _actions(self):
+        """What you do to the page."""
+        w, tab = self.window, self.tab
         row = _row("card-actions", spacing=0)
         row.set_homogeneous(True)
         in_column = tab in w.tabs
@@ -512,14 +531,7 @@ class SiteCard(Gtk.Popover):
             b.connect("clicked", lambda _b, f=fn: self.act(f))
             row.append(b)
             self.actions[key] = b
-        box.append(row)
-        self.sections["actions"] = row
-
-        old = self._bin.get_child()
-        self._bin.set_child(box)
-        if old is not None:
-            # After the click that may have asked for this has finished.
-            GLib.idle_add(lambda: (cut(old), False)[1])
+        return row
 
     def _percent(self):
         v = self.tab.view if self.tab is not None else None
