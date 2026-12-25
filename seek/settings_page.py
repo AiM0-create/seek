@@ -194,6 +194,11 @@ SECTIONS = [
                 "account", button("Open", lambda page: page.window.open_page("sync")),
                 "synchronise account google drive dropbox nextcloud syncthing devices profile cloud"),
         ]),
+        ("Language models", [
+            Row("Ask about a page", "Connect Ollama, Claude, OpenAI, Gemini or another model of your own. Ctrl+Shift+A asks it",
+                button("Open", lambda page: page.window.open_page("models")),
+                "ai llm chatgpt gpt claude gemini ollama assistant summarise api key subscription"),
+        ]),
         ("Files", [
             Row("Save downloads in", _folder, button("Choose…", _choose_folder), "folder location directory"),
         ]),

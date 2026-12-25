@@ -55,6 +55,10 @@ second copy of Chromium.
   above the page (`Ctrl+Shift+B`).
 - **Passwords** are kept in the desktop's keyring and offered in sign-in forms.
   A sign-up form is offered a new strong one.
+- **Ask a model about the page** (`Ctrl+Shift+A`): connect your own at `seek://models`: Ollama on this
+  computer, Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, or any address that speaks OpenAI's
+  language. Nothing is sent until you ask. Subscriptions (ChatGPT Plus, Claude Pro) work on their own
+  site only, which Seek opens beside the page.
 - **Sync** (Settings, General): bookmarks, history, settings and, if you turn it
   on, passwords. It goes through a folder your computers share already (Google
   Drive, Dropbox, Nextcloud, Syncthing), encrypted with a phrase only you have.
@@ -195,6 +199,7 @@ this, so they never touch your real browser.
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
 | `seek/downloads.py` | What was downloaded and what is on its way |
+| `seek/llm.py`, `seek/aside.py`, `seek/models_page.py` | Language models people connect: what each kind of service is sent, the panel beside the page, and `seek://models` |
 | `seek/syncing.py`, `seek/sync.py`, `seek/sync_page.py` | What wins between two computers, the encrypted files in the shared folder, and `seek://sync` |
 | `seek/pages.py` | Which `seek://` addresses there are, and the file each page is in |
 | `seek/history_page.py`, `seek/downloads_page.py`, `seek/settings_page.py` | `seek://history` and `seek://closed`, `seek://downloads`, `seek://settings` |

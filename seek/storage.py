@@ -155,6 +155,8 @@ DEFAULT_SETTINGS = {
     "bookmarks_bar": False,
     # A link opened behind its page goes in a group with it.
     "group_links": False,
+    # The language models connected (llm.py); their keys are in the keyring.
+    "models": {},
     # A link from another app opens in a small window of its own, this big.
     "little_window": True,
     "little_size": [900, 640],

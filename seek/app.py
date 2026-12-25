@@ -98,6 +98,7 @@ class SeekApp(Adw.Application):
         self.content = Content(self)
         self.dusk = dusk.Dusk(self)
         self.passwords = passwords.Passwords(self)
+        self._models = None  # llm.py, once somebody asks
         self.content.apply_hidden(self.hidden)
         self.shield.start()
         self.spaces = Spaces()
@@ -149,6 +150,13 @@ class SeekApp(Adw.Application):
         for profile in (*self.profiles.values(), self.private_profile):
             if profile is not None:
                 profile.apply_cookies()
+
+    @property
+    def models(self):
+        if self._models is None:
+            from .llm import Models
+            self._models = Models(self)
+        return self._models
 
     def set_marks_bar(self, on):
         self.settings["bookmarks_bar"] = on

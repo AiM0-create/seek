@@ -44,7 +44,7 @@ class _Win:
             pass
 
     profile = None
-    space = marks_bar = None
+    space = marks_bar = aside = None
 
     def all_tabs(self):
         return self.tabs

@@ -95,6 +95,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
         self.marks_bar = None  # as is this
+        self.aside = None  # the panel for questions (aside.py), once it was opened
         self._mark_card = None  # while it's up
         self.set_default_size(1280, 820)
         self.set_title("Seek")
@@ -202,12 +203,14 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.stack.set_vexpand(True)
         # Over a tab that is waking: its page as it was (covers.py).
         self.cover = covers.Cover()
-        pages_ = Gtk.Overlay(child=self.stack)
+        pages_ = Gtk.Overlay(child=self.stack, hexpand=True)
         pages_.add_overlay(self.cover)
         self.bar = AddressBar(self)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self.bar)
-        page.append(pages_)
+        self.beside = Gtk.Box()  # the page, and the panel for questions
+        self.beside.append(pages_)
+        page.append(self.beside)
         self.card.set_child(page)
 
         self.progress = Gtk.ProgressBar()
@@ -1284,6 +1287,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         menu.item("Passwords", lambda: self.open_page("passwords"))
         menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         menu.item("Bookmark All Tabs…", self.bookmark_all)
+        menu.item("Ask About This Page", self.show_aside, "Ctrl+Shift+A")
         menu.item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         menu.line()
         menu.item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
@@ -1347,6 +1351,24 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self.marks_bar is not None:
             self.marks_bar.set_visible(bool(on))
             self.marks_bar.follow(self.profile.bookmarks if on else None)
+
+    def show_aside(self, on=None):
+        """The panel that asks a model about the page: shown, put away, or the other of the two."""
+        shown = self.aside is not None and self.aside.get_visible()
+        if (on := not shown if on is None else on) == shown:
+            return
+        if on:
+            if self.aside is None:
+                from .aside import Aside
+                self.aside = Aside(self)
+                self.beside.append(self.aside)
+            self.aside.set_visible(True)
+            self.aside.focus()
+        else:
+            self.aside.set_visible(False)
+            tab = self.page_tab()
+            if tab is not None and tab.view is not None:
+                tab.view.grab_focus()
 
     def copy_url(self, tab=None):
         tab = tab or self.page_tab()
@@ -1440,6 +1462,7 @@ class BrowserWindow(Adw.ApplicationWindow):
                 self._fold_before_page_fullscreen = self.folded
             self.fold(True)
             self.card.add_css_class("bare")
+            self.show_aside(False)
             self.bar.set_visible(False)
             self.show_marks(False)
             self._set_card_gap(0)
@@ -1471,6 +1494,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self.marks_bar is not None:
             self.marks_bar.follow(None)
             self.marks_bar.more.set_create_popup_func(None)  # a callback kept in C
+        if self.aside is not None:
+            self.aside.gone()
         if self.space is not None and self._spaces_changed in self.app.spaces.watchers:
             self.app.spaces.watchers.remove(self._spaces_changed)
         self.peek_panel.close(animate=False)

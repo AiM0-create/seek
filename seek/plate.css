@@ -88,3 +88,16 @@
 .plate-card > *:drop(active) { box-shadow: inset 0 2px var(--muted); }
 .plate-group:drop(active), *:drop(active) > .plate-group { color: var(--ink); }
 popover .plate { background: none; }
+
+/* -- the panel for questions (aside.py) */
+.aside { border-left: 1px solid var(--hairline); }
+.aside-head { padding: 8px 8px 8px 16px; }
+.aside-talk { padding: 8px 16px 16px 16px; }
+.aside-asked { font-size: 9.75pt; color: var(--ink); background: var(--wash); border-radius: 11px; padding: 8px 11px; }
+.aside-answer { font-size: 9.75pt; color: var(--ink); }
+.aside-note { font-size: 8.625pt; color: var(--muted); }
+.aside-foot { padding: 10px 12px 12px 12px; border-top: 1px solid var(--hairline); }
+.aside-foot checkbutton { font-size: 8.625pt; color: var(--muted); }
+.aside-entry { border: 1px solid var(--hairline); border-radius: 11px; }
+.aside-entry textview, .aside-entry textview text { background: none; color: var(--ink); font-size: 9.75pt; }
+.aside-entry textview { padding: 8px 10px; }

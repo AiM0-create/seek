@@ -28,6 +28,7 @@ SHORTCUTS = (
             ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D")]),
         ("On the page", [
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
+            ("Ask a model about it", "Ctrl Shift A"),
             ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
             ("Hide elements", "Ctrl Shift H"), ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"),
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),

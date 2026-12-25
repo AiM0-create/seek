@@ -4065,6 +4065,146 @@ def sync_phase(app):
     yield ("wait", 500)
 
 
+def models_phase(app):
+    """Connecting a model, and the panel that asks it about the page. The service is the test's own."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    seen, held = [], threading.Event()
+
+    class Pretend(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def _start(self, status=200):
+            self.send_response(status)
+            self.end_headers()
+
+        def do_GET(self):
+            ok = self.headers.get("Authorization") == "Bearer made-up"
+            self._start(200 if ok else 401)
+            self.wfile.write(json.dumps({"data": [{"id": "big"}, {"id": "small"}]} if ok else {"error": "no"}).encode())
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            asked = body["messages"][-1]["content"]
+            if asked.endswith("fail"):
+                self._start(500)
+                self.wfile.write(b'{"error": {"message": "Out of order"}}')
+                return
+            self._start()
+            for word in ("**The point:** ", "quiet is `useful`.\n", "- one\n- two <b>\n"):
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": word}}]}).encode() + b"\n\n")
+                self.wfile.flush()
+                if asked.endswith("wait"):
+                    held.wait(8)
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Pretend)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}/v1"
+    w = app.windows[0]
+    w.field.close()
+    check("nothing of it is read before it's asked for", "seek.llm" not in sys.modules and app._models is None)
+    t = w.open_tab(f"{BASE}/article.html?secret=1", select=True)
+    yield ("until", lambda: loaded(t)() and t.title, 10)
+    yield ("until", lambda: t.view.get_width() > 600, 10)
+    wide = t.view.get_width()
+    key(w, Gdk.KEY_a, C | S)
+    yield ("wait", 400)
+    a = w.aside
+    check("Ctrl+Shift+A opens the panel beside the page", a.get_mapped() and wide - t.view.get_width() - a.get_width() in (0, 1),  # its hairline
+          f"{wide} {t.view.get_width()} {a.get_width()}")
+    check("with no model, it says how to get one", "Connect a model" in texts(a) and not a.foot.get_mapped(), str(texts(a)))
+    render(w.root).save_to_png(os.path.join(SHOTS, "90-ask-empty.png"))
+    press(a, "Open Models")
+    yield ("until", lambda: w.active.native is not None and w.active.native.get_mapped(), 5)
+    page = w.active.native
+    page.add("other")
+    yield ("wait", 200)
+    page.at.set_text(base)
+    page.key.set_text("wrong")
+    page.join()
+    yield ("until", lambda: page.said and not page.busy, 5)
+    check("a key that doesn't work isn't kept", "didn't accept" in page.said and not app.models.services and page.key.get_text() == "wrong")
+    page.key.set_text("made-up")
+    page.join()
+    yield ("until", lambda: app.models.services and page.names.get("other"), 5)
+    yield ("wait", 300)
+    render(w.root).save_to_png(os.path.join(SHOTS, "91-models.png"))
+    check("a good one is, in the keyring only", app.models.use == "other"
+          and "made-up" not in storage.SETTINGS_FILE.read_text())
+    drop = next(x for x in walk(page) if isinstance(x, Gtk.DropDown))
+    drop.set_selected(1)
+    yield ("wait", 300)
+    check("its model is chosen on the page", app.models.model("other") == "big" and a.foot.get_visible(), app.models.model("other"))
+
+    w.select(t)
+    yield ("wait", 300)
+    check("nothing was sent yet", not seen)
+    press(a, "Summarise")
+    yield ("until", lambda: len(a.turns) == 2, 8)
+    yield ("wait", 200)
+    sent = seen[-1]["messages"][-1]["content"]
+    check("the page's text goes with the question", "The Quiet Article" in sent and sent.endswith("short points.") and "secret" not in sent, sent[:120])
+    check("the answer is shown, its marks as looks", any(x.get_text() == "The point: quiet is useful.\n• one\n• two <b>"
+          for x in walk(a) if isinstance(x, Gtk.Label)), str(texts(a)))
+    render(w.root).save_to_png(os.path.join(SHOTS, "92-ask.png"))
+    a.entry.get_buffer().set_text("And then?")
+    a._send()
+    yield ("until", lambda: len(a.turns) == 4, 8)
+    check("the page goes once, what was said goes along", len(seen[-1]["messages"]) == 4 and seen[-1]["messages"][-1]["content"] == "And then?")
+    a.entry.get_buffer().set_text("Please fail")
+    a._send()
+    yield ("until", lambda: a._halt is None, 8)
+    b = a.entry.get_buffer()
+    check("an error is said, and the question stays", "Out of order" in texts(a) and len(a.turns) == 4 and b.props.text == "Please fail", str(texts(a)[-3:]))
+    b.set_text("Now wait")
+    a._send()
+    yield ("until", lambda: a._answer, 8)
+    check("the button stops it", a.send.get_label() == "Stop")
+    a.send.emit("clicked")
+    held.set()
+    yield ("wait", 300)
+    check("and keeps what came", a._halt is None and a.turns[-1] == ("assistant", "**The point:** ") and "Stopped" in texts(a), str(a.turns[-1]))
+    a.with_page.set_active(False)
+    a.clear()
+    b.set_text("Hello")
+    a._send()
+    yield ("until", lambda: len(a.turns) == 2, 8)
+    check("without the page, only the question goes", [m["content"] for m in seen[-1]["messages"][1:]] == ["Hello"])
+    a.clear()
+    yield ("wait", 200)
+    held.clear()
+    b.set_text("wait")
+    a._send()
+    key(w, Gdk.KEY_a, C | S)
+    yield ("wait", 200)
+    check("the keys again put the panel away", not a.get_mapped() and t.view.get_width() == wide)
+    p = app.new_window(private=True)
+    yield ("wait", 800)
+    p.field.close()
+    p.show_aside(True)
+    yield ("wait", 300)
+    check("in a private window the page stays out unless it is ticked", not p.aside.with_page.get_active())
+    gone = weakref.ref(p)
+    n = len(app.models.watchers)
+    p.close()
+    del p
+    yield ("wait", 1500)
+    gc.collect()
+    yield ("wait", 300)
+    gc.collect()
+    check("a closed window lets go of its panel", len(app.models.watchers) == n - 1 and gone() is None)
+    app.models.forget("other")
+    held.set()
+    server.shutdown()
+    server.server_close()
+
+
 def passwords_phase(app):
     w = app.windows[0]
     w.field.close()
@@ -4525,7 +4665,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase}[PHASE](self))
 
 
 app = Test()
