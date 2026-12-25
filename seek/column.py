@@ -43,6 +43,7 @@ SLIDE = 0.35      # how much of the column's width a space's row comes from
 
 _ORDER_START = ("close", "minimize", "maximize")
 _ORDER_END = ("minimize", "maximize", "close")
+AFTER_DRAG_MS = 60  # for GTK to be done with a drag
 REST_MS = 1000  # on a tab, before it says what it holds
 
 
@@ -200,6 +201,7 @@ class Column(Gtk.Box):
         self._menu_tab = None
         self._menu_group = None
         self.dragging = None  # the tab being dragged from here
+        self.left_with_tab = lambda: False  # whether the drag is outside the window (window.py)
         self._resting, self._rested = Timer(), None  # the tab the pointer is on, weakly
         self._playing = []
         self.width = clamp_width(settings["sidebar_width"])
@@ -1007,8 +1009,11 @@ class Column(Gtk.Box):
 
     def _on_drag_cancel(self, _src, _drag, reason):
         tab, self.dragging = self.dragging, None
-        if tab is not None and reason == Gdk.DragCancelReason.NO_TARGET:
-            self.emit("tab-out", tab)
+        # Wayland calls every drag that ended without a drop an error, Escape
+        # too: it was let go outside if it had left the window before.
+        outside = reason == Gdk.DragCancelReason.NO_TARGET or reason == Gdk.DragCancelReason.ERROR and self.left_with_tab()
+        if tab is not None and outside:
+            GLib.timeout_add(AFTER_DRAG_MS, lambda: self.emit("tab-out", tab) and False)  # the row it began in goes with it
         return False
 
     def _on_drag_end(self, *_):

@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import covers, dots, groups, keys, motion, pages, pictures, shortcuts, weigh  # noqa: E402
+from . import covers, dock, dots, groups, keys, motion, pages, pictures, shortcuts, weigh  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
@@ -38,6 +38,7 @@ GAP = 8           # around the card
 HOT_EDGE = 4      # the strip that brings a folded column out at once
 NEAR_EDGE = 14    # a little further in from a side, and it comes once the pointer stays;
 NEAR_MS = 110     # at the top or bottom, anywhere the tabs will be: short of a dock on that edge
+DOCK_MS = 120     # against the screen's edge, before the tabs step clear of a dock there
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
@@ -92,8 +93,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.folded = False
         self._came_from_afar = False  # the pointer has been away from the tabs' edge since they were collapsed
         self.column_shown = False  # a folded column, slid out over the page
-        self._grace, self._picture_timer, self._toast_timer, self._link_timer, self._near = \
-            self._timers = [Timer() for _ in range(5)]
+        self._grace, self._picture_timer, self._toast_timer, self._link_timer, self._near, self._dock = \
+            self._timers = [Timer() for _ in range(6)]
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
         self.marks_bar = None  # as is this
@@ -122,7 +123,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         press.connect("pressed", self._on_window_press)
         self.add_controller(press)
-        self.connect("notify::is-active", lambda *_: self.is_active() or self._left())
+        self.connect("notify::is-active", lambda *_: self.is_active() or (self._left(), self._lower()))
         self.connect("close-request", self._on_close_request)
 
     # -- building --------------------------------------------------------------
@@ -161,6 +162,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.column.add_controller(over)
         self._over_column = over
         dots.watch(self.column.controls, self.root)
+        self._lift = dock.Lift(self.column)
 
     def _build_column(self):
         self.column = Column(self.app.settings)
@@ -275,6 +277,12 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         stay.connect("accept", lambda *_: self.column.dragging is not None)
         stay.connect("drop", lambda *_: True)
         self.root.add_controller(stay)
+        # Escape takes the drag out of the window too, but at the very moment it ends.
+        inside, self._drag_left = Gtk.DropControllerMotion(), None
+        inside.connect("enter", lambda *_: setattr(self, "_drag_left", None))
+        inside.connect("leave", lambda *_: setattr(self, "_drag_left", time.monotonic()))
+        self.root.add_controller(inside)
+        self.column.left_with_tab = lambda: self._drag_left is not None and time.monotonic() - self._drag_left > 0.08
 
     def show_bar(self, on):
         """The row above the page, or not (Settings, Appearance). With the
@@ -306,6 +314,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             self.bar.take_controls(col.controls, col.controls_end)
 
     def set_column_side(self, side):
+        self._lower()
         self.column.set_side(side)
         self.column.show_folded(self.folded)
         if self.column.side == "bottom":
@@ -343,6 +352,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.folded = folded
         self._came_from_afar = False  # collapsed from a button there: not out again at once
         self._near.stop()
+        self._lower()
         col = self.column
         col.show_folded(folded)
         self._grace.stop()
@@ -368,11 +378,14 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             anim.set_clamp(True)  # past the edge would only open a gap there
 
     def _on_root_motion(self, ctrl, x, y):
-        if not self.folded or not self._own_event(ctrl):
+        if not self._own_event(ctrl):
             return
         # How far the pointer is from the edge the column is at.
         side = self.column.side
         far = {"left": x, "right": self.root.get_width() - x, "top": y, "bottom": self.root.get_height() - y}[side]
+        self._mind_dock(side, far)
+        if not self.folded:
+            return
         if not self.column_shown:
             if self.is_fullscreen():
                 return
@@ -384,10 +397,32 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             elif self._came_from_afar and not self._near.running:
                 self._near.start(NEAR_MS, self._come_out)
             return
-        if far < self.column.extent:
+        if far < self.column.extent + self._lift.by:
             self._grace.stop()
         else:
             self._start_grace()
+
+    def _mind_dock(self, side, far):
+        """A dock that hides comes out over the tabs once the pointer is
+        against the edge they share: they step clear of it, and back when the
+        pointer is on the page again."""
+        if self._lift.by:
+            if far > self._lift.by + self.column.extent + NEAR_EDGE:
+                self._lower()
+        elif far > HOT_EDGE:
+            self._dock.stop()
+        elif not self._dock.running and (self.column_shown or not self.folded):
+            self._dock.start(DOCK_MS, self._step_clear)
+
+    def _step_clear(self):
+        state = self.get_surface().get_state() if self.get_mapped() else 0
+        if state & (Gdk.ToplevelState.MAXIMIZED | Gdk.ToplevelState.FULLSCREEN | Gdk.ToplevelState.TILED):
+            self._lift.to(self.column.side, dock.reach(self.column.side))
+
+    def _lower(self):
+        self._dock.stop()
+        self._lift.to(self.column.side, 0)
+        self._start_grace()
 
     def _come_out(self):
         self._near.stop()
@@ -396,7 +431,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             self._slide(True)
 
     def _start_grace(self):
-        if self.folded and self.column_shown and not self._grace.running:
+        if self.folded and self.column_shown and not self._lift.by and not self._grace.running:
             self._grace.start(GRACE_MS, self._grace_over)
 
     def _grace_over(self):

@@ -6,6 +6,9 @@
 - **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
 - **Collapsed tabs come out sooner.** They no longer wait for the pointer to touch the very edge: at the top or bottom, being
   where the tabs will be is enough, so a dock at the bottom of the screen stays away.
+- **Tabs can be dragged out on Wayland.** Let one go outside the window, or on the middle of the page, for a window of its own;
+  at the page's side it opens beside the page, the tab in front too.
+- **Tabs step clear of a hiding dock.** With the tabs on the dock's edge, they move in above it when it comes out.
 - **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
   colours and five patterns. A folder no longer shows its first picture as its background.
 - **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),

@@ -146,6 +146,8 @@ window.seek-window, window.seek-window.background { background: @frame; color: @
 .card .placeholder { color: @faint; font-size: 9.75pt; }
 
 /* the folded column, slid out over the page */
+.column { transition: transform 160ms ease-out; }
+.column.lifted { box-shadow: 0 0 24px rgba(0, 0, 0, 0.22); }
 .column.over { border-right: 1px solid @hairline; box-shadow: 0 0 24px rgba(0, 0, 0, 0.10); }
 .column.over.right { border-right: none; border-left: 1px solid @hairline; }
 .column.over.top { border-right: none; border-bottom: 1px solid @hairline; }

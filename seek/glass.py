@@ -93,8 +93,8 @@ def sheet(light, dark, strength):
         win = f"window.seek-window{mode}"
         for n in range(6):  # a space's colour stays in it
             wash, colour = (f".wash-{n}", f"mix({frame}, @colour_{n}, {share * 2})") if n else ("", frame)
-            css.append(f"{win}{wash}, {win}{wash}.background, {win}{wash} .column.over {{ {under(colour, tint)} }}")
-            css.append(f"{win}{wash} .column:not(.over) {{ background: none; }}")
+            css.append(f"{win}{wash}, {win}{wash}.background, {win}{wash} .column.over, {win}{wash} .column.lifted {{ {under(colour, tint)} }}")
+            css.append(f"{win}{wash} .column:not(.over):not(.lifted) {{ background: none; }}")
         soft = {k: f"alpha({ink}, {v})" for k, v in (("title", 0.86), ("muted", 0.72), ("faint", 0.55), ("on", 0.11), ("hover", 0.06))}
         c = f"{win} .column"
         css += [

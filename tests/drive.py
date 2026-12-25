@@ -2968,9 +2968,30 @@ def tabs_phase(app):
     hint = w.drop_hint.get_visible()
     w._on_card_drop(None, "", right, 100)
     w.column.dragging = None
+    yield ("wait", 250)
     check("a tab dropped at the page's side opens there", hint and e.pair is not None and e.pair.tabs == (e, c)
           and not w.drop_hint.get_visible())
     w.separate(c)
+    w.select(c)
+    w.select(e)
+    w.column.dragging = e
+    w._on_card_drag(None, 20, 100)
+    w._on_card_drop(None, "", 20, 100)
+    w.column.dragging = None
+    yield ("wait", 250)
+    check("the tab in front, dropped there, opens beside the one before it", e.pair is not None and e.pair.tabs == (e, c))
+    w.separate(c)
+    n = len(app.windows)
+    w.column.dragging = c
+    w._on_card_drop(None, "", w.card.get_width() / 2, 100)
+    w.column.dragging = None
+    yield ("wait", 700)
+    check("dropped in the middle, it gets its own window", len(app.windows) == n + 1 and c.window is not w)
+    w3 = c.window
+    w3.take_out(c)
+    w.adopt_tab(c)
+    w3.close()
+    yield ("wait", 400)
 
     # A tab to a window of its own.
     yield ("js", a, "window.kept = 8; 1")

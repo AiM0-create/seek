@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import covers, groups  # noqa: E402
+from .column import AFTER_DRAG_MS  # noqa: E402
 from .spaces import COLOURS  # noqa: E402
 from .menu import Menu  # noqa: E402
 from .split import Pair  # noqa: E402
@@ -350,27 +351,48 @@ class Rows:
         self.select(new)
         return new
 
-    def _drop_side(self, x):
-        """Which side of the page a tab dropped at x would open on, or None."""
+    def _drop_place(self, x):
+        """What letting the dragged tab go at x over the page does: (its side,
+        the tab it opens beside), ("window", None), or None for nothing."""
         tab, width = self.column.dragging, self.card.get_width()
         a = self.active
-        if tab is None or a is None or tab is a or tab.pinned or a.pinned or tab not in self.tabs or a.pair is not None:
+        if tab is None or a is None or tab.pinned or tab not in self.tabs:
             return None
         band = min(DROP_EDGE, width * 0.4)
-        return "left" if x < band else "right" if x > width - band else None
+        side = "left" if x < band else "right" if x > width - band else None
+        if side is None:
+            return ("window", None) if len(self.tabs) > 1 else None
+        if tab is a:  # the tab in front goes beside the one before it
+            others = [t for t in self.tabs if t is not a and not t.pinned and t.pair is None]
+            a = max(others, key=lambda t: t.last_active, default=None)
+        if a is None or a.pinned or a.pair is not None or tab.pair is not None:
+            return None
+        return side, a
 
     def _on_card_drag(self, _target, x, _y):
-        side = self._drop_side(x)
-        self.drop_hint.set_visible(side is not None)
-        if side is not None:
-            self.drop_hint.set_halign(Gtk.Align.START if side == "left" else Gtk.Align.END)
-            self.drop_hint.set_size_request(self.card.get_width() // 2, -1)
+        place = self._drop_place(x)
+        self.drop_hint.set_visible(place is not None)
+        if place is not None:
+            apart = place[0] == "window"
+            self.drop_hint.set_halign({"left": Gtk.Align.START, "right": Gtk.Align.END, "window": Gtk.Align.CENTER}[place[0]])
+            self.drop_hint.set_valign(Gtk.Align.CENTER if apart else Gtk.Align.FILL)
+            self.drop_hint.set_size_request(self.card.get_width() // 2, self.card.get_height() // 2 if apart else -1)
             self.card.queue_allocate()
         return Gdk.DragAction.MOVE
 
     def _on_card_drop(self, _target, _value, x, _y):
-        side, tab = self._drop_side(x), self.column.dragging
+        place, tab = self._drop_place(x), self.column.dragging
         self.drop_hint.set_visible(False)
-        if side is not None:
-            self.join(*((tab, self.active) if side == "left" else (self.active, tab)))
+        if place is not None:
+            side, by = place
+
+            def put():
+                if tab in self.tabs and not self.closing:
+                    if side == "window":
+                        self.tear_off(tab)
+                    elif by in self.tabs:
+                        self.join(*((tab, by) if side == "left" else (by, tab)))
+                return False
+
+            GLib.timeout_add(AFTER_DRAG_MS, put)  # the row the drag began in may go
         return True
