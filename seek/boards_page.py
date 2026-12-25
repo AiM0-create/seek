@@ -59,7 +59,7 @@ class BoardsPage(plate.Page):
         self.boards = tab.window.app.boards
         self.open = tab.url.split("://", 1)[1].strip("/").partition("/")[2]  # the board's id, or ""
         self._look = Timer()
-        self._shapes = []
+        self._shapes, self._shown = [], {}
         self.body = plate.vbox("plate-column", 18)
         self.head = Gtk.Box(spacing=8)
         self.body.append(self.head)
@@ -110,10 +110,14 @@ class BoardsPage(plate.Page):
     def _see(self):
         if not self.get_mapped():
             return
-        tall = self.scroller.get_height()
+        # From where the scroll is, not where it was last drawn: that can be a frame behind.
+        tall, top = self.scroller.get_height(), self.scroller.get_vadjustment().get_value()
         for s in self._shapes:
-            ok, r = s.compute_bounds(self.scroller)
-            s.show(ok and r.get_y() < tall * 1.5 and r.get_y() + r.get_height() > -tall * 0.5)
+            if not s.get_height():  # new, and not laid out yet: "changed" follows
+                continue
+            ok, r = s.compute_bounds(self.body)
+            y = r.get_y() - top
+            s.show(ok and y < tall * 1.5 and y + r.get_height() > -tall * 0.5)
 
     def _hide(self):
         for s in self._shapes:
@@ -122,12 +126,15 @@ class BoardsPage(plate.Page):
     def _shape(self, item, shape=None):
         w, h = item["w"], item["h"]
         s = Shape(self.boards.small(item), shape or min(TALL, h / w if w and h else 0.75))
+        s.picture.set_paintable(self._shown.get(s.path))
         self._shapes.append(s)
         return s
 
     # -- filling -------------------------------------------------------------------------
 
     def fill(self):
+        # The pictures on screen go on in the new cards: read again, they'd blink.
+        self._shown = {s.path: p for s in self._shapes if (p := s.picture.get_paintable()) is not None}
         self._shapes = []
         self.grid.clear()
         if not self.open:
@@ -147,6 +154,7 @@ class BoardsPage(plate.Page):
             self.none.set_label("" if items else "Nothing matches" if words else
                                 "Paste a link or write a note above, drop pictures here, or choose Save to a Board in a page's ⋮ menu (Ctrl+Shift+S).")
         self.none.set_visible(bool(self.none.get_label()))
+        self._shown = {}
         self.look()
 
     def _tile(self, board):

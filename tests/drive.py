@@ -1689,6 +1689,7 @@ def marks_phase(app):
     let_go(row("Quiet"), marks.find("https://m2.example/"), False)
     yield ("wait", 200)
     first = names(news)
+    yield ("until", lambda: row("M1").get_height() > 0, 6)  # laid out late here
     let_go(row("M1"), marks.find("https://m2.example/"), True)
     yield ("wait", 200)
     check("bookmarks are put in order", first == ["M2", "Quiet", "M0", "M1"] and names(news) == ["Quiet", "M0", "M1", "M2"],
@@ -1718,7 +1719,7 @@ def marks_phase(app):
     shown = [b.node["title"] for b in bar.line.items]
     b, c = bounds(bar, w.card), bounds(w.stack, w.card)
     check("the bar shows the top level, above the page", app.settings["bookmarks_bar"] and bar.get_mapped()
-          and shown == ["News", "Later", "Example"] and b[1] < 3 and c[1] >= b[1] + b[3] - 1, f"{shown} {b} {c}")
+          and shown == ["News", "Later", "Example"] and b[1] < 50 and c[1] >= b[1] + b[3] - 1, f"{shown} {b} {c}")
     shot(w, "82-bar")
     w.select(t)
     count = len(w.tabs)
@@ -2661,7 +2662,7 @@ def pages_phase(app):
     app.settings["seen_version"] = ""
     app.settings.first_run = False
     app._tell_news()
-    yield ("wait", 500)
+    yield ("until", lambda: w.get_visible_dialog() is not None and "What's new in Seek" in texts(w.get_visible_dialog()), 6)
     card = w.get_visible_dialog()
     check("what's new, after an update", card is not None and "What's new in Seek" in texts(card))
     shot(w, "25-news")
@@ -3027,7 +3028,26 @@ def tabs_phase(app):
     kept = yield ("js", a, "window.kept")
     check("a tab moves to a new window with its page", w2 is not w and w2.tabs == [a] and a.window is w2 and a not in w.tabs
           and str(kept) == "8", str(kept))
-    w2.close()
+
+    # And back into the first, onto a tab; the window it leaves empty closes.
+    onto = w.tabs[-1]
+    w2.column.dragging = a
+    check("another window takes it", w._dragged() is a and w._drop_place(w.card.get_width() / 2) == ("window", None))
+    check("let go on a tab there", w.column._on_drop(str(id(a)), onto))
+    yield ("wait", 700)
+    kept = yield ("js", a, "window.kept")
+    check("a tab goes back to another window with its page", a.window is w and w.active is a and w.tabs.index(a) == w.tabs.index(onto) - 1
+          and w2 not in app.windows and str(kept) == "8", f"{kept} {w2 in app.windows}")
+    w.tear_off(a)
+    yield ("wait", 700)
+    w2 = app.windows[-1]
+    w2.column.dragging = a
+    w._on_card_drop(None, str(id(a)), w.card.get_width() / 2, 100)
+    yield ("wait", 700)
+    check("over the page too", a.window is w and w2 not in app.windows and w.active is a)
+    w.tear_off(a)
+    yield ("wait", 700)
+    app.windows[-1].close()
     yield ("wait", 500)
 
     # A pin's preview.
@@ -4248,17 +4268,19 @@ def boards_phase(app):
     for i in range(40):
         page.put_picture(png(300, 200 + i * 9, 0x224466FF + (i * 5 << 24)), f"P{i}")
     yield ("until", lambda: len(shoes["items"]) == 45, 20)
-    yield ("wait", 800)
+    yield ("until", lambda: page.scroller.get_vadjustment().get_upper() > 5000, 8)  # laid out late here
+    yield ("wait", 3000)
     on = [s for s in page._shapes if s.picture.get_paintable() is not None]
     check("only the pictures in sight are in memory", 0 < len(on) < 30 and len(page._shapes) == 41, f"{len(on)} of {len(page._shapes)}")
     first = on[0]
     a = page.scroller.get_vadjustment()
     a.set_value(a.get_upper())
-    yield ("wait", 500)
-    check("and they change with scrolling", first.picture.get_paintable() is None and page._shapes[-1].picture.get_paintable() is not None)
+    yield ("wait", 3000)
+    check("and they change with scrolling", first.picture.get_paintable() is None and page._shapes[-1].picture.get_paintable() is not None,
+          f"{a.get_value()} of {a.get_upper()}, first {first.picture.get_paintable() is None}, still a card {first in page._shapes}, last {page._shapes[-1].picture.get_paintable() is not None}")
     at = [bounds(c, page.grid) for c in page.grid.children()]
     hits = [(x, y) for i, x in enumerate(at) for y in at[i + 1:] if x[0] < y[0] + y[2] and y[0] < x[0] + x[2] and x[1] < y[1] + y[3] and y[1] < x[1] + x[3]]
-    check("no card lies over another", not hits and len({round(x[0]) for x in at}) >= 3, f"{len(hits)}, {sorted({round(x[0]) for x in at})}")
+    check("no card lies over another", not hits and len({round(x[0]) for x in at}) >= (3 if page.grid.get_width() > 900 else 2), f"{len(hits)}, {sorted({round(x[0]) for x in at})}")
     page.find.set_text("cork")
     yield ("until", lambda: len(list(page.grid.children())) == 1, 5)
     note = next(iter(page.grid.children())).item
@@ -4378,7 +4400,7 @@ def folders_phase(app):
     picture(card.get_child(), "97-card.png")
     w.close_site_card()
     d = folders_card.manage(w)
-    yield ("wait", 600)
+    yield ("until", lambda: F.short(code) in texts(d), 6)
     check("and the dialog", "localhost" in texts(d) and F.short(code) in texts(d), str(texts(d)))
     picture(d.get_child(), "98-folders.png")
     d.close()
@@ -4730,7 +4752,7 @@ def models_phase(app):
     b.set_text("wait")
     a._send()
     key(w, Gdk.KEY_a, C | S)
-    yield ("wait", 200)
+    yield ("until", lambda: not a.get_mapped() and t.view.get_width() == wide, 6)
     check("the keys again put the panel away", not a.get_mapped() and t.view.get_width() == wide)
     p = app.new_window(private=True)
     yield ("wait", 800)

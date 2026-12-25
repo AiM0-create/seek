@@ -19,6 +19,8 @@
 - **Settings are found in everyday words.** "Move tabs to the bottom", "hide address bar" or "change search engine" find their
   setting, and Ctrl+L offers it too.
 - **Closed windows give their memory back again.**
+- **A tab can be dragged into another window,** onto its tabs or its page. A window left without tabs closes.
+- **A board's pictures no longer blink** when something on it changes.
 - **The tab in front is whole.** With many tabs in a row, a new one could stay half behind the edge.
 - **Everything by mouse too.** The address bar has a menu for the page: bookmark, copy the address, find, zoom, reading mode, float
   the video, print. Collapsed tabs have a button there that brings them back. The main menu can reopen a closed tab, find an open

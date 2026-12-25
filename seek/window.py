@@ -187,6 +187,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         heard("space-new", lambda _c: self.new_space())
         heard("tab-to-space", lambda _c, t, s: self.move_to_space(t, s))
         heard("new-tab", lambda _c: self.field.open("new"))
+        heard("tab-in", lambda _c, tab_id, onto: self._tab_in(tab_id, onto))
         heard("tab-out", lambda _c, t: self.tear_off(t))
         heard("tab-rest", lambda _c, t: self._weigh(t))
         heard("pin-hover", lambda _c, t: self.preview.over(t))
@@ -280,15 +281,15 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.card.add_overlay(self.drop_hint)
         drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         drop.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # before the page takes it for its own
-        drop.connect("accept", lambda *_: self.column.dragging is not None)
+        drop.connect("accept", lambda *_: self._dragged() is not None)
         drop.connect("motion", self._on_card_drag)
         drop.connect("leave", lambda _t: self.drop_hint.set_visible(False))
         drop.connect("drop", self._on_card_drop)
         self.card.add_controller(drop)
         # Anywhere else in the window a dragged tab stays where it was.
         stay = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-        stay.connect("accept", lambda *_: self.column.dragging is not None)
-        stay.connect("drop", lambda *_: True)
+        stay.connect("accept", lambda *_: self._dragged() is not None)
+        stay.connect("drop", lambda _t, tab_id, _x, _y: self._tab_in(tab_id) or True)
         self.root.add_controller(stay)
         # Escape takes the drag out of the window too, but at the very moment it ends.
         inside, self._drag_left = Gtk.DropControllerMotion(), None

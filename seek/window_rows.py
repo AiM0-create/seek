@@ -351,22 +351,62 @@ class Rows:
         self.select(new)
         return new
 
+    def _dragged(self):
+        """The tab under way over this window: one of its own, or another
+        window's that can live here. None for any other."""
+        for w in self.app.windows:
+            tab = w.column.dragging
+            if tab is not None and (w is self or not self.little and not tab.pinned
+                                    and w.profile.private == self.profile.private):
+                return tab
+        return None
+
+    def _tab_in(self, tab_id, onto=None):
+        """Take the tab dragged here from another window, to where `onto` (a
+        tab, a group, or None: the end) is."""
+        tab = self._dragged()
+        if tab is None or str(id(tab)) != tab_id or tab.window is self:
+            return False
+        GLib.timeout_add(AFTER_DRAG_MS, lambda: self.bring(tab, onto) and False)  # the row the drag began in goes
+        return True
+
+    def bring(self, tab, onto=None):
+        """A tab of another window into this one, its page as it is. The
+        window it leaves closes if that was its last."""
+        old = tab.window
+        if old is self or self.closing or old.closing or tab not in old.tabs:
+            return
+        old.take_out(tab)
+        self.adopt_tab(tab)
+        if isinstance(onto, groups.Group):
+            if onto in groups.of(self.tabs):
+                self.put_in(tab, onto)
+        elif onto in self.tabs:
+            into = onto.group
+            rest = [t for t in self.tabs if t is not tab]
+            self._move_tab(tab, max(rest.index(onto), groups.pins(rest)) if into is None else rest.index(onto), into)
+        self.present()
+        if not old.all_tabs():
+            old.close()
+
     def _drop_place(self, x):
         """What letting the dragged tab go at x over the page does: (its side,
         the tab it opens beside), ("window", None), or None for nothing."""
-        tab, width = self.column.dragging, self.card.get_width()
-        a = self.active
-        if tab is None or a is None or tab.pinned or tab not in self.tabs:
+        tab, width = self._dragged(), self.card.get_width()
+        a, away = self.active, tab is not None and tab not in self.tabs
+        if tab is None or tab.pinned:
             return None
+        if a is None:
+            return ("window", None) if away else None
         band = min(DROP_EDGE, width * 0.4)
         side = "left" if x < band else "right" if x > width - band else None
         if side is None:
-            return ("window", None) if len(self.tabs) > 1 else None
+            return ("window", None) if away or len(self.tabs) > 1 else None
         if tab is a:  # the tab in front goes beside the one before it
             others = [t for t in self.tabs if t is not a and not t.pinned and t.pair is None]
             a = max(others, key=lambda t: t.last_active, default=None)
         if a is None or a.pinned or a.pair is not None or tab.pair is not None:
-            return None
+            return ("window", None) if away else None
         return side, a
 
     def _on_card_drag(self, _target, x, _y):
@@ -381,14 +421,17 @@ class Rows:
         return Gdk.DragAction.MOVE
 
     def _on_card_drop(self, _target, _value, x, _y):
-        place, tab = self._drop_place(x), self.column.dragging
+        place, tab = self._drop_place(x), self._dragged()
         self.drop_hint.set_visible(False)
         if place is not None:
             side, by = place
 
             def put():
+                away = tab.window is not self
+                if away:
+                    self.bring(tab)
                 if tab in self.tabs and not self.closing:
-                    if side == "window":
+                    if side == "window" and not away:
                         self.tear_off(tab)
                     elif by in self.tabs:
                         self.join(*((tab, by) if side == "left" else (by, tab)))

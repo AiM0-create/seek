@@ -172,6 +172,8 @@ class Column(Gtk.Box):
         "new-tab": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # The button that folds the column away, or keeps it out again.
         "fold": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # A tab of another window let go here: its id, and what it was let go on.
+        "tab-in": (GObject.SignalFlags.RUN_FIRST, bool, (str, object)),
         # Dropped outside every window.
         "tab-out": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # The pointer is on this tab's pin (None: it left).
@@ -1037,7 +1039,9 @@ class Column(Gtk.Box):
             self.emit("group-moved", group, on)
             return True
         moving = next((t for t in self._tabs if str(id(t)) == tab_id), None)
-        if moving is None or moving is onto:
+        if moving is None:
+            return self.emit("tab-in", tab_id, onto)
+        if moving is onto:
             return False
         if isinstance(onto, groups.Group):
             if moving.pinned and not onto.pinned:
