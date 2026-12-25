@@ -14,8 +14,15 @@
 - **Video calls open in your other browser.** Seek can't make them yet, so a Meet, Zoom or Teams link is offered to the browser
   that can; after the first yes it goes there by itself. Settings, General has the choice.
 - **Sites can ask for the camera,** once Settings, Privacy lets them. Each one still asks before it opens.
+- **The address bar is there from the start,** with back, forward and reload, whichever side the tabs are on. Settings,
+  Appearance can put it away, and the main menu brings it back.
+- **Settings are found in everyday words.** "Move tabs to the bottom", "hide address bar" or "change search engine" find their
+  setting, and Ctrl+L offers it too.
+- **Everything by mouse too.** The address bar has a menu for the page: bookmark, copy the address, find, zoom, reading mode, float
+  the video, print. Collapsed tabs have a button there that brings them back. The main menu can reopen a closed tab, find an open
+  one, open a page beside this one, and go full screen. Right-click a link to open it beside the page.
 - **Easier the first time.** A page that didn't come says why, with Try Again, and never with a green lock. An empty window
-  has a button to search or enter an address. New Tab, Find on the Page and Float the Video are in the menu. Private windows
+  has a button to search or enter an address. New Tab is in the menu. Private windows
   say what they do, and have a violet edge.
 - **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
   colours and five patterns. A folder no longer shows its first picture as its background.

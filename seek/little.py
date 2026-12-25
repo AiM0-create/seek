@@ -37,6 +37,7 @@ class LittleWindow(BrowserWindow):
         self.bar.row.append(controls)
         dots.watch(controls, self.bar)
         BrowserWindow.fold(self, True)
+        self.bar.tabs.set_visible(False)  # it has none
         BrowserWindow.open_tab(self, url)
 
     def keep(self):
@@ -54,8 +55,8 @@ class LittleWindow(BrowserWindow):
     def fold(self, folded):
         BrowserWindow.fold(self, True)
 
-    def show_bar(self, on):
-        BrowserWindow.show_bar(self, True)
+    def show_bar(self):
+        self.bar.set_visible(True)  # its address is all that says where it is
 
     def _on_root_motion(self, *_):
         pass  # no column to bring out

@@ -1,5 +1,5 @@
 """The row above the page: back, forward, reload, the address, and the
-site's card. Off until it's asked for (Settings, Appearance).
+site's card, and a menu for the page. There unless it's switched off (Settings, Appearance).
 
 It sits inside the card. A click on the address edits it in place: the field
 opens over it. The rest of the row moves the window, as a title bar does."""
@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from .address import is_local  # noqa: E402
+from .menu import Menu  # noqa: E402
 from .web import at_rest, host_of  # noqa: E402
 
 DIM = 0.55  # of the address, all but the name
@@ -36,8 +37,15 @@ class AddressBar(Gtk.WindowHandle):
         self.lock = Gtk.Image()
         self.site = Gtk.Button(child=self.lock, valign=Gtk.Align.CENTER, tooltip_text="Site Information (Ctrl+I)")
         self.site.connect("clicked", lambda b: self._window().open_site_card(self._window().active, b))
+        self.tabs = Gtk.Button(icon_name="sidebar-show-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Show the Tabs (Ctrl+S)",
+                               visible=False)  # while they are collapsed
+        self.tabs.connect("clicked", lambda _b: self._window().fold(False))
+        self.menu = Menu()
+        self.more = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER, tooltip_text="This Page",
+                                   popover=self.menu)
+        self.more.set_create_popup_func(lambda _b: self._fill())
         self.row = row
-        for w in (self.back, self.forward, self.reload, self.address, self.site):
+        for w in (self.tabs, self.back, self.forward, self.reload, self.address, self.site, self.more):
             row.append(w)
         self.set_child(row)
 
@@ -68,6 +76,7 @@ class AddressBar(Gtk.WindowHandle):
         self.back.set_sensitive(view is not None and view.can_go_back())
         self.forward.set_sensitive(view is not None and view.can_go_forward())
         self.reload.set_sensitive(view is not None)
+        self.more.set_sensitive(view is not None)
         loading = tab is not None and tab.loading
         self.reload.set_icon_name("process-stop-symbolic" if loading else "view-refresh-symbolic")
         self.reload.set_tooltip_text("Stop (Esc)" if loading else "Reload (Ctrl+R)")
@@ -86,6 +95,27 @@ class AddressBar(Gtk.WindowHandle):
         self.lock.set_from_icon_name("channel-secure-symbolic" if safe else "channel-insecure-symbolic")
         (self.lock.remove_css_class if safe else self.lock.add_css_class)("unsafe")
         (self.lock.add_css_class if safe else self.lock.remove_css_class)("safe")
+
+    def _fill(self):
+        """What can be done with the page, for the mouse: the keys do the same."""
+        w, menu = self._window(), self.menu
+        menu.empty()
+        menu.item("Bookmark This Page", w.bookmark, "Ctrl+Shift+D")
+        menu.item("Save to a Board…", w.save_to_board, "Ctrl+Shift+S")
+        menu.item("Copy Address", w.copy_url, "Ctrl+Shift+C")
+        menu.item("Copy Address Without Trackers", w.copy_clean, "Ctrl+Alt+C")
+        menu.line()
+        menu.item("Find on the Page", w.open_find, "Ctrl+F")
+        menu.item("Zoom In", lambda: w.zoom(0.1), "Ctrl++")
+        menu.item("Zoom Out", lambda: w.zoom(-0.1), "Ctrl+−")
+        menu.item("Actual Size", lambda: w.zoom(0), "Ctrl+0")
+        menu.item("Reading Mode", w.toggle_reader, "Ctrl+Shift+R")
+        menu.item("Darken This Site, or Not", w.toggle_dusk, "Ctrl+Shift+L")
+        menu.item("Hide Elements…", w.start_hiding, "Ctrl+Shift+H")
+        menu.item("Float the Video" if w.app.floating_tab is None else "Bring the Video Back", w.app.toggle_float, "Ctrl+Shift+P")
+        menu.line()
+        menu.item("Ask About This Page", w.show_aside, "Ctrl+Shift+A")
+        menu.item("Print…", w.print_page, "Ctrl+P")
 
     def address_spot(self):
         """(x, y, width) of the address in the card, or None when hidden."""

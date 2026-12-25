@@ -1004,6 +1004,9 @@ class Tab:
                 gaction.connect("activate", lambda *_: self.window.open_from(link, self))
                 menu.remove(item)
                 menu.insert(WebKit.ContextMenuItem.new_from_gaction(gaction, "Open Link in New Tab", None), i)
+                beside = Gio.SimpleAction.new("open-beside", None)
+                beside.connect("activate", lambda *_: self.window.open_beside(link, self))
+                menu.insert(WebKit.ContextMenuItem.new_from_gaction(beside, "Open Link Beside This Page", None), i + 1)
             elif act == A.COPY_LINK_TO_CLIPBOARD and hit.context_is_link() and clean(hit.get_link_uri()) != hit.get_link_uri():
                 self._add_clean_link(menu, i, hit.get_link_uri())
             elif act in (

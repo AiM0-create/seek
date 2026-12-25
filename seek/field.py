@@ -253,6 +253,7 @@ class Field(Gtk.Box):
 
     def _commands(self, typed):
         """(the one named in full, those with a word starting so)."""
+        from . import settings_index
         from .settings_page import SECTIONS
         w = self.window
         named = [
@@ -270,6 +271,9 @@ class Field(Gtk.Box):
         exact = [("command", n, "", fn) for n, fn in named if n.lower() == typed]
         near = [("command", n, "", fn) for n, fn in named if len(typed) > 1 and n.lower() != typed and all(
             any(part.startswith(word) for part in n.lower().split()) for word in typed.split())]
+        rows = [r for _n, _i, groups in SECTIONS for _g, rows in groups for r in rows]
+        near += [("command", f"Settings › {rows[i].title}", "", lambda t=rows[i].title: w.open_page("settings").native.find.set_text(t))
+                 for i in settings_index.named([(r.title, r.name()) for r in rows], typed)]
         return exact, near[:COMMANDS]
 
     def _search_name(self):

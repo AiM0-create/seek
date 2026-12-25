@@ -1828,7 +1828,7 @@ def strip_phase(app):
         inside = w.bar if side == "bottom" else col
         ctl = bounds(col.controls, w)
         check(f"{side}: the window's buttons are there", col.controls.is_ancestor(inside) and col.controls.get_mapped()
-              and ctl[2] >= 50 and w.bar.get_visible() == (side == "bottom"), f"{ctl}")
+              and ctl[2] >= 50 and w.bar.get_visible(), f"{ctl}")
         w.select(tabs[5])
         yield ("wait", 400)
         yield ("until", settled, 6)
@@ -2791,9 +2791,6 @@ def field_phase(app):
 
     # The bar above the page.
     w.select(t)
-    app.settings["address_bar"] = True
-    w.show_bar(True)
-    yield ("wait", 300)
     bar = w.bar
     check("the bar shows the address", bar.get_mapped() and "127.0.0.1" in bar.label.get_text() and not
           bar.back.get_sensitive() and bar.reload.get_sensitive(), bar.label.get_text())
@@ -2823,11 +2820,14 @@ def field_phase(app):
     w.page_fullscreen(False)
     yield ("wait", 400)
     check("it goes in a page's full screen, and comes back", hidden and bar.get_visible())
-    app.settings["address_bar"] = False
-    w.show_bar(False)
+    app.settings["show_address"] = False
     key(w, Gdk.KEY_l, C)
     yield ("wait", 300)
-    check("without it, the field is in the middle again", not w.field.has_css_class("in-bar"))
+    check("switched off, it's away and the field is in the middle", not bar.get_visible() and not w.field.has_css_class("in-bar"))
+    w.field.close()
+    w._fill_main_menu()
+    app.settings["show_address"] = True
+    check("and it comes back", bar.get_visible())
     w.field.close()
 
     # Import, from a made-up Brave.
@@ -4102,12 +4102,12 @@ def sync_phase(app):
     tree.append({"id": "9" * 32, "title": "Theirs", "url": "https://theirs.example/"})
     account = 'pw:["bank.example", "me"]'
     there(tree, {"https://read.there/": ["Read there", 2, time.time()]}, {account: ["https", "made-up 1"]},
-          **{"set:address_bar": not app.settings["address_bar"]})
-    had_bar = settings["set:address_bar"]
+          **{"set:group_links": not app.settings["group_links"]})
+    had_bar = settings["set:group_links"]
     yield ("until", lambda: marks.find("https://theirs.example/"), 15)
     yield ("until", lambda: not app.sync.busy, 5)
     check("what it adds comes here by itself", [n["title"] for n in marks.tree] == ["Mine", "Theirs"]
-          and any(u == "https://read.there/" for u, *_ in app.history.entries()) and app.settings["address_bar"] is not had_bar)
+          and any(u == "https://read.there/" for u, *_ in app.history.entries()) and app.settings["group_links"] is not had_bar)
     rows = [r for r in store.rows or () if r.host == "bank.example"]
     check("but no password, until that is switched on", not rows)
     app.sync.include("passwords", True)
@@ -4132,7 +4132,7 @@ def sync_phase(app):
     yield ("until", gone, 20)
     yield ("until", lambda: not app.sync.busy, 5)
     tree = there(tree, {"https://read.there/": ["Read there", 2, time.time() - 60]}, {account: ["https", "made-up 1"]},
-                 **{"set:address_bar": app.settings["address_bar"]})
+                 **{"set:group_links": app.settings["group_links"]})
     check("what changes here goes there", [n["title"] for n in tree] == ["Theirs"]
           and state["items"][account][0] == ["https", "made-up 2"] and state["drop"] == ["https://read.there/"],
           f"{[n['title'] for n in tree]} {state['drop']}")

@@ -14,7 +14,10 @@ class Menu(Gtk.Popover):
     def empty(self):
         self._box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._box.add_css_class("menu-box")
-        self.set_child(self._box)
+        # A long menu scrolls on a small screen, its last items within reach.
+        room = min((m.get_geometry().height for m in self.get_display().get_monitors()), default=800) - 120
+        self.set_child(Gtk.ScrolledWindow(child=self._box, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                          propagate_natural_width=True, max_content_height=max(300, room)))
 
     def item(self, label, fn, accel=""):
         row = Gtk.Box(spacing=16)

@@ -209,9 +209,12 @@ class SeekApp(Adw.Application):
             ease.apply(self, key)
         elif key == "bookmarks_bar":
             self.set_marks_bar(self.settings[key])
-        elif key in ("sidebar_side", "address_bar"):
+        elif key == "sidebar_side":
             for w in self.windows:
-                w.set_column_side(self.settings[key]) if key == "sidebar_side" else w.show_bar(self.settings[key])
+                w.set_column_side(self.settings[key])
+        elif key == "show_address":
+            for w in self.windows:
+                w.show_bar()
 
     def _tell_news(self):
         mains = self.main_windows()

@@ -239,8 +239,9 @@ DEFAULT_SETTINGS = {
     "passwords_never": [],
     # The version whose news was shown.
     "seen_version": "",
-    # The row with back, forward, reload and the address, above the page.
-    "address_bar": False,
+    # The row with back, forward, reload and the address, above the page. (It was "address_bar", off
+    # unless asked for: what that says is no choice anybody made.)
+    "show_address": True,
     # The bookmarks above the page.
     "bookmarks_bar": False,
     # A link opened behind its page goes in a group with it.

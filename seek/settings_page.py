@@ -10,7 +10,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__, ease, folders, folders_card, memory, motion, news, plate, storage  # noqa: E402
 from .names import display  # noqa: E402
-from .settings_index import matches, text_of  # noqa: E402
+from .settings_index import find, text_of  # noqa: E402
 
 ROW = 30       # a section in the rail
 SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
@@ -30,6 +30,10 @@ class Row:
     def __init__(self, title, detail, control, also="", needs=None, advanced=False):
         self.title, self.detail, self.control = title, detail, control
         self.also, self.needs, self.advanced = also, needs, advanced
+
+    def name(self):
+        """What it is called, and what else people call it."""
+        return text_of(self.title, self.also)
 
     def words(self, section, group):
         return text_of(self.title, self.detail if isinstance(self.detail, str) else "", self.also, section, group)
@@ -113,11 +117,6 @@ def _set_side(page, side):
         w.set_column_side(side)
 
 
-def _show_bar(page, on):
-    for w in page.app.windows:
-        w.show_bar(on)
-
-
 def _default_app():
     return next((a for a in Gio.AppInfo.get_all() if a.get_id() == DESKTOP_ID), None)
 
@@ -184,11 +183,11 @@ SECTIONS = [
             Row("Search with", "Where words typed in the address field go", choice(
                 plate.dropdown, "search_engine",
                 [(k, {"duckduckgo": "DuckDuckGo"}.get(k, k.title())) for k in storage.SEARCH_ENGINES]),
-                "engine google brave duckduckgo startpage kagi"),
+                "search engine default google brave duckduckgo startpage kagi"),
         ]),
         ("Starting", [
             Row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
-                toggle("restore_session"), "restore session startup reopen windows"),
+                toggle("restore_session"), "restore session startup start reopen windows homepage home page"),
             Row("Video calls", "Seek can't make them yet. Meet, Zoom, Teams and others can open in your other browser", choice(
                 plate.dropdown, "calls", [("ask", "Ask"), ("away", "In the other browser"), ("here", "Stay in Seek")]),
                 "google meet zoom teams webex camera microphone webrtc"),
@@ -196,7 +195,7 @@ SECTIONS = [
         ]),
         ("Coming from another browser", [
             Row("Bring things over", "Bookmarks, history and open tabs from Brave, Chrome, Edge or Chromium",
-                button("Open", lambda page: page.window.open_page("import")), "import migrate transfer"),
+                button("Open", lambda page: page.window.open_page("import")), "import bookmarks migrate transfer chrome brave edge"),
         ]),
         ("Your other computers", [
             Row("Sync", "Bookmarks, history and settings, through a folder you share between them already. Encrypted, with no "
@@ -210,7 +209,7 @@ SECTIONS = [
         ]),
         ("Files", [
             Row("Save downloads in", lambda page: folders.short(page.app.downloads.folder()), button("Choose…", _choose_folder),
-                "folder location directory"),
+                "downloads download folder location directory"),
             Row("Sort them by type", "Into Pictures, Videos, Music, Documents, Archives and Apps, inside that folder",
                 toggle("downloads_by_kind"), "group kind smart organise images files downloads"),
             Row("Folders for sites", _site_folders, button("Manage…", lambda page: folders_card.manage(page.window)),
@@ -221,7 +220,7 @@ SECTIONS = [
         ("Look", [
             Row("Theme", "Light or dark, or whichever the desktop uses", choice(
                 plate.segmented, "theme", [("system", "Auto"), ("light", "Light"), ("dark", "Dark")],
-                lambda page, _v: page.app.apply_theme()), "colour color night mode system"),
+                lambda page, _v: page.app.apply_theme()), "colour color light dark night mode system"),
             Row("Glass", "The frame round the page is frosted glass, with your wallpaper soft behind it",
                 toggle("glass", lambda page, _on: page.app.show_glass()), "liquid frosted transparent translucent blur mica"),
             Row("Glass strength", "How much of the wallpaper comes through", stepper(
@@ -230,12 +229,13 @@ SECTIONS = [
             Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
                 "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
                 "dark mode night dusk black websites"),
-            Row("Tabs on the", "In a column at a side, or in a row. Ctrl+S collapses them; move the pointer to that edge "
+            Row("Where the tabs are", "In a column at a side, or in a row. Ctrl+S collapses them; move the pointer to that edge "
                 "to see them", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
                                                                         ("bottom", "Bottom")], _set_side),
-                "sidebar column position strip horizontal fold hide collapse"),
-            Row("Address bar above the page", "Back, forward, reload and the address in a row. Off, Ctrl+L brings the "
-                "address when you need it", toggle("address_bar", _show_bar), "toolbar url navigation buttons top"),
+                "tab bar sidebar column position side left right top bottom strip vertical horizontal fold hide collapse"),
+            Row("Address bar above the page", "Back, forward, reload, the address and the page's menu. Off, Ctrl+L or Ctrl+T "
+                "brings the address, and the main menu brings the bar back", toggle("show_address"),
+                "search bar toolbar url navigation back forward reload refresh buttons top"),
             Row("Bookmarks bar above the page", "The bookmarks in no folder, and the folders. Ctrl+Shift+B",
                 toggle("bookmarks_bar", lambda page, on: page.app.set_marks_bar(on)), "favourites favorites toolbar"),
         ]),
@@ -316,9 +316,9 @@ SECTIONS = [
                 "logins accounts manager"),
         ]),
         ("What Seek remembers", [
-            Row("History", "Kept on this computer only", button("Clear…", _clear_history), "delete forget visited"),
+            Row("History", "Kept on this computer only", button("Clear…", _clear_history), "clear delete erase forget browsing visited"),
             Row("Cookies and site data", "Clearing them signs you out of every site",
-                button("Clear…", lambda page: page.app.clear_site_data()), "delete log out storage cache"),
+                button("Clear…", lambda page: page.app.clear_site_data()), "clear delete log sign out storage cache"),
         ]),
         ("Advanced", [
             Row("Update filter lists every", "They're downloaded in the background",
@@ -341,7 +341,7 @@ SECTIONS = [
         ]),
         ("Motion", [
             Row("Less motion", "Nothing slides or springs, and pages are asked to keep still too. Off, Seek does as the desktop does",
-                toggle("less_motion", _ease("less_motion")), "reduce animation dizzy vestibular"),
+                toggle("less_motion", _ease("less_motion")), "reduce animations motion effects dizzy vestibular"),
         ]),
     ]),
     ("Keyboard & Mouse", "input-keyboard-symbolic", [
@@ -513,9 +513,9 @@ class SettingsPage(plate.Page):
         self._clear()
         self.body.append(plate.label("Settings", "plate-heading"))
         found = {}
-        for i, _group, row, words in self.index:
-            if matches(words, text):
-                found.setdefault(i, []).append(row)
+        for at in find([words for *_, words in self.index], text):
+            i, _group, row, _words = self.index[at]
+            found.setdefault(i, []).append(row)
         for i, (name, _icon, _groups) in enumerate(SECTIONS):
             n = len(found.get(i, ()))
             self.counts[i].set_label(str(n) if n else "")

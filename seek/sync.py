@@ -40,7 +40,7 @@ SOON_MS = 5000       # after a change here
 CAME_MS = 2000       # after one in the folder
 LOOK_S = 60          # for folders that tell of no changes
 HISTORY_S = 10 * 60  # history is a big file, and changes with every page
-SHARED = ("search_engine", "theme", "darken_pages", "darken_sites", "smooth_scrolling", "sidebar_side", "address_bar",
+SHARED = ("search_engine", "theme", "darken_pages", "darken_sites", "smooth_scrolling", "sidebar_side", "show_address",
           "bookmarks_bar", "group_links",
           "peek", "status_line", "https_first", "block_ads", "block_third_party_cookies", "little_window",
           "fill_passwords", "save_passwords", "suggest_passwords", "passwords_never")

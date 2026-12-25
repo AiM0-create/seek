@@ -151,7 +151,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
 
         self.set_content(self.root)
         self._place_column()
-        self.show_bar(self.app.settings["address_bar"])
+        self.show_bar()
         self.show_marks(self.app.settings["bookmarks_bar"])
 
         # The hot edge and the grace for a folded column.
@@ -296,10 +296,10 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.root.add_controller(inside)
         self.column.left_with_tab = lambda: self._drag_left is not None and time.monotonic() - self._drag_left > 0.08
 
-    def show_bar(self, on):
-        """The row above the page, or not (Settings, Appearance). With the
-        tabs at the bottom it is there for the window's own buttons."""
-        self.bar.set_visible(bool(on) or self.column.side == "bottom")
+    def show_bar(self):
+        """The row above the page, unless it's switched off (Settings, Appearance).
+        With the tabs at the bottom it is there for the window's own buttons."""
+        self.bar.set_visible(self.app.settings["show_address"] or self.column.side == "bottom")
         self.bar.show(self.active)
 
     def _set_card_gap(self, gap):
@@ -334,7 +334,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if self.column.side == "bottom":
             self.bar.take_controls(self.column.controls, self.column.controls_end)
         if not self.card.has_css_class("bare"):
-            self.show_bar(self.app.settings["address_bar"])
+            self.show_bar()
         if self.folded:
             self.root.queue_allocate()
         else:
@@ -364,6 +364,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if folded == self.folded:
             return
         self.folded = folded
+        self.bar.tabs.set_visible(folded)
         self._came_from_afar = False  # collapsed from a button there: not out again at once
         self._near.stop()
         self._lower()
@@ -1009,12 +1010,21 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.item("New Tab", lambda: self.field.open("new"), "Ctrl+T")
         menu.item("New Window", lambda: self.app.new_window(), "Ctrl+N")
         menu.item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
+        if self.closed:
+            menu.item("Reopen Closed Tab", self.reopen_closed, "Ctrl+Shift+T")
+        menu.item("Find an Open Tab…", lambda: self.field.open("tabs"), "Ctrl+K")
+        if self.active is not None:
+            menu.item("Open a Page Beside This One…", lambda: self.field.open("beside"), "Ctrl+Alt+N")
+        menu.line()
         if self.space is not None:
             menu.item("New Space…", self.new_space)
         menu.item("Collapse Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
+        if not self.bar.get_visible():
+            menu.item("Show the Address Bar", lambda: self.app.settings.__setitem__("show_address", True))
         menu.item("Group Tabs by Site", self.group_by_site, "Ctrl+Alt+S")
         if any(not g.pinned for g in groups.of(self.tabs)):
             menu.item("Ungroup All Tabs", self.ungroup_all)
+        menu.item("Bookmark All Tabs…", self.bookmark_all)
         menu.line()
         menu.item("History", lambda: self.open_page("history"), "Ctrl+H")
         menu.item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
@@ -1023,16 +1033,10 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.item("Passwords", lambda: self.open_page("passwords"))
         menu.item("Tab Memory", lambda: self.open_page("memory"))
         menu.line()
-        menu.item("Find on the Page", self.open_find, "Ctrl+F")
-        if self.app.floating_tab is not None or self.active is not None and self.active.view is not None and (
-                self.active.view.is_playing_audio() or "youtube.com/watch" in self.active.url):
-            menu.item("Float the Video" if self.app.floating_tab is None else "Bring the Video Back", self.app.toggle_float, "Ctrl+Shift+P")
-        menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
-        menu.item("Bookmark All Tabs…", self.bookmark_all)
-        menu.item("Save to a Board…", self.save_to_board, "Ctrl+Shift+S")
-        menu.item("Ask About This Page", self.show_aside, "Ctrl+Shift+A")
         menu.item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         menu.line()
+        menu.item("Leave Full Screen" if self.is_fullscreen() else "Full Screen",
+                  lambda: self.unfullscreen() if self.is_fullscreen() else self.fullscreen(), "F11")
         menu.item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
         menu.item("Quit", self.app.quit_all, "Ctrl+Q")
 
@@ -1106,7 +1110,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             self.fullscreen()
         else:
             self.card.remove_css_class("bare")
-            self.show_bar(self.app.settings["address_bar"])
+            self.show_bar()
             self.show_marks(self.app.settings["bookmarks_bar"])
             self._set_card_gap(GAP)
             self.unfullscreen()
