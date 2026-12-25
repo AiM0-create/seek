@@ -93,28 +93,65 @@ popover .plate { background: none; }
 .aside { border-left: 1px solid var(--hairline); }
 .aside-head { padding: 8px 8px 8px 16px; }
 .aside-talk { padding: 8px 16px 16px 16px; }
-.aside-asked { font-size: 9.75pt; color: var(--ink); background: var(--wash); border-radius: 11px; padding: 8px 11px; }
-.aside-answer { font-size: 9.75pt; color: var(--ink); }
-.aside-note { font-size: 8.625pt; color: var(--muted); }
-.aside-foot { padding: 10px 12px 12px 12px; border-top: 1px solid var(--hairline); }
-.aside-foot checkbutton { font-size: 8.625pt; color: var(--muted); }
-.aside-entry { border: 1px solid var(--hairline); border-radius: 11px; }
-.aside-entry textview, .aside-entry textview text { background: none; color: var(--ink); font-size: 9.75pt; }
-.aside-entry textview { padding: 8px 10px; }
+.aside-asked { font-size: 9.75pt; color: var(--ink); background: var(--wash); border-radius: 16px 16px 5px 16px; padding: 8px 13px; }
+.aside-answer { font-size: 9.75pt; color: var(--ink); line-height: 1.4; }
+.aside-note { font-size: 8.625pt; color: var(--muted); border: 1px solid var(--hairline); border-radius: 11px; padding: 8px 11px; }
+.plate button.aside-latest { margin-bottom: 8px; min-width: 30px; min-height: 30px; border-radius: 15px; background: var(--ground);
+  border: 1px solid var(--hairline); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16); }
+.aside-foot { padding: 6px 12px 12px 12px; }
+.aside-composer { border: 1px solid var(--hairline); border-radius: 16px; transition: border-color 140ms ease-out; }
+.aside-composer:focus-within { border-color: var(--faint); }
+.aside-composer textview, .aside-composer textview text { background: none; color: var(--ink); font-size: 9.75pt; }
+.aside-composer textview { padding: 12px 14px 6px 14px; }
+.aside-hint { padding: 12px 14px; font-size: 9.75pt; color: var(--muted); }
+.aside-tools { padding: 4px 8px 8px 8px; }
+.plate button.aside-chip { min-height: 26px; padding: 0 10px; border-radius: 13px; font-size: 8.625pt; background: none; color: var(--muted); }
+.plate button.aside-chip:hover { background: var(--hover); }
+.plate button.aside-chip:checked { background: var(--wash); color: var(--ink); }
+.aside-chip image, .aside-pick image { -gtk-icon-size: 12px; }
+.plate .aside-pick > button { min-height: 26px; padding: 0 7px; border-radius: 13px; font-size: 8.625pt; background: none; color: var(--muted); }
+.plate .aside-pick > button:hover { background: var(--hover); color: var(--ink); }
+.plate button.aside-send { min-width: 30px; min-height: 30px; padding: 0; border-radius: 15px; background: var(--ink); color: var(--ground);
+  -gtk-icon-size: 14px; }
 
-/* -- boards (boards_page.py) */
-.plate button.board-button { padding: 0; border-radius: 11px; background: none; }
-.board-card { border: 1px solid var(--hairline); border-radius: 11px; background: var(--ground); transition: background-color 140ms ease-out; }
-.board-button:hover .board-card { background: var(--hover); }
+/* -- boards (boards_page.py, board_looks.py, pin.py) */
+.plate button.board-button { padding: 0; border-radius: 14px; background: none; }
+.board-tile { padding: 4px 0 14px 0; border-radius: 14px; transition: background-color 200ms ease-out; }
+.board-button:hover .board-tile { background: var(--wash); }
+.folder-back { background: color-mix(in srgb, var(--faint) 55%, var(--ground)); border-radius: 11px; }
+.folder-front { background: color-mix(in srgb, var(--faint) 32%, var(--ground)); border-radius: 11px; border-top: 1px solid color-mix(in srgb, white 14%, transparent);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.16); }
+.folder-picture { border-radius: 9px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28); }
+.board-image { border: 1px solid var(--hairline); border-radius: 14px; background: var(--wash); }
 .board-picture { background: var(--wash); }
-.board-words { padding: 9px 12px 11px 12px; }
+.board-words { padding: 8px 4px 6px 4px; }
+.board-paper { padding: 14px; border-radius: 14px; background: var(--wash); transition: background-color 140ms ease-out; }
+.board-button:hover .board-paper { background: var(--hover); }
 .board-note { font-size: 9.75pt; color: var(--ink); }
+.board-caption { padding: 34px 12px 11px 12px; background: linear-gradient(to top, rgba(0, 0, 0, 0.72), transparent); opacity: 0;
+  transition: opacity 180ms ease-out; }
+.board-caption .plate-title { color: white; }
+.board-caption .plate-detail { color: rgba(255, 255, 255, 0.78); }
+.board-button:hover .board-caption, .board-button:focus-visible .board-caption { opacity: 1; }
 .board-play { background: rgba(0, 0, 0, 0.55); color: white; border-radius: 22px; min-width: 44px; min-height: 44px; }
-.board-more { margin: 7px; opacity: 0; transition: opacity 140ms ease-out; }
+.board-arrow { background: white; color: black; border-radius: 14px; min-width: 28px; min-height: 28px; margin: 9px; -gtk-icon-size: 13px;
+  opacity: 0; transition: opacity 180ms ease-out; }
+.board-button:hover .board-arrow { opacity: 1; }
+.board-more { margin: 9px; opacity: 0; transition: opacity 140ms ease-out; }
 .board-pin:hover .board-more, .board-more:focus-within { opacity: 1; }
-.board-more > button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 8px; background: var(--ground); color: var(--ink); }
-.plate button.board-choice { padding: 5px 8px; border-radius: 8px; background: none; }
-.plate button.board-choice:hover, .plate button.board-choice:focus-visible { background: var(--hover); }
+.board-more > button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 14px; background: var(--ground); color: var(--ink); }
+.board-thumb { border-radius: 9px; background: color-mix(in srgb, var(--faint) 38%, var(--ground)); color: var(--ink); font-size: 9.75pt; font-weight: 600; }
+.board-paper .board-thumb { background: var(--ground); }
 .board-note-edit { border: 1px solid var(--hairline); border-radius: 9px; }
 .board-note-edit textview { padding: 7px 9px; font-size: 9.75pt; }
+.save-to { padding: 8px; min-width: 264px; }
+.save-to > .plate-detail { padding: 2px 8px 5px 8px; }
+.plate button.save-row { padding: 6px 8px; border-radius: 11px; background: none; }
+.plate button.save-row:hover, .plate button.save-row:focus-visible { background: var(--hover); }
+.save-new { padding: 8px 8px 6px 8px; margin-top: 4px; border-top: 1px solid var(--hairline); }
+.board-plus { border: 1px dashed var(--faint); border-radius: 9px; color: var(--muted); -gtk-icon-size: 13px; }
+.save-new entry, .save-to entry.save-note { background: none; border: none; box-shadow: none; outline-width: 0; padding: 0; font-size: 9.75pt; min-height: 32px; }
+.save-to entry.save-note { padding: 0 8px; border-top: 1px solid var(--hairline); border-radius: 0; }
+
+/* -- the download folders (folders_card.py) */
 .folders-card { padding: 20px; }

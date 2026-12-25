@@ -1,6 +1,8 @@
 """seek://boards: every board, and seek://boards/ID: one of them, its links,
 videos, pictures and notes in columns. Only the pictures in sight are in memory."""
 
+import time
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -9,101 +11,15 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import address, grab, plate  # noqa: E402
 from .boards import WEB, kind_of  # noqa: E402
+from .board_looks import Folder, Masonry, Shape, thumb  # noqa: E402
 from .menu import Menu  # noqa: E402
 from .timer import Timer  # noqa: E402
 from .web import bare  # noqa: E402
 
-COLUMN = 236   # the least a column is wide
-GAP = 14
 LOOK_MS = 40   # after scrolling, before the pictures that came in sight are read
 TALL = 2.2     # a taller picture is cut
+DAY = "%-d %B %Y"
 FILE_MOST = 30 << 20
-
-
-class Masonry(Gtk.Widget):
-    """Children in columns of one width, each under the shortest so far."""
-
-    __gtype_name__ = "SeekMasonry"
-    frees_its_own = True  # scalebin.cut()
-
-    def __init__(self):
-        super().__init__(hexpand=True, valign=Gtk.Align.START)
-        self.connect("destroy", Masonry.clear)
-
-    def clear(self):
-        while (c := self.get_first_child()) is not None:
-            c.unparent()
-
-    def add(self, child):
-        child.set_parent(self)
-
-    def children(self):
-        c = self.get_first_child()
-        while c is not None:
-            yield c
-            c = c.get_next_sibling()
-
-    def do_get_request_mode(self):
-        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
-
-    def _places(self, width):
-        """[(child, x, y, w, h)] and the height of it all."""
-        n = max(1, (width + GAP) // (COLUMN + GAP))
-        w = (width - GAP * (n - 1)) // n
-        ends, out = [0] * n, []
-        for c in self.children():
-            i = ends.index(min(ends))
-            h = c.measure(Gtk.Orientation.VERTICAL, w)[1]
-            out.append((c, i * (w + GAP), ends[i], w, h))
-            ends[i] += h + GAP
-        return out, max(0, max(ends) - GAP)
-
-    def do_measure(self, orientation, for_size):
-        if orientation == Gtk.Orientation.HORIZONTAL:
-            return COLUMN, COLUMN * 4 + GAP * 3, -1, -1
-        h = self._places(for_size if for_size > 0 else COLUMN)[1]
-        return h, h, -1, -1
-
-    def do_size_allocate(self, width, _height, _baseline):
-        for c, x, y, w, h in self._places(width)[0]:
-            r = Gdk.Rectangle()
-            r.x, r.y, r.width, r.height = x, y, w, h
-            c.size_allocate(r, -1)
-
-
-class Shape(Gtk.Widget):
-    """A picture's room, as tall as its shape asks before the picture is read."""
-
-    __gtype_name__ = "SeekShape"
-    frees_its_own = True  # scalebin.cut()
-
-    def __init__(self, path, shape):
-        super().__init__(overflow=Gtk.Overflow.HIDDEN)
-        self.path, self.shape = path, shape
-        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
-        self.picture.set_parent(self)
-        self.add_css_class("board-picture")
-        self.connect("destroy", lambda w: w.picture.unparent())
-
-    def show(self, on):
-        if on == (self.picture.get_paintable() is not None) or self.path is None:
-            return
-        try:
-            self.picture.set_paintable(Gdk.Texture.new_from_filename(str(self.path)) if on else None)
-        except GLib.Error:
-            self.path = None
-
-    def do_get_request_mode(self):
-        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
-
-    def do_measure(self, orientation, for_size):
-        n = 0 if orientation == Gtk.Orientation.HORIZONTAL or for_size < 0 else round(for_size * self.shape)
-        return n, n, -1, -1
-
-    def do_size_allocate(self, width, height, _baseline):
-        r = Gdk.Rectangle()
-        r.width, r.height = width, height
-        self.picture.size_allocate(r, -1)
 
 
 def editor(page, item, done):
@@ -234,53 +150,86 @@ class BoardsPage(plate.Page):
         self.look()
 
     def _tile(self, board):
-        """A board among the others: up to four of its pictures, its name."""
-        box = plate.vbox("board-card")
-        box.set_overflow(Gtk.Overflow.HIDDEN)
-        cover = Gtk.Grid(row_homogeneous=True, column_homogeneous=True, row_spacing=2, column_spacing=2)
-        shown = [i for i in board["items"] if i["pic"]][:4]
-        if len(shown) >= 4:
-            for n, i in enumerate(shown):
-                cover.attach(self._shape(i, 0.72), n % 2, n // 2, 1, 1)
-        else:
-            blank = {"pic": "", "w": 0, "h": 0}
-            cover.attach(self._shape(shown[0] if shown else blank, 0.72), 0, 0, 1, 1)
-        box.append(cover)
+        """A board among the others: a folder its pictures come up from."""
+        shapes = [self._shape(i, Folder.TALL / Folder.WIDE) for i in board["items"] if i["pic"]][:3]
+        folder = Folder(shapes)
         n = len(board["items"])
-        words = plate.vbox("board-words", 1)
-        words.append(plate.label(board["title"], "plate-title"))
-        words.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail"))
-        box.append(words)
+        box = plate.vbox("board-tile", 2)
+        box.append(folder)
+        box.append(plate.label(board["title"], "plate-title", halign=Gtk.Align.CENTER))
+        box.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail", halign=Gtk.Align.CENTER))
         b = Gtk.Button(child=box, tooltip_text=board["title"])
         b.add_css_class("board-button")
         b.connect("clicked", lambda _b: self.go(board["id"]))
+        over = Gtk.EventControllerMotion()
+        over.connect("enter", lambda *_: folder.fan(True))
+        over.connect("leave", lambda *_: folder.fan(False))
+        b.add_controller(over)
         self._pin_target(b, lambda moved: self.boards.move(moved, board))
         return b
 
+    def _face(self, item):
+        """What a card shows, by what it is."""
+        title = item["title"] or (bare(item["url"]).rstrip("/") if item["kind"] in ("link", "video") else "")
+        site = bare(item["url"]).split("/")[0] if item["url"] else ""
+        words = plate.vbox("board-words", 2)
+        if title:
+            t = plate.label(title, "plate-title", wrap=True, lines=3)
+            t.set_ellipsize(Pango.EllipsizeMode.END)
+            words.append(t)
+        if site:
+            words.append(plate.label(site, "plate-detail"))
+        note = plate.label(item["note"], "board-note", wrap=True) if item["note"] else None
+        if item["kind"] == "note":
+            box = plate.vbox("board-paper", 10)
+            box.append(note or plate.label("Empty note", "plate-detail"))
+            if item["when"]:
+                box.append(plate.label(time.strftime(DAY, time.localtime(item["when"])), "plate-detail"))
+            return box
+        if not item["pic"]:
+            box = plate.vbox("board-paper", 8)
+            row = Gtk.Box(spacing=11)
+            row.append(thumb(title, self._icon(item["url"])))
+            words.remove_css_class("board-words")
+            words.set_valign(Gtk.Align.CENTER)
+            words.set_hexpand(True)
+            row.append(words)
+            box.append(row)
+            if note is not None:
+                box.append(note)
+            return box
+        over = Gtk.Overlay(child=self._shape(item), overflow=Gtk.Overflow.HIDDEN)
+        over.add_css_class("board-image")
+        box = plate.vbox()
+        box.append(over)
+        if item["kind"] == "picture":
+            if words.get_first_child() is not None:  # over the picture, while the pointer is
+                words.add_css_class("board-caption")
+                words.set_valign(Gtk.Align.END)
+                over.add_overlay(words)
+            words = None
+        else:
+            video = item["kind"] == "video"
+            badge = Gtk.Image(icon_name="media-playback-start-symbolic" if video else "go-next-symbolic",
+                              halign=Gtk.Align.CENTER if video else Gtk.Align.END, valign=Gtk.Align.CENTER if video else Gtk.Align.END)
+            badge.add_css_class("board-play" if video else "board-arrow")
+            over.add_overlay(badge)
+            box.append(words)
+        if note is not None:
+            if words is None:
+                note.add_css_class("board-words")
+                box.append(note)
+            else:
+                words.append(note)
+        return box
+
+    def _icon(self, url):
+        """For thumb(): the site's icon, once it is known."""
+        return lambda got: self.window.favicon(self.tab.profile, url, got)
+
     def _card(self, item):
         """One thing on the board."""
-        inside = plate.vbox("board-card")
-        inside.set_overflow(Gtk.Overflow.HIDDEN)
-        if item["pic"]:
-            shape = self._shape(item)
-            if item["kind"] == "video":
-                over = Gtk.Overlay(child=shape)
-                play = Gtk.Image(icon_name="media-playback-start-symbolic", halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-                play.add_css_class("board-play")
-                over.add_overlay(play)
-                shape = over
-            inside.append(shape)
-        words = plate.vbox("board-words", 2)
-        if item["title"] or item["kind"] in ("link", "video"):
-            words.append(plate.label(item["title"] or bare(item["url"]), "plate-title", wrap=True, lines=3))
-            words.get_last_child().set_ellipsize(Pango.EllipsizeMode.END)
-        if item["url"]:
-            words.append(plate.label(bare(item["url"]).split("/")[0], "plate-detail"))
-        if item["note"]:
-            words.append(plate.label(item["note"], "board-note", wrap=True))
-        if words.get_first_child() is not None:
-            inside.append(words)
-        b = Gtk.Button(child=inside)
+        b = Gtk.Button(child=self._face(item))
         b.add_css_class("board-button")
         b.connect("clicked", lambda _b: self.use(item))
         aside = Gtk.GestureClick(button=2)

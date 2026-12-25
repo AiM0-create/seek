@@ -1,6 +1,7 @@
 """The panel at the page's side: questions about the page, answered by the
 model somebody connected (llm.py). What was said lives as long as the panel's
-chat does and is never written down."""
+chat does and is never written down. Laid out after 21st.dev's Chat Panel and
+Prompt Input (chatcn), in Seek's colours."""
 
 import re
 
@@ -12,6 +13,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import plate  # noqa: E402
 from .llm import PAGE_MOST, PAGE_MOST_ELSE, SERVICES, SITES, Trouble, page_block  # noqa: E402
+from .menu import Menu  # noqa: E402
 from .scalebin import cut  # noqa: E402
 from .timer import Timer  # noqa: E402
 from .web import bare  # noqa: E402
@@ -91,11 +93,18 @@ class Aside(Gtk.Box):
 
         self.talk = plate.vbox("aside-talk", 12)
         self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.talk)
-        self.append(self.scroller)
+        over = Gtk.Overlay(child=self.scroller)
+        self.latest = plate.door("go-down-symbolic", "To the end", self._to_end)
+        self.latest.add_css_class("aside-latest")
+        self.latest.set_halign(Gtk.Align.CENTER)
+        self.latest.set_valign(Gtk.Align.END)
+        self.latest.set_visible(False)
+        over.add_overlay(self.latest)
+        self.append(over)
         self._low = True  # at the end: it stays there as an answer grows
         across = self.scroller.get_vadjustment()
         self._across = [across.connect("value-changed", self._scrolled),
-                        across.connect("changed", lambda a: self._low and a.set_value(a.get_upper()))]
+                        across.connect("changed", self._grown)]
 
         self.foot = plate.vbox("aside-foot", 8)
         self.quick = Gtk.Box(spacing=6)
@@ -109,16 +118,41 @@ class Aside(Gtk.Box):
         keys.connect("key-pressed", self._key)
         self.entry.add_controller(keys)
         field = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
-                                   max_content_height=140, min_content_height=44, child=self.entry)
-        field.add_css_class("aside-entry")
-        self.foot.append(field)
-        row = Gtk.Box(spacing=8)
-        self.with_page = Gtk.CheckButton(label="With this page", active=not window.profile.private, hexpand=True)
-        self.with_page.set_tooltip_text("The text of the page in front goes with your question")
+                                   max_content_height=160, child=self.entry)
+        hint = plate.label("Ask about this page…", "aside-hint", valign=Gtk.Align.START, can_target=False)
+        typed = Gtk.Overlay(child=field)
+        typed.add_overlay(hint)
+        self.entry.get_buffer().connect("changed", lambda b: hint.set_visible(not b.get_char_count()))
+        box = plate.vbox("aside-composer")
+        box.append(typed)
+        row = Gtk.Box(spacing=6)
+        row.add_css_class("aside-tools")
+        self.with_page = Gtk.ToggleButton(active=not window.profile.private, valign=Gtk.Align.CENTER)
+        chip = Gtk.Box(spacing=5)
+        chip.append(Gtk.Image(icon_name="x-office-document-symbolic"))
+        chip.append(Gtk.Label(label="This page"))
+        self.with_page.set_child(chip)
+        self.with_page.add_css_class("aside-chip")
+        self.with_page.set_tooltip_text("Whether the text of the page in front goes with your question")
         row.append(self.with_page)
-        self.send = plate.pill("Ask", self._send, main=True)
+        self.pick = Gtk.MenuButton(hexpand=True, halign=Gtk.Align.END, valign=Gtk.Align.CENTER, tooltip_text="Which model answers")
+        self.pick.add_css_class("aside-pick")
+        self.pick_name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=16)
+        face = Gtk.Box(spacing=3)
+        face.append(self.pick_name)
+        face.append(Gtk.Image(icon_name="pan-down-symbolic"))
+        self.pick.set_child(face)
+        menu = Menu()
+        self.pick.set_popover(menu)
+        self.pick.set_create_popup_func(lambda _b: self._choices(menu))
+        row.append(self.pick)
+        self.send = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.send.add_css_class("aside-send")
+        self.send.connect("clicked", lambda _b: self._send())
         row.append(self.send)
-        self.foot.append(row)
+        box.append(row)
+        self.foot.append(box)
+        self._busy(False)
         self.where = plate.label("", "plate-detail", wrap=True, max_width_chars=40)
         self.foot.append(self.where)
         self.append(self.foot)
@@ -133,14 +167,23 @@ class Aside(Gtk.Box):
         model = self.models.model(which) if which else ""
         ready = bool(model)
         at = bare(self.models.base(which)).split("/")[0].split(":")[0] if which else ""
-        self.name.set_label(f"{SERVICES[which].name} · {model}" if ready else "Ask")
-        self.name.set_tooltip_text(model or None)
+        self.name.set_label("Ask")
+        self.pick_name.set_label(model)
         self.foot.set_visible(ready)
         self.fresh.set_visible(ready)
         self.where.set_label("" if not ready else "It stays on this computer." if at in ("127.0.0.1", "localhost", "[")
                              else f"Your question goes to {at}, with the page's text if ticked.")
         if not self.turns and self._halt is None:
             self._welcome(ready, which)
+
+    def _choices(self, menu):
+        """The models connected, and where to connect more."""
+        menu.empty()
+        for which in self.models.services:
+            if self.models.model(which):
+                menu.item(f"{SERVICES[which].name} · {self.models.model(which)}", lambda w=which: self.models.choose(w))
+        menu.line()
+        menu.item("Models…", lambda: self.window.open_page("models"))
 
     def _empty(self):
         while (child := self.talk.get_first_child()) is not None:
@@ -188,6 +231,17 @@ class Aside(Gtk.Box):
 
     def _scrolled(self, a):
         self._low = a.get_value() + a.get_page_size() >= a.get_upper() - 24
+        self.latest.set_visible(not self._low)
+
+    def _grown(self, a):
+        """More of an answer: at the end it stays there, higher up it doesn't move."""
+        if self._low:
+            a.set_value(a.get_upper())
+        self.latest.set_visible(not self._low and a.get_upper() > a.get_page_size())
+
+    def _to_end(self):
+        a = self.scroller.get_vadjustment()
+        a.set_value(a.get_upper())
 
     def clear(self):
         self.stop()
@@ -242,7 +296,9 @@ class Aside(Gtk.Box):
         if not self.turns:
             self._empty()
         asked = words("aside-asked", question)
-        about = plate.label("", "plate-detail", visible=False)
+        asked.set_halign(Gtk.Align.END)
+        asked.set_margin_start(40)
+        about = plate.label("", "plate-detail", visible=False, halign=Gtk.Align.END)
         self._label = words("aside-answer", "…")
         for w in (asked, about, self._label):
             self.talk.append(w)
@@ -281,7 +337,8 @@ class Aside(Gtk.Box):
             go("", False, "", "")
 
     def _busy(self, on):
-        self.send.set_label("Stop" if on else "Ask")
+        self.send.set_icon_name("media-playback-stop-symbolic" if on else "go-up-symbolic")
+        self.send.set_tooltip_text("Stop" if on else "Ask (Enter)")
         self.quick.set_sensitive(not on)
 
     def _more(self, text):

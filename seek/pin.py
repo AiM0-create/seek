@@ -1,4 +1,5 @@
-"""Saving to a board from a page: the page itself, or a picture or link of it."""
+"""Saving to a board from a page: the page itself, or a picture or link of it.
+The card is after 21st.dev's Save Button (kokonutui, MIT), in Seek's colours."""
 
 import json
 
@@ -8,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from . import grab, plate  # noqa: E402
+from .board_looks import thumb  # noqa: E402
 from .boards import WEB, kind_of, youtube  # noqa: E402
 from .marks import _popover  # noqa: E402
 
@@ -45,11 +47,8 @@ def save_card(window, tab, picture="", link=""):
 
     pop = _popover(window, tab)
     page = plate.vbox("plate")
-    box = plate.vbox("plate-edit", 8)
-    box.append(plate.label(f"Save {'Picture' if picture else 'Link' if link else 'Page'} to a Board", "plate-title"))
-    note = Gtk.Entry(placeholder_text="A note, if you like", width_chars=32)
-    box.append(note)
-
+    box = plate.vbox("save-to", 2)
+    box.append(plate.label(f"Save {'picture' if picture else 'link' if link else 'page'} to", "plate-detail"))
     def save(board):
         pop.popdown()
         words = note.get_text().strip()
@@ -69,30 +68,55 @@ def save_card(window, tab, picture="", link=""):
         elif link or youtube(url):
             grab.fetch(boards, item)
 
-    rows = plate.vbox(spacing=2)
+    rows = plate.vbox(spacing=1)
     offered = boards.offered()
     for b in offered:
-        row = Gtk.Button(child=plate.label(b["title"], "plate-title"))
-        row.add_css_class("board-choice")
-        row.connect("clicked", lambda _b, b=b: save(b))
-        rows.append(row)
+        n = len(b["items"])
+        pic = next((i for i in b["items"] if i["pic"]), None)
+        row = Gtk.Box(spacing=10)
+        row.append(thumb(b["title"], path=boards.small(pic) if pic else None))
+        words = plate.vbox()
+        words.set_hexpand(True)
+        words.append(plate.label(b["title"], "plate-title"))
+        words.append(plate.label(f"{n} saved" if n else "Empty", "plate-detail"))
+        row.append(words)
+        if not picture and any(i["url"] == url and i["kind"] != "picture" for i in b["items"]):
+            row.append(Gtk.Image(icon_name="object-select-symbolic", tooltip_text="It's on this board"))
+        b_ = Gtk.Button(child=row)
+        b_.add_css_class("save-row")
+        b_.connect("clicked", lambda _b, b=b: save(b))
+        rows.append(b_)
     if offered:
         box.append(Gtk.ScrolledWindow(child=rows, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
-                                      max_content_height=260))
-    new = Gtk.Entry(placeholder_text="New board" if offered else "Name your first board")
-    make = lambda: new.get_text().strip() and save(boards.new(new.get_text()))  # noqa: E731
+                                      max_content_height=258))
+    last = Gtk.Box(spacing=10)
+    last.add_css_class("save-new")
+    plus = Gtk.Image(icon_name="list-add-symbolic", width_request=32, height_request=32)
+    plus.add_css_class("board-plus")
+    last.append(plus)
+    new = Gtk.Entry(placeholder_text="New board" if offered else "Name your first board", hexpand=True)
+    last.append(new)
+
+    def make():
+        if new.get_text().strip():
+            save(boards.new(new.get_text()))
+
+    create = plate.pill("Create", make, main=True)
+    create.set_visible(False)
+    new.connect("changed", lambda e: create.set_visible(bool(e.get_text().strip())))
     new.connect("activate", lambda _e: make())
-    foot = Gtk.Box(spacing=8)
-    new.set_hexpand(True)
-    foot.append(new)
-    foot.append(plate.pill("Make", make))
-    box.append(foot)
-    note.connect("activate", lambda _e: save(offered[0]) if offered else new.grab_focus())
+    last.append(create)
+    box.append(last)
+    note = Gtk.Entry(placeholder_text="Add a note", width_chars=30)
+    note.add_css_class("save-note")
+    note.connect("activate", lambda _e: save(offered[0]) if offered else make() if new.get_text().strip() else new.grab_focus())
+    box.append(note)
     page.append(box)
     pop.set_child(page)
     pop.note, pop.new, pop.save = note, new, save
     pop.popup()
-    (note if offered else new).grab_focus()
+    # The board used last is one Enter away; a note is there to be clicked.
+    (rows.get_first_child() or new).grab_focus()
     return pop
 
 
