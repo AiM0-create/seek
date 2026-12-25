@@ -9,6 +9,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="A 44-second look at Seek: tabs, the field, ad blocking, memory, boards and dark mode"></a><br>
+  <a href="docs/pictures/seek.mp4">Watch it with sound</a> (44 seconds)
+</p>
+
 Seek blocks ads with the filter lists Brave uses, and puts tabs you aren't
 using to sleep so they stop costing memory. There is no account, and nothing
 you type in its field leaves your computer until you press Enter.
