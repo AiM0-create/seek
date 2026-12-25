@@ -1,4 +1,9 @@
-<p align="center"><img src="data/icons/hicolor/scalable/apps/io.github.seek.Browser.svg" width="88" alt=""></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/mark-white.svg">
+    <img src="docs/pictures/mark-black.svg" width="88" alt="">
+  </picture>
+</p>
 <h1 align="center">Seek</h1>
 <p align="center">A small, quiet web browser for Linux.<br>A column of tabs, the page, and one field.</p>
 
@@ -10,8 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="A 44-second look at Seek: tabs, the field, ad blocking, memory, boards and dark mode"></a><br>
-  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4">Download it with sound</a> (44 seconds, 5.8 MB)
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="Seek in 37 seconds: someone opens it on a laptop, then the field, tabs, ad blocking, boards, dark mode and memory"></a><br>
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4">Download it with sound</a> (37 seconds, 7.4 MB)<br>
+  <sub>The laptop scene at the start is an AI-generated video, with Seek placed on its screen. The ad-blocking scene is a drawing.</sub>
 </p>
 
 Seek blocks ads with the filter lists Brave uses, and puts tabs you aren't
