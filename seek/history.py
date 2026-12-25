@@ -87,6 +87,7 @@ class History:
         self.db.commit()
         self._places = None  # [(url, address, title, lowercase title, popularity)], made when asked for
         self.on_change = None
+        self.on_forget = None  # fn(urls deleted, or None, since): for the other computers (sync.py)
 
     def _changed(self):
         self._places = None
@@ -216,10 +217,21 @@ class History:
         out = [r for r in rows if all(w in f"{r[1]} {r[0]}".lower() for w in words)]
         return out if limit is None else out[:limit]
 
-    def delete(self, urls):
+    def table(self):
+        """{url: [title, count, last]}."""
+        with self.lock:
+            rows = self.db.execute("SELECT url, title, count, last FROM visits").fetchall()
+        return {u: [t or "", c, last] for u, t, c, last in rows}
+
+    def delete(self, urls, here=True):
+        """`here` False: another computer's doing, which it needn't hear of."""
         with self.lock:
             self.db.executemany("DELETE FROM visits WHERE url=?", [(u,) for u in urls])
             self.db.commit()
+            if not here:
+                self.db.execute("VACUUM")
+        if here and self.on_forget is not None:
+            self.on_forget(urls, 0)
         self._changed()
 
     def clear(self, since=None):
@@ -228,6 +240,8 @@ class History:
             self.db.execute("DELETE FROM visits WHERE last>=?", (since or 0,))
             self.db.commit()
             self.db.execute("VACUUM")  # deleted rows would stay readable in the file
+        if self.on_forget is not None:
+            self.on_forget(None, since or 0)
         self._changed()
 
 

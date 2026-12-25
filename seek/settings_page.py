@@ -189,6 +189,11 @@ SECTIONS = [
             Row("Bring things over", "Bookmarks, history and open tabs from Brave, Chrome, Edge or Chromium",
                 button("Open", lambda page: page.window.open_page("import")), "import migrate transfer"),
         ]),
+        ("Your other computers", [
+            Row("Sync", "Bookmarks, history and settings, through a folder you share between them already. Encrypted, with no "
+                "account", button("Open", lambda page: page.window.open_page("sync")),
+                "synchronise account google drive dropbox nextcloud syncthing devices profile cloud"),
+        ]),
         ("Files", [
             Row("Save downloads in", _folder, button("Choose…", _choose_folder), "folder location directory"),
         ]),

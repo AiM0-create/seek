@@ -3647,6 +3647,139 @@ def asleep_phase(app):
         w.close_tab(t, really=True)
 
 
+def sync_phase(app):
+    """Between this Seek and a pretended second computer in the same folder."""
+    from pathlib import Path
+    from seek import sync as S
+
+    w = app.windows[0]
+    w.field.close()
+    app.settings["save_passwords"] = True
+    marks, store = app.bookmarks, app.passwords.store
+    marks.tree = []
+    marks.add("Mine", "https://mine.example/")
+    app.history.visit("https://seen.example/page", "Seen here")
+    shared = Path(tempfile.mkdtemp())
+    w.open_page("sync")
+    page = w.active.native
+    yield ("wait", 500)
+    shot(w, "50-sync-off")
+    page.use(str(shared))
+    yield ("until", lambda: app.sync.last, 15)
+    yield ("wait", 300)
+    phrase = app.sync.phrase
+    check("started, with a phrase to write down", bool(app.sync.last) and any(phrase in x for x in texts(page)), app.sync.status)
+    shot(w, "51-sync-on")
+    folder = shared / "Seek Sync"
+    kept = S.storage.DATA / "sync.json"
+    check("the phrase is in the keyring alone", phrase not in kept.read_text() and phrase.encode() not in S.BASE.read_bytes()
+          and not any(b"mine.example" in f.read_bytes() for f in [*folder.iterdir(), S.BASE]))
+
+    # The other one joins.
+    _f, _p, key = S.set_up(shared, phrase)
+    other, state = "0" * 16, {}
+    settings = {f"set:{k}": app.settings[k] for k in S.SHARED}
+
+    def there(tree, visits=None, passwords=None, **more):
+        current = {"settings": {**settings, **more}}
+        if passwords is not None:
+            current["passwords"] = passwords
+        state.update(S.exchange(folder, key, other, {"name": "Laptop", "tree": tree, "current": current, "history": visits or {}},
+                                dict(state), time.time(), True))
+        return S.syncing.grown(S.syncing.live(state["items"], "bookmarks"))
+
+    tree = there([])
+    check("it gets what is here", [n["title"] for n in tree] == ["Mine"] and "https://seen.example/page" in state["visits"], str(tree))
+    tree.append({"id": "9" * 32, "title": "Theirs", "url": "https://theirs.example/"})
+    account = 'pw:["bank.example", "me"]'
+    there(tree, {"https://read.there/": ["Read there", 2, time.time()]}, {account: ["https", "made-up 1"]},
+          **{"set:address_bar": not app.settings["address_bar"]})
+    had_bar = settings["set:address_bar"]
+    yield ("until", lambda: marks.find("https://theirs.example/"), 15)
+    yield ("until", lambda: not app.sync.busy, 5)
+    check("what it adds comes here by itself", [n["title"] for n in marks.tree] == ["Mine", "Theirs"]
+          and any(u == "https://read.there/" for u, *_ in app.history.entries()) and app.settings["address_bar"] is not had_bar)
+    rows = [r for r in store.rows or () if r.host == "bank.example"]
+    check("but no password, until that is switched on", not rows)
+    app.sync.include("passwords", True)
+    yield ("until", lambda: any(r.host == "bank.example" for r in store.rows or ()), 15)
+    yield ("until", lambda: not app.sync.busy, 5)
+    got = []
+    rows = [r for r in store.rows or () if r.host == "bank.example"]
+    if rows:
+        store.secret(rows[0], got.append)
+        yield ("until", lambda: got, 5)
+    check("then it does", got == ["made-up 1"], str(rows))
+
+    # Changed and deleted here.
+    marks.remove(marks.tree[0])
+    store.save("bank.example", "me", "https", "made-up 2")
+    app.history.delete(["https://read.there/"])
+
+    def gone():
+        value = S.unseal(key, S.read(folder / f"{app.sync.place['device']}.seek"), f"{app.sync.place['device']}.seek") or {}
+        return value.get("items", {}).get(account, [None])[0] == ["https", "made-up 2"]
+
+    yield ("until", gone, 20)
+    yield ("until", lambda: not app.sync.busy, 5)
+    tree = there(tree, {"https://read.there/": ["Read there", 2, time.time() - 60]}, {account: ["https", "made-up 1"]},
+                 **{"set:address_bar": app.settings["address_bar"]})
+    check("what changes here goes there", [n["title"] for n in tree] == ["Theirs"]
+          and state["items"][account][0] == ["https", "made-up 2"] and state["drop"] == ["https://read.there/"],
+          f"{[n['title'] for n in tree]} {state['drop']}")
+
+    # Started again, as after a restart; then the keyring says no.
+    before = [(r.host, r.user) for r in store.rows]
+    s = app._sync
+    s.key, s.phrase, s.state, s.last = None, None, {}, None
+    s.wake()
+    yield ("until", lambda: s.last, 15)
+    check("it goes on after a restart", bool(s.last) and s.phrase == phrase and [n["title"] for n in marks.tree] == ["Theirs"]
+          and [(r.host, r.user) for r in store.rows] == before, f"{s.status} {before}")
+    given, store.secret = store.secret, lambda _r, then: then(None)
+    s.state["read"] = {}
+    s.soon(0)
+    yield ("wait", 1500)
+    store.secret = given
+    now = S.syncing.live(s.state["items"], "passwords")
+    check("a password the keyring won't give isn't deleted", now.get(account) == ["https", "made-up 2"], str(list(now)))
+
+    # The folder goes away, and comes back.
+    away = shared / "away"
+    folder.rename(away)
+    s.soon(0)
+    yield ("until", lambda: s.status, 10)
+    check("a folder that's gone is said, and nothing is lost", "isn't there" in s.status and len(marks.tree) == 1
+          and not folder.exists(), s.status)
+    away.rename(folder)
+    s.soon(0)
+    yield ("until", lambda: not s.status, 10)
+    check("and it goes on when it's back", not s.status and len(marks.tree) == 1, s.status)
+    yield ("until", lambda: not s.busy, 5)
+    mine = s.place["device"]
+    s.stop()
+    yield ("until", lambda: not list(folder.glob(f"{mine}*")), 10)
+    check("stopping leaves everything where it is", len(marks.tree) == 1 and store.rows and not kept.exists() and not S.BASE.exists()
+          and (folder / f"{other}.seek").exists() and not list(folder.glob(f"{mine}*")))
+    phrases = []
+    S.kept_phrase(store.tag, phrases.append)
+    yield ("until", lambda: phrases, 5)
+    check("and forgets the phrase", phrases == [None])
+    page.use(str(shared))
+    yield ("wait", 500)
+    shot(w, "52-sync-join")
+    page.entry.set_text("wrong " + phrase)
+    page.join()
+    yield ("until", lambda: "phrase" in page.said, 10)
+    check("a wrong phrase is turned away", "isn't this folder's" in page.said and not s.on, page.said)
+    page.entry.set_text(phrase.replace("-", " ").upper())
+    page.join()
+    yield ("until", lambda: s.last and s.on and not s.busy, 15)
+    check("the right one joins, and doubles nothing", s.on and [n["title"] for n in marks.tree] == ["Theirs"], page.said)
+    s.stop()
+    yield ("wait", 500)
+
+
 def passwords_phase(app):
     w = app.windows[0]
     w.field.close()
@@ -4107,7 +4240,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
 
 
 app = Test()

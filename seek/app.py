@@ -61,6 +61,15 @@ class SeekApp(Adw.Application):
         self._restoring = False
         self._had_main = False  # an ordinary window has opened: the session is ours to write
         self._web_settings = None
+        self._sync = None
+
+    @property
+    def sync(self):
+        """Made when it is on, or its page is opened: most never need it."""
+        if self._sync is None:
+            from .sync import Sync
+            self._sync = Sync(self)
+        return self._sync
 
     @property
     def web_settings(self):
@@ -141,6 +150,20 @@ class SeekApp(Adw.Application):
             if profile is not None:
                 profile.apply_cookies()
 
+    def setting_came(self, key):
+        """A setting changed elsewhere than on its page: what it does, now."""
+        if key == "theme":
+            self.apply_theme()
+        elif key in ("darken_pages", "darken_sites"):
+            self.dusk.refresh()
+        elif key == "block_third_party_cookies":
+            self.apply_cookies()
+        elif key == "smooth_scrolling" and self._web_settings is not None:
+            self._web_settings.set_enable_smooth_scrolling(self.settings[key])
+        elif key in ("sidebar_side", "address_bar"):
+            for w in self.windows:
+                w.set_column_side(self.settings[key]) if key == "sidebar_side" else w.show_bar(self.settings[key])
+
     def _tell_news(self):
         mains = self.main_windows()
         if mains and news.due(self.settings):
@@ -159,6 +182,8 @@ class SeekApp(Adw.Application):
             else:
                 w.field.open("new")
         GLib.timeout_add(1500, self._tell_news)
+        if (storage.DATA / "sync.json").exists():
+            GLib.timeout_add(3000, lambda: self.sync.wake() and False)
 
     def do_open(self, files, n, hint):
         for f in files:

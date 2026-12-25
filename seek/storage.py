@@ -166,6 +166,7 @@ class Settings:
             stored = {}
         self.values = {**DEFAULT_SETTINGS, **stored}
         self.first_run = not stored
+        self.watchers = []  # fn(key), after a change
         if stored != self.values:
             write_json(SETTINGS_FILE, self.values)
 
@@ -175,6 +176,8 @@ class Settings:
     def __setitem__(self, key, value):
         self.values[key] = value
         write_json(SETTINGS_FILE, self.values)
+        for fn in list(self.watchers):
+            fn(key)
 
     def search_url(self, words):
         from urllib.parse import quote_plus

@@ -101,6 +101,8 @@ phase dark 90 x11
 new_profile
 phase passwords 120 x11
 new_profile
+phase sync 120 x11
+new_profile
 phase spaces 90 x11
 new_profile
 phase groups 90 x11

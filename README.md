@@ -46,6 +46,11 @@ second copy of Chromium.
   - Old tabs can close themselves (off by default).
 - **Bookmarks, history and downloads** each have a page you can search.
   Settings, General brings them over from Brave, Chrome, Edge or Chromium.
+- **Passwords** are kept in the desktop's keyring and offered in sign-in forms.
+  A sign-up form is offered a new strong one.
+- **Sync** (Settings, General): bookmarks, history, settings and, if you turn it
+  on, passwords. It goes through a folder your computers share already (Google
+  Drive, Dropbox, Nextcloud, Syncthing), encrypted with a phrase only you have.
 - **Links.** Middle-click or `Ctrl+click` opens a link in a background tab;
   `Ctrl+Shift+click` opens it in front.
 - **Back and forward.** `Alt+←`/`Alt+→`, `Ctrl+[`/`Ctrl+]`, the mouse's side
@@ -55,6 +60,9 @@ second copy of Chromium.
   - While open pages hold more than 300 MB, tabs you left over 2 minutes ago
     sleep early. The page you were on before this one stays ready, and so does
     any that is still doing something. Settings changes the amount.
+  - Open many links at once and only the first few load, more when there is
+    room. The others load when you go to them.
+  - *Keep this site awake*, in the site card, leaves a site's tabs alone.
   - When you return, it comes back with its back/forward history, its scroll
     position and what the site kept for the visit (sessionStorage).
   - Tabs playing audio, sending something, in a call or with something typed in
@@ -180,6 +188,7 @@ this, so they never touch your real browser.
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
 | `seek/downloads.py` | What was downloaded and what is on its way |
+| `seek/syncing.py`, `seek/sync.py`, `seek/sync_page.py` | What wins between two computers, the encrypted files in the shared folder, and `seek://sync` |
 | `seek/pages.py` | Which `seek://` addresses there are, and the file each page is in |
 | `seek/history_page.py`, `seek/downloads_page.py`, `seek/settings_page.py` | `seek://history` and `seek://closed`, `seek://downloads`, `seek://settings` |
 | `seek/plate.py`, `seek/plate.css` | The parts those pages are built from |
@@ -245,5 +254,5 @@ exit cleanly.
 - Brave's scriptlet injections (the uBlock `##+js(...)` rules that fight
   YouTube's in-video ads, for example) can't be expressed as WebKit rules and
   aren't applied. Network and element blocking are.
-- No extensions or sync. Saved passwords aren't filled inside a frame from
+- No extensions. Tabs, pins and spaces don't sync. Saved passwords aren't filled inside a frame from
   another site.
