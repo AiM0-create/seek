@@ -54,6 +54,12 @@ class AddressBar(Gtk.WindowHandle):
         b.connect("clicked", clicked)
         return b
 
+    def take_controls(self, controls, end):
+        """The window's own buttons, at the end the desktop has them."""
+        if controls.get_parent() is not None:
+            controls.get_parent().remove(controls)
+        self.row.append(controls) if end else self.row.prepend(controls)
+
     def show(self, tab):
         """What the row says about the tab in front (None: there is none)."""
         if not self.get_visible():

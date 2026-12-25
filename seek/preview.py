@@ -75,10 +75,14 @@ class Preview(Gtk.Box):
             return
         self.tab = tab
         self._fill()
-        left = w.column.side == "left"
-        x = b.get_x() + b.get_width() + 8 if left else b.get_x() - WIDTH - 10
+        side, x, y = w.column.side, b.get_x(), b.get_y()
+        if w.column.across:
+            tall = self.measure(Gtk.Orientation.VERTICAL, -1)[1]
+            y = y + b.get_height() + 8 if side == "top" else y - tall - 10
+        else:
+            x = x + b.get_width() + 8 if side == "left" else x - WIDTH - 10
         self.set_margin_start(max(0, int(x)))
-        self.set_margin_top(max(0, int(b.get_y())))
+        self.set_margin_top(max(0, int(y)))
         self.set_visible(True)
         if tab.view is not None:
             pictures.take(tab, lambda: self.tab is tab and self._fill())

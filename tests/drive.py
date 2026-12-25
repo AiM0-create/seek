@@ -1608,6 +1608,126 @@ def layout_phase(app):
     yield from layout_and_motion(app)
 
 
+def strip_phase(app):
+    """The tabs on each side of the window: placed, folded, highlighted."""
+    from seek.groups import Group
+    w = app.windows[0]
+    w.field.close()
+    col = w.column
+    tabs = [w.open_tab(f"{BASE}/{'article' if i % 2 else 'page2'}.html?s{i}", select=(i == 0)) for i in range(6)]
+    yield ("until", lambda: all(loaded(t)() and t.title for t in tabs), 20)
+    pin = w.open_tab(f"{BASE}/article.html?pin", pinned=True, select=False)
+    yield ("until", loaded(pin), 10)
+    group = Group("Trip", 2)
+    w.put_in(tabs[2], group)
+    w.put_in(tabs[3], group)
+
+    def highlight_on(t):
+        h, r = bounds(col.highlight, w), bounds(col._slots[t].child, w)
+        return h and r and all(abs(a - b) <= 1.5 for a, b in zip(h, r)), f"highlight {h}, row {r}"
+
+    def settled():
+        return not any(animating(x, n) for x, n in (
+            (col.highlight, "margin-top"), (col.highlight, "margin-start"), (col, "offset"),
+            *((s, "room") for s in col._slots.values())))
+
+    names = {"left": "70-left", "right": "71-right", "top": "72-top", "bottom": "73-bottom"}
+    for side in ("top", "bottom", "right", "left"):
+        app.settings["sidebar_side"] = side
+        w.set_column_side(side)
+        w.select(tabs[3])
+        yield ("wait", 400)
+        yield ("until", settled, 6)
+        yield ("wait", 60)
+        c, card = bounds(col, w), bounds(w.card, w)
+        W, H = w.root.get_width(), w.root.get_height()
+        placed = {"left": c[0] == 0 and card[0] >= c[2], "right": abs(c[0] + c[2] - W) < 1 and card[0] + card[2] <= c[0],
+                  "top": c[1] == 0 and c[3] < 60 and card[1] >= c[3] and c[2] == W,
+                  "bottom": abs(c[1] + c[3] - H) < 1 and c[3] < 60 and card[1] + card[3] <= c[1]}[side]
+        on, said = highlight_on(tabs[3])
+        check(f"{side}: placed, the highlight on the tab", placed and on, f"column {c}, card {card}; {said}")
+        shot(w, names[side])
+        inside = w.bar if side == "bottom" else col
+        ctl = bounds(col.controls, w)
+        check(f"{side}: the window's buttons are there", col.controls.is_ancestor(inside) and col.controls.get_mapped()
+              and ctl[2] >= 50 and w.bar.get_visible() == (side == "bottom"), f"{ctl}")
+        w.select(tabs[5])
+        yield ("wait", 400)
+        yield ("until", settled, 6)
+        yield ("wait", 60)
+        on, said = highlight_on(tabs[5])
+        check(f"{side}: the highlight glides along", on, said)
+        w.move_active(-1)
+        yield ("wait", 400)
+        yield ("until", settled, 6)
+        yield ("wait", 60)
+        on, said = highlight_on(tabs[5])
+        check(f"{side}: a tab moved, the highlight with it", on, said)
+        w.open_site_card(tabs[5], col.anchor_for(tabs[5]))
+        yield ("wait", 400)
+        check(f"{side}: the site card opens from the tab", w.site_card_open())
+        w.close_site_card()
+        yield ("wait", 300)
+        col.fold_button.emit("clicked")
+        yield ("wait", 500)
+        check(f"{side}: collapsed, the page has the window", w.folded and bounds(w.card, w)[2] >= W - 20
+              and bounds(w.card, w)[3] >= H - 20, f"{bounds(w.card, w)}")
+        x, y = {"left": (1, 300), "right": (W - 1, 300), "top": (300, 1), "bottom": (300, H - 1)}[side]
+        w._edge.emit("motion", float(x), float(y))
+
+        def out():  # looked at as it goes: a real pointer over the window soon sends it back
+            w._grace.stop()
+            c = bounds(col, w)
+            return w.column_shown and {"left": c[0] == 0, "right": abs(c[0] + c[2] - W) < 1, "top": c[1] == 0,
+                                       "bottom": abs(c[1] + c[3] - H) < 1}[side]
+
+        yield ("until", out, 5, 20)
+        check(f"{side}: the edge brings it out", out(), f"{bounds(col, w)}")
+        if side == "top":
+            shot(w, "74-top-over")
+        w._over_column.emit("leave")
+        yield ("wait", 400)
+        yield ("until", settled, 6)
+        yield ("wait", 60)
+        check(f"{side}: and it goes again", not w.column_shown)
+        col.fold_button.emit("clicked")
+        yield ("wait", 500)
+        check(f"{side}: kept open again", not w.folded and col.get_parent() is w.box)
+
+    # -- many tabs in a strip: narrower, then scrolled, the one in front in sight
+    app.settings["sidebar_side"] = "top"
+    w.set_column_side("top")
+    more = [w.open_tab("", select=False, title=f"Tab {i}", lazy=True) for i in range(24)]
+    yield ("wait", 400)
+    yield ("until", settled, 6)
+    yield ("wait", 60)
+    w.select(more[-1])
+    yield ("wait", 400)
+    yield ("until", settled, 6)
+    yield ("wait", 60)
+    on, said = highlight_on(more[-1])
+    r = bounds(col._slots[more[-1]].child, w)
+    check("top: thirty tabs, the last one in sight", on and col.pitch == 84 and r[0] >= 0 and r[0] + r[2] <= w.root.get_width(),
+          f"pitch {col.pitch}, {said}")
+    shot(w, "75-top-many")
+    for t in more:
+        w.close_tab(t, really=True)
+    yield ("wait", 400)
+    yield ("until", settled, 6)
+    yield ("wait", 60)
+    check("top: room again as they close", col.pitch > 100, f"pitch {col.pitch}")
+    w.set_default_size(800, 600)
+    yield ("wait", 400)
+    yield ("until", settled, 6)
+    yield ("wait", 60)
+    narrow = col.pitch
+    on, said = highlight_on(w.active)
+    check("top: narrower with the window", on and narrow < 200, f"pitch {narrow}; {said}")
+    app.settings["sidebar_side"] = "left"
+    w.set_column_side("left")
+    w.close()
+
+
 def site_card(app):
     style = Adw.StyleManager.get_default()
     style.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
@@ -4242,7 +4362,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase}[PHASE](self))
 
 
 app = Test()

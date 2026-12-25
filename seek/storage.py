@@ -108,7 +108,7 @@ SEARCH_ENGINES = {
 DEFAULT_SETTINGS = {
     # A key from SEARCH_ENGINES, or any address with {} where the words go.
     "search_engine": "brave",
-    # "left" or "right"
+    # "left", "right", "top" or "bottom"
     "sidebar_side": "left",
     "sidebar_width": 232,
     # Minutes a background tab is left alone before it gives its page back.

@@ -662,7 +662,7 @@ def fits(name, value):
     if name == "theme":
         return value in ("system", "light", "dark")
     if name == "sidebar_side":
-        return value in ("left", "right")
+        return value in ("left", "right", "top", "bottom")
     if name == "passwords_never":
         return all(isinstance(h, str) for h in value)
     if name == "darken_sites":

@@ -271,14 +271,16 @@ class SiteCard(Gtk.Popover):
         click on the row."""
         w = self.window
         col = w.column
-        side = Gtk.PositionType.RIGHT if col.side == "left" else Gtk.PositionType.LEFT
+        P = Gtk.PositionType
+        away = {"left": P.RIGHT, "right": P.LEFT, "top": P.BOTTOM, "bottom": P.TOP}[col.side]
+        side = away
         if anchor is None:
             if tab is w.peek_panel.tab and w.peek_panel.is_open():
                 anchor, side = w.peek_panel.host, Gtk.PositionType.BOTTOM
             elif not w.folded or w.column_shown:
                 anchor = col.anchor_for(tab) or (col.site_button if col.site_button.get_visible() else None)
         if anchor is col.site_button:
-            side = Gtk.PositionType.TOP
+            side = away if col.across else Gtk.PositionType.TOP
         elif anchor is w.bar.site:
             side = Gtk.PositionType.BOTTOM
         rect = Gdk.Rectangle()

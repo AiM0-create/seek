@@ -1,4 +1,5 @@
-"""The tab column: window buttons, pins, the tabs, and the site at its foot.
+"""The tab column: window buttons, pins, the tabs, and the site at its foot;
+or the same in a strip along the top or the bottom.
 
 Laid out like Search's sidebar. One highlight widget glides between rows on
 the glide spring; rows make room on the same spring; a row gives a little
@@ -29,6 +30,11 @@ INSET = 10        # rows and highlight, from the column's sides
 PIN = 30          # a pinned tab's square
 MIN_W, MAX_W = 176, 440
 GRIP = 6          # the width handle
+TAB_W, TAB_MIN = 200, 84  # a tab's place in a strip, with room and at the least
+CROWDED = 120     # below this the tabs behind have no close button
+HEAD_W = 150      # a group's heading in a strip, at most
+NEW_W = 34        # the strip's new-tab button
+SIDES = ("left", "right", "top", "bottom")
 SWIPE = 50        # sideways, brings the next space
 SWIPE_SLACK = 8   # before a gesture is taken for one or the other
 SLIDE = 0.35      # how much of the column's width a space's row comes from
@@ -69,15 +75,18 @@ def _glide(widget, name, to, kind="glide", done=None):
 
 
 class _Slot(Gtk.Widget):
-    """One row's place in the list. Its height (`room`) is what moves when
-    rows make room; the row inside keeps its own height and is clipped."""
+    """One row's place in the list. Its height (`room`; in a strip, its
+    width) is what moves when rows make room; the row inside keeps its own
+    size and is clipped."""
 
     __gtype_name__ = "SeekColumnSlot"
 
     room = GObject.Property(type=float, default=float(PITCH), minimum=0.0, maximum=200.0)
 
-    def __init__(self, child=None, room=PITCH):
+    def __init__(self, child=None, room=PITCH, across=False):
         super().__init__()
+        self.across = across
+        self.full = PITCH  # the room it has once nothing moves
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.props.room = room
         self.child = None
@@ -97,7 +106,7 @@ class _Slot(Gtk.Widget):
         widget.child = None
 
     def do_measure(self, orientation, for_size):
-        if orientation == Gtk.Orientation.VERTICAL:
+        if (orientation == Gtk.Orientation.HORIZONTAL) == self.across:
             h = max(0, round(self.props.room))
             return h, h, -1, -1
         if self.child is None:
@@ -105,7 +114,10 @@ class _Slot(Gtk.Widget):
         return self.child.measure(orientation, -1)
 
     def do_size_allocate(self, width, height, baseline):
-        if self.child is not None:
+        if self.child is not None and self.across:
+            least = self.child.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+            self.child.allocate(max(round(self.full) - ROW_GAP, least), height, -1, None)
+        elif self.child is not None:
             h = self.child.measure(Gtk.Orientation.VERTICAL, width)[0]
             self.child.allocate(width, max(h, ROW_H), -1, None)
 
@@ -121,6 +133,11 @@ class Sheet(ScaleBin):
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.connect("notify::shift", lambda *_: self.queue_allocate())
 
+    def do_measure(self, orientation, for_size):
+        least, usual, *_ = ScaleBin.do_measure(self, orientation, for_size)
+        # A strip never asks for a wider window than there is: its tabs scroll.
+        return (min(least, TAB_MIN) if orientation == Gtk.Orientation.HORIZONTAL else least), usual, -1, -1
+
     def do_size_allocate(self, width, height, baseline):
         child = self.get_child()
         if child is not None:
@@ -134,7 +151,8 @@ class Column(Gtk.Box):
     # How far the column sits out past its outer edge (0 or negative). The
     # window animates it, and places a folded column by it, to slide the
     # column in and out over the page. (A negative margin would do the same
-    # but makes GTK warn on every measure.)
+    # but makes GTK warn on every measure.) At the top or the bottom the
+    # column is a strip, its tabs side by side (`across`).
     offset = GObject.Property(type=float, default=0.0, minimum=-4000.0, maximum=0.0)
 
     __gsignals__ = {
@@ -148,6 +166,8 @@ class Column(Gtk.Box):
         # A click on the tab you're on: its site card, from the row.
         "tab-card": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "new-tab": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # The button that folds the column away, or keeps it out again.
+        "fold": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # Dropped outside every window.
         "tab-out": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # The pointer is on this tab's pin (None: it left).
@@ -179,19 +199,32 @@ class Column(Gtk.Box):
         self._playing = []
         self.width = clamp_width(settings["sidebar_width"])
 
+        self.across = False
+        self.pitch = TAB_W  # a tab's place in a strip: narrower as there are more
+
         root = Gtk.Overlay()
         root.set_vexpand(True)
         self.append(root)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.body = body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         root.set_child(body)
+        # Says how long a strip is, as it's laid out: the tabs share that.
+        self._rule = Gtk.DrawingArea(can_target=False, visible=False)
+        self._rule.connect("resize", lambda *_: GLib.idle_add(lambda: self._fit() and False))
+        root.add_overlay(self._rule)
 
         # -- top: window buttons and pins; the empty area drags the window
-        handle = Gtk.WindowHandle()
-        top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.handle = handle = Gtk.WindowHandle()
+        self.top = top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         top.add_css_class("column-top")
-        self.controls = Gtk.WindowControls(side=Gtk.PackType.START)
-        self.controls.set_halign(Gtk.Align.START)
-        top.append(self.controls)
+        self.buttons = Gtk.Box()
+        self.controls = Gtk.WindowControls(side=Gtk.PackType.START, valign=Gtk.Align.CENTER)
+        self.fold_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.fold_button.add_css_class("fold")
+        self.fold_button.connect("clicked", lambda _b: self.emit("fold"))
+        self._between = Gtk.Box(hexpand=True)
+        for w in (self.controls, self._between, self.fold_button):
+            self.buttons.append(w)
+        top.append(self.buttons)
         self.pins = Gtk.FlowBox()
         self.pins.add_css_class("pins")
         self.pins.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -211,7 +244,7 @@ class Column(Gtk.Box):
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_vexpand(True)
         lists = Gtk.Overlay()
-        track = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.track = track = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         track.set_can_target(False)
         self.highlight = Gtk.Box()
         self.highlight.add_css_class("highlight")
@@ -236,8 +269,16 @@ class Column(Gtk.Box):
         self.sheet = Sheet(self.scroller)
         self.sheet.set_vexpand(True)
         body.append(self.sheet)
+        turn = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        turn.connect("scroll", self._on_strip_wheel)
+        self.sheet.add_controller(turn)
         self._new_slot = _Slot(self._make_new_row())
+        self._new_slot.label = self._new_slot.child.get_child().get_last_child()
         self.rows.append(self._new_slot)
+        # In a strip, what is left beside the tabs: it moves the window.
+        self._rest = Gtk.WindowHandle(hexpand=True, visible=False, child=Gtk.Box())
+        self._rest.set_size_request(24, -1)
+        body.append(self._rest)
 
         # -- what plays out of sight
         self.players = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
@@ -262,7 +303,7 @@ class Column(Gtk.Box):
         self._swiped = None
 
         # -- foot: the site, then the menu
-        foot = Gtk.Box(spacing=2)
+        self.foot = foot = Gtk.Box(spacing=2)
         foot.add_css_class("column-foot")
         self.site_button = Gtk.Button()
         self.site_button.add_css_class("flat")
@@ -330,32 +371,152 @@ class Column(Gtk.Box):
     # -- side and width -----------------------------------------------------
 
     def set_side(self, side):
-        self.side = "right" if side == "right" else "left"
-        for c in ("left", "right"):
+        self.side = side if side in SIDES else "left"
+        for c in SIDES:
             self.remove_css_class(c)
         self.add_css_class(self.side)
-        self._grip.set_halign(Gtk.Align.END if self.side == "left" else Gtk.Align.START)
-        self.controls.set_halign(Gtk.Align.START if self.side == "left" else Gtk.Align.END)
+        self._turn(self.side in ("top", "bottom"))
+        self._grip.set_halign(Gtk.Align.START if self.side == "right" else Gtk.Align.END)
+        self.show_folded(False)
         self._layout_controls()
 
+    def _turn(self, across):
+        """The tabs under each other, or side by side in a strip."""
+        O, A = Gtk.Orientation, Gtk.Align
+        self.across = across
+        way = O.HORIZONTAL if across else O.VERTICAL
+        for box in (self.body, self.top, self.track, self.rows, self.players):
+            box.set_orientation(way)
+        (self.add_css_class if across else self.remove_css_class)("strip")
+        self._grip.set_visible(not across)
+        self._rule.set_visible(across)
+        self._rest.set_visible(across)
+        self._between.set_visible(not across)
+        for w in (self.sheet, self.foot):  # not what their insides ask for
+            w.set_hexpand(not across)
+        self.set_vexpand(not across)
+        self.foot.set_valign(A.CENTER if across else A.FILL)
+        self.pins.set_valign(A.CENTER if across else A.FILL)
+        self._host.set_max_width_chars(20 if across else -1)
+        self.scroller.set_policy(*((Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER) if across
+                                   else (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)))
+        self.scroller.set_propagate_natural_width(across)
+        motion.cancel(self.highlight, "margin-top")
+        motion.cancel(self.highlight, "margin-start")
+        self.highlight.set_valign(A.CENTER if across else A.START)
+        self.highlight.set_halign(A.START if across else A.FILL)
+        self.highlight.set_margin_top(0 if across else TOP)
+        self.highlight.set_margin_start(0 if across else INSET)
+        self.highlight.set_margin_end(0 if across else INSET)
+        self.highlight.set_size_request(self.pitch - ROW_GAP if across else -1, ROW_H)
+        self.rows.set_valign(A.CENTER if across else A.START)
+        self.rows.set_halign(A.START if across else A.FILL)
+        self.rows.set_margin_top(0 if across else TOP)
+        self.rows.set_margin_bottom(0 if across else 8)
+        for set_margin in (self.rows.set_margin_start, self.rows.set_margin_end):
+            set_margin(0 if across else INSET)
+        self._highlight_to = None
+        self._new_slot.across = across
+        self._new_slot.full = NEW_W if across else PITCH
+        self._new_slot.props.room = self._new_slot.full
+        self._new_slot.label.set_visible(not across)
+        self.set_width(self.width)
+        playing, self._playing = [t for t, *_ in self._playing], []
+        self.set_players(playing)
+        self.set_tabs(self._tabs, self._active)
+
+    @property
+    def extent(self):
+        """How far it reaches in from its edge."""
+        if self.across:
+            return self.measure(Gtk.Orientation.VERTICAL, -1)[1]
+        return max(self.width, self.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
+
+    def show_folded(self, folded):
+        self.fold_button.set_icon_name(f"sidebar-show{'-right' if self.side == 'right' else ''}-symbolic")
+        what = "the tabs" if self.across else "the tab column"
+        self.fold_button.set_tooltip_text(f"Keep {what} open (Ctrl+S)" if folded else f"Collapse {what} (Ctrl+S)")
+
     def _layout_controls(self):
-        """The window's own buttons, all on the column's outer corner."""
+        """The window's own buttons, on the column's outer corner; in a strip,
+        at the end where the desktop has them. At the bottom they are in the
+        row above the page (bar.py)."""
         layout = Gtk.Settings.get_default().props.gtk_decoration_layout or ":close"
-        have = {b for part in layout.split(":") for b in part.split(",")}
-        if self.side == "left":
-            self.controls.set_side(Gtk.PackType.START)
-            self.controls.set_decoration_layout(
-                ",".join(b for b in _ORDER_START if b in have) + ":")
-        else:
-            self.controls.set_side(Gtk.PackType.END)
-            self.controls.set_decoration_layout(
-                ":" + ",".join(b for b in _ORDER_END if b in have))
+        first, _, last = layout.partition(":")
+        have = {b for part in (first, last) for b in part.split(",")}
+        end = self.side == "right" or self.across and "close" not in first.split(",")
+        order = ",".join(b for b in (_ORDER_END if end else _ORDER_START) if b in have)
+        self.controls.set_side(Gtk.PackType.END if end else Gtk.PackType.START)
+        self.controls.set_decoration_layout(f":{order}" if end else f"{order}:")
+        self.controls_end = end
+        if self.side == "bottom":
+            return
+        home = self.body if self.across and end else self.buttons
+        if self.controls.get_parent() is not home:
+            if self.controls.get_parent() is not None:
+                self.controls.get_parent().remove(self.controls)
+            home.append(self.controls)
+        if home is self.buttons:
+            for w in (self.fold_button, self._between, self.controls) if end else (
+                    self.controls, self._between, self.fold_button):
+                self.buttons.reorder_child_after(w, self.buttons.get_last_child())
+
+    # -- in a strip -----------------------------------------------------------
+
+    def _room(self, item):
+        """The place a row has in the list, along it."""
+        if not self.across:
+            return PITCH
+        if isinstance(item, groups.Group):
+            slot = self._slots.get(item)
+            return min(HEAD_W, slot.child.measure(Gtk.Orientation.HORIZONTAL, -1)[1] + ROW_GAP) if slot else HEAD_W
+        return self.pitch
+
+    def _fit(self):
+        """Share the strip among the tabs, now that it's this long."""
+        long = self._rule.get_width()
+        if not self.across or long <= 0:
+            return
+        heads = [x for x in self._shown if isinstance(x, groups.Group)]
+        used = NEW_W + sum(self._room(g) for g in heads)
+        child = self.body.get_first_child()
+        while child is not None:
+            if child is not self.sheet and child.get_visible():
+                used += child.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+            child = child.get_next_sibling()
+        tabs = len(self._shown) - len(heads)
+        pitch = max(TAB_MIN, min(TAB_W, (long - used) // tabs)) if tabs else TAB_W
+        changed, self.pitch = pitch != self.pitch, pitch
+        for item, slot in self._slots.items():
+            room = self._room(item)
+            if slot.full != room:
+                slot.full = room
+                motion.cancel(slot, "room")
+                slot.props.room = room
+                slot.queue_resize()
+        if changed:
+            self.highlight.set_size_request(pitch - ROW_GAP, ROW_H)
+        if self._active in self._shown:
+            self._place(self._active, glide=False)
+
+    def _on_strip_wheel(self, _ctrl, _dx, dy):
+        if not self.across:
+            return False
+        adj = self.scroller.get_hadjustment()
+        adj.set_value(adj.get_value() + dy * self.pitch / 2)
+        return True
 
     def set_width(self, w):
         self.width = clamp_width(w)
-        self.set_size_request(self.width, -1)
-        # A FlowBox asks for room for a full line; keep that line inside the column.
-        self.pins.set_max_children_per_line(max(1, (self.width - 2 * INSET + 6) // (PIN + 6)))
+        self.set_size_request(-1 if self.across else self.width, -1)
+        self._line_pins()
+
+    def _line_pins(self):
+        """A FlowBox asks for room for a full line; keep that line inside the
+        column. A strip has them all in one."""
+        n = max(1, len(self._pins)) if self.across else max(1, (self.width - 2 * INSET + 6) // (PIN + 6))
+        self.pins.set_min_children_per_line(n if self.across else 1)
+        self.pins.set_max_children_per_line(n)
 
     def _grip_x(self, x, y):
         root = self.get_root()
@@ -443,8 +604,13 @@ class Column(Gtk.Box):
                 self._update_heading(tab)
             else:
                 (slot.row.add_css_class if tab.group is not None else slot.row.remove_css_class)("in-group")
+                for i in range(groups.COLOURS):
+                    of = tab.group is not None and tab.group.colour == i
+                    (slot.row.add_css_class if of else slot.row.remove_css_class)(f"colour-{i}")
         # The highlight moves from where it is, on the same spring as the rows.
         self._place(active, glide=animate, was_row=was_row)
+        if self.across:
+            self._fit()
 
     def _rebuild(self, shown):
         self._slots = {}
@@ -469,7 +635,7 @@ class Column(Gtk.Box):
             for tab in old[i1:i2] if tag in ("delete", "replace") else ():
                 slot = self._slots.pop(tab, None) if tab not in survivors else None
                 if slot is None:
-                    slot = _Slot(None)   # the place a moved row leaves behind
+                    slot = _Slot(None, self._room(tab), self.across)   # the place a moved row leaves behind
                     self.rows.append(slot)
                 slot.set_can_target(False)
                 order.append(slot)
@@ -485,7 +651,7 @@ class Column(Gtk.Box):
                     slot = self._make_slot(tab, room=0)
                     self.rows.append(slot)
                 order.append(slot)
-                _glide(slot, "room", PITCH)
+                _glide(slot, "room", self._room(tab))
                 self.update(tab)
         prev = None
         for slot in order:
@@ -513,29 +679,34 @@ class Column(Gtk.Box):
         for t, slot in self._slots.items():
             row = slot.row
             (row.add_css_class if t is tab else row.remove_css_class)("selected")
+            if not isinstance(t, groups.Group):
+                # In a crowded strip the title has the room; a middle click closes too.
+                row.close.set_visible(t is tab or not self.across or self.pitch >= CROWDED)
         if tab is None or tab not in self._shown:
             if glide and not motion.reduced():
                 motion.animate(self.highlight, motion.prop(self.highlight, "opacity"), 0.0, "quick")
             else:
                 self.highlight.set_opacity(0)
             return
-        y = TOP + self._shown.index(tab) * PITCH
+        y = (0 if self.across else TOP) + sum(self._slots[x].full for x in self._shown[:self._shown.index(tab)])
+        along = "margin-start" if self.across else "margin-top"
         self._scroll_to(y)
         visible = self.highlight.get_opacity() > 0.01 and was_row
         to, self._highlight_to = self._highlight_to, y
         if glide and visible:
             if to != y:  # already on its way there: keep its speed
-                _glide(self.highlight, "margin-top", y)
+                _glide(self.highlight, along, y)
         else:
-            motion.cancel(self.highlight, "margin-top")
-            self.highlight.set_margin_top(y)
+            motion.cancel(self.highlight, along)
+            self.highlight.set_property(along, y)
             if glide and not motion.reduced():
                 motion.animate(self.highlight, motion.prop(self.highlight, "opacity"), 1.0, "quick")
             else:
                 self.highlight.set_opacity(1)
 
     def _scroll_to(self, y):
-        adj = self.scroller.get_vadjustment()
+        adj = self.scroller.get_hadjustment() if self.across else self.scroller.get_vadjustment()
+        top, room = (0, self.pitch) if self.across else (TOP, PITCH)
         page = adj.get_page_size()
         if page <= 0:
             # Not laid out yet: scroll once it is.
@@ -544,10 +715,10 @@ class Column(Gtk.Box):
             self._pending_scroll = y
             return
         value = adj.get_value()
-        if y - TOP < value:
-            adj.set_value(max(0, y - TOP))
-        elif y + PITCH > value + page:
-            adj.set_value(y + PITCH - page)
+        if y - top < value:
+            adj.set_value(max(0, y - top))
+        elif y + room > value + page:
+            adj.set_value(y + room - page)
 
     def _scroll_later(self, adj):
         if adj.get_page_size() <= 0:
@@ -630,7 +801,16 @@ class Column(Gtk.Box):
             child.set_focusable(False)
             self._pins[tab] = b
             self.update(tab)
+        self._line_pins()
         self.pins.set_visible(bool(pinned))
+
+    def _new(self, item, bin_, row, room):
+        slot = _Slot(bin_, across=self.across)
+        slot.row = row
+        self._slots[item] = slot
+        slot.full = self._room(item)
+        slot.props.room = slot.full if room is None else room
+        return slot
 
     def _make_heading(self, group, room):
         row = Gtk.Box(spacing=8)
@@ -671,10 +851,7 @@ class Column(Gtk.Box):
         src.connect("drag-begin", lambda s, _d: s.set_icon(Gtk.WidgetPaintable.new(s.get_widget()), 20, 14))
         bin_.add_controller(src)
         bin_.add_controller(self._drop_target(group))
-        slot = _Slot(bin_, room=room)
-        slot.row = row
-        self._slots[group] = slot
-        return slot
+        return self._new(group, bin_, row, room)
 
     def _update_heading(self, group):
         slot = self._slots.get(group)
@@ -692,7 +869,7 @@ class Column(Gtk.Box):
         for i in range(groups.COLOURS):
             (row.add_css_class if i == group.colour else row.remove_css_class)(f"colour-{i}")
 
-    def _make_slot(self, tab, room=PITCH):
+    def _make_slot(self, tab, room=None):
         if isinstance(tab, groups.Group):
             return self._make_heading(tab, room)
         row = Gtk.Box(spacing=8)
@@ -716,6 +893,7 @@ class Column(Gtk.Box):
         row.append(row.title)
         row.append(row.audio)
         row.append(close)
+        row.close = close
 
         bin_ = ScaleBin(row)
         self._add_clicks(bin_, tab, primary=True)
@@ -728,10 +906,7 @@ class Column(Gtk.Box):
         bin_.add_controller(src)
         bin_.add_controller(self._drop_target(tab))
 
-        slot = _Slot(bin_, room=room)
-        slot.row = row
-        self._slots[tab] = slot
-        return slot
+        return self._new(tab, bin_, row, room)
 
     def _make_new_row(self):
         row = Gtk.Box(spacing=8)
@@ -847,6 +1022,7 @@ class Column(Gtk.Box):
             box.append(icon)
             title = Gtk.Label(label=tab.display_title, xalign=0, hexpand=True)
             title.set_ellipsize(Pango.EllipsizeMode.END)
+            title.set_max_width_chars(14 if self.across else -1)
             box.append(title)
             go.set_child(box)
             go.connect("clicked", lambda _b, t=tab: self.emit("tab-activated", t))
@@ -914,7 +1090,7 @@ class Column(Gtk.Box):
 
     def _on_swipe(self, ctrl, dx, dy):
         go = self._swiped
-        if go is None or not self.spaces or ctrl.get_unit() != Gdk.ScrollUnit.SURFACE:
+        if go is None or self.across or not self.spaces or ctrl.get_unit() != Gdk.ScrollUnit.SURFACE:
             return False
         if go[2] is None:
             go[0] += dx
@@ -1005,7 +1181,7 @@ class Column(Gtk.Box):
             first.append_submenu("Move to Space", to)
         last = Gio.Menu()
         if not tab.pinned:
-            last.append("Close Tabs Below", "column.act::close-below")
+            last.append("Close Tabs After" if self.across else "Close Tabs Below", "column.act::close-below")
         last.append("Close", "column.act::close")
         menu.append_section(None, last)
         return menu

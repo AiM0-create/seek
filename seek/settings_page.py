@@ -206,8 +206,10 @@ SECTIONS = [
             Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
                 "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
                 "dark mode night dusk black websites"),
-            Row("Tabs on the", "The side of the window the tab column is on", choice(
-                plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right")], _set_side), "sidebar column position"),
+            Row("Tabs on the", "In a column at a side, or in a row. Ctrl+S collapses them; push the pointer to that edge "
+                "to see them", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
+                                                                        ("bottom", "Bottom")], _set_side),
+                "sidebar column position strip horizontal fold hide collapse"),
             Row("Address bar above the page", "Back, forward, reload and the address in a row. Off, Ctrl+L brings the "
                 "address when you need it", toggle("address_bar", _show_bar), "toolbar url navigation buttons top"),
         ]),

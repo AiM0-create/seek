@@ -14,7 +14,7 @@ SHORTCUTS = (
             ("Find an open tab", "Ctrl K"), ("Back to the last used tab, or hold for all", "Ctrl Tab"),
             ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"), ("Open a page beside this one", "Ctrl Alt N"),
             ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"), ("Move tab", "Ctrl Shift PgUp / PgDn"),
-            ("Pin or unpin", "Ctrl D"), ("Put in a new group", "Ctrl Alt G"), ("Fold the tab column", "Ctrl S")]),
+            ("Pin or unpin", "Ctrl D"), ("Put in a new group", "Ctrl Alt G"), ("Collapse or show the tabs", "Ctrl S")]),
         ("Links", [
             ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
             ("Open in front", "Ctrl Shift click"), ("Open beside this page", "Alt click"), ("From the address field", "Alt Enter / Ctrl Enter")]),

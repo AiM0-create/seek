@@ -165,6 +165,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         heard("tab-to-group", lambda _c, t, g: self.put_in(t, g))
         heard("group-moved", lambda _c, g, t: self.move_group(g, t))
         heard("group-action", lambda _c, g, a: self._group_action(g, a))
+        heard("fold", lambda _c: self.fold(not self.folded))
         heard("space", lambda _c, s: self.go_space(s))
         heard("space-step", lambda _c, step: self.step_space(step))
         heard("space-menu", lambda _c, s, b: self._space_menu(s, b))
@@ -266,8 +267,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.root.add_controller(stay)
 
     def show_bar(self, on):
-        """The row above the page, or not (Settings, Appearance)."""
-        self.bar.set_visible(bool(on))
+        """The row above the page, or not (Settings, Appearance). With the
+        tabs at the bottom it is there for the window's own buttons."""
+        self.bar.set_visible(bool(on) or self.column.side == "bottom")
         self.bar.show(self.active)
 
     def _set_card_gap(self, gap):
@@ -283,15 +285,23 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _place_column(self):
         """Put the column in the box, on its side of the card."""
         col = self.column
+        self.box.set_orientation(Gtk.Orientation.VERTICAL if col.across else Gtk.Orientation.HORIZONTAL)
         col.remove_css_class("over")
         if col.get_parent() is None:
             self.box.append(col)
         if self.card.get_parent() is None:
             self.box.append(self.card)
-        self.box.reorder_child_after(col, None if col.side == "left" else self.card)
+        self.box.reorder_child_after(col, None if col.side in ("left", "top") else self.card)
+        if col.side == "bottom":
+            self.bar.take_controls(col.controls, col.controls_end)
 
     def set_column_side(self, side):
         self.column.set_side(side)
+        self.column.show_folded(self.folded)
+        if self.column.side == "bottom":
+            self.bar.take_controls(self.column.controls, self.column.controls_end)
+        if not self.card.has_css_class("bare"):
+            self.show_bar(self.app.settings["address_bar"])
         if self.folded:
             self.root.queue_allocate()
         else:
@@ -302,12 +312,16 @@ class BrowserWindow(Adw.ApplicationWindow):
         if child is not self.column:
             return False
         col = self.column
-        width = max(col.width, col.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
-        off = int(round(col.props.offset))
-        rect.x = off if col.side == "left" else root.get_width() - width - off
-        rect.y = 0
-        rect.width = width
-        rect.height = root.get_height()
+        extent, off = col.extent, int(round(col.props.offset))
+        far = col.side in ("right", "bottom")
+        rect.x = rect.y = 0
+        rect.width, rect.height = root.get_width(), root.get_height()
+        if col.across:
+            rect.y = rect.height - extent - off if far else off
+            rect.height = extent
+        else:
+            rect.x = rect.width - extent - off if far else off
+            rect.width = extent
         return True
 
     def fold(self, folded):
@@ -318,13 +332,14 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         self.folded = folded
         col = self.column
+        col.show_folded(folded)
         self._grace.stop()
         motion.cancel(col, "offset")
         self.column_shown = False
         if folded:
             self.box.remove(col)
             col.add_css_class("over")
-            col.props.offset = -col.width
+            col.props.offset = -col.extent
             self.root.add_overlay(col)
             self._set_card_gap(GAP)
         else:
@@ -335,7 +350,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _slide(self, out):
         self.column_shown = out
-        to = 0 if out else -self.column.width
+        to = 0 if out else -self.column.extent
         anim = motion.animate(self.column, motion.prop(self.column, "offset"), to, "out" if out else "in")
         if isinstance(anim, Adw.SpringAnimation):
             anim.set_clamp(True)  # past the edge would only open a gap there
@@ -343,17 +358,17 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _on_root_motion(self, ctrl, x, y):
         if not self.folded or not self._own_event(ctrl):
             return
-        width = self.root.get_width()
-        left = self.column.side == "left"
+        # How far the pointer is from the edge the column is at.
+        side = self.column.side
+        far = {"left": x, "right": self.root.get_width() - x, "top": y, "bottom": self.root.get_height() - y}[side]
         if not self.column_shown:
             if self.is_fullscreen():
                 return
-            if (x <= HOT_EDGE) if left else (x >= width - HOT_EDGE):
+            if far <= HOT_EDGE:
                 self._grace.stop()
                 self._slide(True)
             return
-        inside = x < self.column.width if left else x > width - self.column.width
-        if inside:
+        if far < self.column.extent:
             self._grace.stop()
         else:
             self._start_grace()
@@ -1185,7 +1200,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         menu.item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
         if self.space is not None:
             menu.item("New Space…", self.new_space)
-        menu.item("Fold Tabs" if not self.folded else "Unfold Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
+        menu.item("Collapse Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
         menu.line()
         menu.item("History", lambda: self.open_page("history"), "Ctrl+H")
         menu.item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
