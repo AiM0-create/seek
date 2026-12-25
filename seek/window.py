@@ -14,11 +14,12 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import covers, groups, keys, motion, pages, pictures, shortcuts, weigh  # noqa: E402
+from . import covers, dots, groups, keys, motion, pages, pictures, shortcuts, weigh  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
+from .ease import Lens  # noqa: E402
 from .field import Field  # noqa: E402
 from .findbar import FindBar  # noqa: E402
 from .menu import Menu  # noqa: E402
@@ -34,7 +35,9 @@ from .window_rows import Rows  # noqa: E402
 from .web import bare  # noqa: E402
 
 GAP = 8           # around the card
-HOT_EDGE = 4      # the strip that brings a folded column out
+HOT_EDGE = 4      # the strip that brings a folded column out at once
+NEAR_EDGE = 14    # a little further in from a side, and it comes once the pointer stays;
+NEAR_MS = 110     # at the top or bottom, anywhere the tabs will be: short of a dock on that edge
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
@@ -87,8 +90,10 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.closing = False  # set once close-request is under way
         self.closed = []  # (record, index, space, group) for Ctrl+Shift+T
         self.folded = False
+        self._came_from_afar = False  # the pointer has been away from the tabs' edge since they were collapsed
         self.column_shown = False  # a folded column, slid out over the page
-        self._grace, self._picture_timer, self._toast_timer, self._link_timer = self._timers = [Timer() for _ in range(4)]
+        self._grace, self._picture_timer, self._toast_timer, self._link_timer, self._near = \
+            self._timers = [Timer() for _ in range(5)]
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
         self.marks_bar = None  # as is this
@@ -124,7 +129,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
 
     def _build(self):
         # root: an overlay over everything, where a folded column slides out.
-        self.root = Gtk.Overlay()
+        self.root = Lens()
         self.box = Gtk.Box()
         self.root.set_child(self.box)
         self.root.connect("get-child-position", self._column_position)
@@ -147,7 +152,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         edge = Gtk.EventControllerMotion()
         edge.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         edge.connect("motion", self._on_root_motion)
-        edge.connect("leave", lambda *_: self._start_grace())
+        edge.connect("leave", lambda *_: (self._near.stop(), self._start_grace()))
         self.root.add_controller(edge)
         self._edge = edge
         over = Gtk.EventControllerMotion()
@@ -155,6 +160,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         over.connect("leave", lambda *_: self._start_grace())
         self.column.add_controller(over)
         self._over_column = over
+        dots.watch(self.column.controls, self.root)
 
     def _build_column(self):
         self.column = Column(self.app.settings)
@@ -335,6 +341,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if folded == self.folded:
             return
         self.folded = folded
+        self._came_from_afar = False  # collapsed from a button there: not out again at once
+        self._near.stop()
         col = self.column
         col.show_folded(folded)
         self._grace.stop()
@@ -369,13 +377,23 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             if self.is_fullscreen():
                 return
             if far <= HOT_EDGE:
-                self._grace.stop()
-                self._slide(True)
+                self._come_out()
+            elif far > (self.column.extent if self.column.across else NEAR_EDGE):
+                self._near.stop()
+                self._came_from_afar = True
+            elif self._came_from_afar and not self._near.running:
+                self._near.start(NEAR_MS, self._come_out)
             return
         if far < self.column.extent:
             self._grace.stop()
         else:
             self._start_grace()
+
+    def _come_out(self):
+        self._near.stop()
+        self._grace.stop()
+        if self.folded and not self.column_shown:
+            self._slide(True)
 
     def _start_grace(self):
         if self.folded and self.column_shown and not self._grace.running:

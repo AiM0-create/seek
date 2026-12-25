@@ -37,7 +37,15 @@ button.fold image { -gtk-icon-size: 14px; }
 button.fold:hover { background: @hairline; opacity: 1; }
 /* The window's buttons: three small dots, their signs shown as the pointer comes. */
 .seek-window windowcontrols { margin: 0 0 0 1px; }
-.seek-window windowcontrols > button { min-width: 0; min-height: 0; padding: 4px; margin: 0; background: none; box-shadow: none; }
+.seek-window windowcontrols > button { min-width: 0; min-height: 0; padding: 4px; margin: 0; background: none; box-shadow: none;
+  transition: transform 110ms ease-out; }
+/* They grow as the pointer comes near (dots.py). */
+.seek-window windowcontrols > button.near-1 { transform: scale(1.11); }
+.seek-window windowcontrols > button.near-2 { transform: scale(1.22); }
+.seek-window windowcontrols > button.near-3 { transform: scale(1.32); }
+.seek-window windowcontrols > button.near-4 { transform: scale(1.43); }
+.seek-window windowcontrols > button.near-5 { transform: scale(1.54); }
+.seek-window windowcontrols > button.near-6 { transform: scale(1.65); }
 .seek-window windowcontrols > button > image { min-width: 12px; min-height: 12px; padding: 0; border-radius: 99px;
   -gtk-icon-size: 8px; background: @faint; color: transparent; box-shadow: none; transition: filter 140ms ease-out; }
 .seek-window windowcontrols > button.close > image { background: #ee6a5f; }

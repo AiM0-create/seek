@@ -248,7 +248,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Gio, Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E402
+from gi.repository import Gio, Adw, Gdk, GLib, Graphene, Gsk, Gtk, WebKit  # noqa: E402
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
@@ -287,6 +287,12 @@ def render(widget):
     node = snap.to_node()
     if node is None:
         return None
+    if os.environ.get("GDK_BACKEND") == "broadway":  # its own renderer makes no pictures
+        cairo = Gsk.CairoRenderer()
+        cairo.realize(None)
+        texture = cairo.render_texture(node, None)
+        cairo.unrealize()
+        return texture
     return widget.get_root().get_renderer().render_texture(node, None)
 
 
@@ -307,6 +313,8 @@ def shot(win, name):
             return path
     except Exception as e:  # noqa: BLE001
         info(f"GSK screenshot of {name} failed: {e}; using import")
+    if os.environ.get("GDK_BACKEND") == "broadway":  # nothing to copy it from
+        return path
     info(f"{name}: no GSK rendering; copied from X with import")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)  # GdkX11 is deprecated in 4.18+
@@ -1842,6 +1850,19 @@ def strip_phase(app):
         yield ("wait", 500)
         check(f"{side}: collapsed, the page has the window", w.folded and bounds(w.card, w)[2] >= W - 20
               and bounds(w.card, w)[3] >= H - 20, f"{bounds(w.card, w)}")
+        near = 20 if col.across else 10
+        at = {"left": (near, 300), "right": (W - near, 300), "top": (300, near), "bottom": (300, H - near)}[side]
+        w._edge.emit("motion", float(at[0]), float(at[1]))
+        yield ("wait", 250)
+        check(f"{side}: collapsed from there, it stays away", not w.column_shown)
+        w._edge.emit("motion", W / 2, H / 2)
+        w._edge.emit("motion", float(at[0]), float(at[1]))
+        check(f"{side}: near the edge, not at once", not w.column_shown)
+        yield ("wait", 170)
+        check(f"{side}: but once the pointer stays", w.column_shown)
+        w._grace.stop()
+        w._slide(False)
+        yield ("wait", 500)
         x, y = {"left": (1, 300), "right": (W - 1, 300), "top": (300, 1), "bottom": (300, H - 1)}[side]
         w._edge.emit("motion", float(x), float(y))
 
@@ -5145,6 +5166,7 @@ class Test(A.SeekApp):
 
 
 app = Test()
+app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)  # beside a Seek that is open
 app.run([sys.argv[0]])
 if os.environ.get("SEEK_TEST_ABORT") == PHASE:
     os.abort()  # test-only: proves tests/run.sh fails a phase that crashes after its summary

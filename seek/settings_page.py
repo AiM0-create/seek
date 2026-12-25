@@ -6,9 +6,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from . import __version__, folders, folders_card, memory, motion, news, plate, storage  # noqa: E402
+from . import __version__, ease, folders, folders_card, memory, motion, news, plate, storage  # noqa: E402
 from .names import display  # noqa: E402
 from .settings_index import matches, text_of  # noqa: E402
 
@@ -18,6 +18,7 @@ RECENT = [0, 200, 300, 500, 1000, 2000, 4000]
 SHARE = [0, 10, 15, 25, 50]
 REFRESH = [1, 2, 4, 7, 14]
 CLOSE = [0, 12, 24, 168, 720]
+SMALLEST = [0, 10, 12, 14, 16, 18, 20, 24]  # px
 DESKTOP_ID = "seek.desktop"  # install.sh
 
 
@@ -62,10 +63,12 @@ def choice(kind, key, options, then=None):
     return control
 
 
-def stepper(key, values, text):
+def stepper(key, values, text, then=None):
     def control(page):
         def changed(value):
             page.settings[key] = value
+            if then:
+                then(page, value)
             page.refresh()
 
         return plate.steps(values, page.settings[key], storage.DEFAULT_SETTINGS[key], text, changed)
@@ -87,6 +90,10 @@ def minutes(n):
 
 def recent(n):
     return (f"{n} MB" if n < 1000 else f"{n // 1000} GB") if n else "All of them"
+
+
+def smallest(n):
+    return f"{n} px" if n else "As the page has it"
 
 
 def share(n):
@@ -155,6 +162,10 @@ def _site_folders(page):
     return ", ".join(shown) + (f", and {len(of) - 2} more" if len(of) > 2 else "")
 
 
+def _ease(key):
+    return lambda page, _v: ease.apply(page.app, key)
+
+
 def _clear_history(page):
     plate.sure(page.window, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.",
               "Clear", lambda: page.app.clear_history(page.tab.profile))
@@ -216,7 +227,7 @@ SECTIONS = [
             Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
                 "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
                 "dark mode night dusk black websites"),
-            Row("Tabs on the", "In a column at a side, or in a row. Ctrl+S collapses them; push the pointer to that edge "
+            Row("Tabs on the", "In a column at a side, or in a row. Ctrl+S collapses them; move the pointer to that edge "
                 "to see them", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
                                                                         ("bottom", "Bottom")], _set_side),
                 "sidebar column position strip horizontal fold hide collapse"),
@@ -309,6 +320,25 @@ SECTIONS = [
                 stepper("adblock_refresh_days", REFRESH, days), "adblock refresh days", BLOCKING, advanced=True),
         ]),
     ]),
+    ("Accessibility", "preferences-desktop-accessibility-symbolic", [
+        ("Seeing", [
+            Row("Colour blindness", "Moves the colours that look alike apart, in Seek and in every page. Menus keep theirs",
+                choice(plate.dropdown, "colour_help", [
+                    ("off", "Off"), ("red", "Red looks dark (protan)"), ("green", "Red and green look alike (deutan)"),
+                    ("blue", "Blue and yellow (tritan)"), ("grey", "No colour at all")], _ease("colour_help")),
+                "color blind colorblind daltonism protanopia deuteranopia tritanopia greyscale grayscale filter"),
+            Row("Smallest text on pages", "Smaller letters are drawn at this size. To make one site bigger, Ctrl++",
+                stepper("smallest_text", SMALLEST, smallest, _ease("smallest_text")), "font size larger bigger letters zoom"),
+            Row("Underline links", "On every page, so colour isn't all that tells a link", toggle(
+                "underline_links", _ease("underline_links")), "colour color blind"),
+            Row("Stronger contrast", "Darker words and lines in Seek itself", toggle(
+                "strong_contrast", _ease("strong_contrast")), "high contrast low vision grey"),
+        ]),
+        ("Motion", [
+            Row("Less motion", "Nothing slides or springs, and pages are asked to keep still too. Off, Seek does as the desktop does",
+                toggle("less_motion", _ease("less_motion")), "reduce animation dizzy vestibular"),
+        ]),
+    ]),
     ("Keyboard & Mouse", "input-keyboard-symbolic", [
         ("Keyboard", [
             Row("Keyboard shortcuts", "Every key Seek listens for (Ctrl+?)",
@@ -384,7 +414,9 @@ class SettingsPage(plate.Page):
         self.chosen.set_visible(True)
         y = i * (ROW + 2)
         if glide:
-            motion.animate(self.chosen, motion.prop(self.chosen, "margin-top"), y, "glide")
+            anim = motion.animate(self.chosen, motion.prop(self.chosen, "margin-top"), y, "glide")
+            if isinstance(anim, Adw.SpringAnimation):
+                anim.set_clamp(y == 0)  # a margin can't go below 0
         else:
             motion.cancel(self.chosen, "margin-top")
             self.chosen.set_margin_top(y)

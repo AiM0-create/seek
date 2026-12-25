@@ -13,7 +13,7 @@ gi.require_version("JavaScriptCore", "6.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
-from . import address, bookmarks, jar, spaces, storage, weigh  # noqa: E402
+from . import address, bookmarks, ease, jar, spaces, storage, weigh  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .history import History  # noqa: E402
 from .names import ascii_of, display  # noqa: E402
@@ -374,6 +374,8 @@ class Content:
 
     def _hide(self, ucm, hidden, reveal):
         ucm.remove_all_style_sheets()
+        if self.app.settings["underline_links"]:
+            ucm.add_style_sheet(ease.underline())
         for host, selectors in hidden.items():
             allow = [f"*://{host}/*", f"*://*.{host}/*"]
             for sel in selectors:

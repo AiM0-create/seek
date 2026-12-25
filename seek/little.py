@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from . import dots  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
 
 SIZE = (900, 640)
@@ -32,7 +33,9 @@ class LittleWindow(BrowserWindow):
         keep.add_css_class("keep")
         keep.connect("clicked", lambda _b: self.keep())
         self.bar.row.append(keep)
-        self.bar.row.append(Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER))
+        controls = Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER)
+        self.bar.row.append(controls)
+        dots.watch(controls, self.bar)
         BrowserWindow.fold(self, True)
         BrowserWindow.open_tab(self, url)
 

@@ -213,6 +213,12 @@ DEFAULT_SETTINGS = {
     "darken_pages": False,
     "darken_sites": {},
     "smooth_scrolling": False,
+    # Easier to see and follow (ease.py). "off", "red", "green", "blue" or "grey"; px, 0 leaves pages alone.
+    "colour_help": "off",
+    "smallest_text": 0,
+    "underline_links": False,
+    "strong_contrast": False,
+    "less_motion": False,
     # Shift-click opens a link in a panel over the page.
     "peek": True,
     # Where a link goes, at the foot of the page while the pointer is on it.

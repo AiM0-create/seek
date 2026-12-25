@@ -21,8 +21,8 @@
     unloads it, and it returns to its pinned page next time.
   - Drag rows to reorder them.
   - `Ctrl+K` finds an open tab by name.
-  - `Ctrl+S`, or the button beside the window's own, collapses them. Push the
-    pointer against that edge and they slide out over the page.
+  - `Ctrl+S`, or the button beside the window's own, collapses them. Move
+    the pointer to that edge and they slide out over the page.
   - They can be on the left, the right, the top or the bottom (Settings,
     Appearance).
   - `Ctrl+Alt+S` puts the tabs of each site in a group. A link can open in a
@@ -91,6 +91,9 @@
   next and previous match), zoom, downloads to `~/Downloads`, permission prompts
   for camera, microphone and location, dark mode that follows GNOME, and the
   web inspector (`F12`).
+
+- **Accessibility** (Settings, Accessibility): colours that look alike to colour-blind eyes moved apart, in Seek and in
+  every page; a smallest text size; underlined links; stronger contrast; less motion.
 
 All the shortcuts are under `Ctrl+?`.
 

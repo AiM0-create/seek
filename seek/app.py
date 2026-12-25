@@ -24,7 +24,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import covers, dusk, early, groups, memory, news, passwords, session, storage  # noqa: E402
+from . import covers, dusk, early, ease, groups, memory, news, passwords, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .ask import ask  # noqa: E402
 from .downloads import Downloads  # noqa: E402
@@ -76,12 +76,17 @@ class SeekApp(Adw.Application):
         return self._sync
 
     @property
+    def has_web_settings(self):
+        return self._web_settings is not None
+
+    @property
     def web_settings(self):
         """The settings every view shares, made with the first view: making
         them starts WebKit's display side (~0.1 s on Wayland), which a window
         need not wait for to be shown."""
         if self._web_settings is None:
             self._web_settings = web_settings(self.settings["smooth_scrolling"])
+            self._web_settings.set_minimum_font_size(self.settings["smallest_text"])
         return self._web_settings
 
     # -- startup --------------------------------------------------------------
@@ -119,6 +124,7 @@ class SeekApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._css = css
+        ease.apply(self)
         self.sleeper = Sleeper(self)
         self._glass = None
         self.show_glass()
@@ -197,6 +203,8 @@ class SeekApp(Adw.Application):
             self.apply_cookies()
         elif key == "smooth_scrolling" and self._web_settings is not None:
             self._web_settings.set_enable_smooth_scrolling(self.settings[key])
+        elif key in ease.KEYS:
+            ease.apply(self, key)
         elif key == "bookmarks_bar":
             self.set_marks_bar(self.settings[key])
         elif key in ("sidebar_side", "address_bar"):

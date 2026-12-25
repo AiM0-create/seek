@@ -2,6 +2,12 @@
 
 ## Next
 
+- **No crash when the pointer leaves a tab's icon.** Moving off the icon of a tab in the column could close Seek.
+- **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
+- **Collapsed tabs come out sooner.** They no longer wait for the pointer to touch the very edge: at the top or bottom, being
+  where the tabs will be is enough, so a dock at the bottom of the screen stays away.
+- **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),
+  a smallest text size, underlined links, stronger contrast and less motion. All off at first.
 - **Seek is now under the GPL,** version 3 or later, instead of MIT: anyone who shares their own version keeps its code
   open too. The parts from Search stay under MIT, as THIRD_PARTY.md says.
 - **Stronger ad blocking.** On the sites the lists name, small scripts now go after the ads a site serves itself,
