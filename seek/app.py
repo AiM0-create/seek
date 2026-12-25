@@ -49,7 +49,8 @@ class SeekApp(Adw.Application):
         # loaded and loading it again in front of the first frame.
         self.set_resource_base_path(None)
         self.windows = []
-        self.load_queue = LoadQueue(turns(), lambda s, fn: GLib.timeout_add_seconds(s, lambda: (fn(), False)[1]))
+        self.load_queue = LoadQueue(turns(), lambda s, fn: GLib.timeout_add_seconds(s, lambda: (fn(), False)[1]),
+                                    lambda: self.sleeper.room())
         self.float_window = None
         self.floating_tab = None
         self.picking = None
@@ -162,12 +163,13 @@ class SeekApp(Adw.Application):
     def do_open(self, files, n, hint):
         for f in files:
             url = f.get_uri()
+            last = f is files[-1]  # the others open behind it, and load in turn
             if self.settings["little_window"] and url.startswith(("http://", "https://")):
                 from .little import LittleWindow
                 self._add_window(lambda: LittleWindow(self, url)).present()
             else:
                 w = self.main_window()
-                w.open_tab(url, select=True)
+                w.open_tab(url, select=last)
                 w.present()
 
     def main_windows(self, private=False):

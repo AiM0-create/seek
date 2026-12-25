@@ -1,6 +1,6 @@
 import unittest
 
-from seek.loadqueue import LIMIT_S, LoadQueue
+from seek.loadqueue import LIMIT_S, ROOM_S, LoadQueue
 
 
 class LoadQueueTests(unittest.TestCase):
@@ -46,6 +46,24 @@ class LoadQueueTests(unittest.TestCase):
         self.assertEqual(self.started, ["stuck", "next"])
         timers[0][1]()  # late, for a turn already over
         self.assertEqual(self.q.running, {"next"})
+
+    def test_no_room(self):
+        timers, room = [], [2]
+        def left():
+            room[0] -= 1
+            return room[0] >= 0
+        self.q = LoadQueue(6, lambda s, fn: timers.append((s, fn)), left)
+        for k in range(5):
+            self.ask(k)
+        self.assertEqual(self.started, [0, 1])
+        self.assertEqual([s for s, _f in timers].count(ROOM_S), 1)
+        self.ask("v", visible=True)  # what you look at needs none
+        self.q.shown(4)
+        self.assertEqual(self.started, [0, 1, "v", 4])
+        room[0] = 1
+        next(f for s, f in timers if s == ROOM_S)()
+        self.assertEqual(self.started, [0, 1, "v", 4, 2])
+        self.assertEqual([s for s, _f in timers].count(ROOM_S), 2)  # still one waiting: look again
 
 
 if __name__ == "__main__":

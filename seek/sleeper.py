@@ -19,6 +19,9 @@ CHECK_S = 30
 LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
 RECENT_WAIT_S = 2 * 60  # and when only the pages not used lately hold more than Settings keeps ready
 HEARD_WAIT_S = 2 * 60 * 60  # since a page last played: woken, it would start from the beginning
+FEW = 4  # pages that load behind the one in front, however much is open
+ROOM = 2  # more only while the pages hold less than this many times what Settings keeps ready
+COMING_MB = 100  # what a page on its way will come to
 GONE_S = 3  # for a sleeping tab's process to end, before the rest are weighed
 ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
 
@@ -50,6 +53,16 @@ class Sleeper:
         idle = [t for w in self.app.windows for t in w.all_tabs()
                 if t.view is not None and t.last_active <= cutoff and t.heard <= silent and not t.keeps_awake()]
         return sorted(idle, key=lambda t: t.last_active)
+
+    def room(self):
+        """Whether one more page may load out of sight. Fifteen links opened at
+        once held 2.6 GB until they slept, most of them not looked at yet."""
+        limit = self.app.settings["pages_recent_mb"]
+        if limit <= 0 or self.minutes <= 0:
+            return True
+        unseen = sum(1 for w in self.app.windows for t in w.all_tabs()
+                     if t.view is not None and not t.left and not w.on_screen(t))
+        return unseen < FEW or memory.pages_mb() + COMING_MB * (len(self.app.load_queue.running) + 1) <= limit * ROOM
 
     # -- when -----------------------------------------------------------------------
 

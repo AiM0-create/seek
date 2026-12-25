@@ -240,8 +240,11 @@ class Tab:
     # -- loading, through the queue ------------------------------------------
 
     def _queue(self, start):
-        visible = self.window.on_screen(self)
-        self.window.app.load_queue.ask(id(self), start, visible=visible)
+        def begin():
+            self.last_active = time.time()  # it may have waited: left alone from now on
+            start()
+
+        self.window.app.load_queue.ask(id(self), begin, visible=self.window.on_screen(self))
 
     def release(self):
         """Give back the load slot (the tab slept, closed, or finished)."""

@@ -3593,6 +3593,26 @@ def asleep_phase(app):
     check("the recent pages stay, the others make room", some == [True, False, False, False] and most == [True, True, True, False]
           and front.view is not None, f"a little over {some}, far over {most}")
 
+    # Many opened at once: a few load, the rest wait for room, or for you.
+    for t in tabs:
+        w.close_tab(t, really=True)
+    app.settings["pages_recent_mb"] = 1
+    many = [w.open_tab(f"{page}?many{i}", select=False) for i in range(8)]
+    yield ("until", lambda: all(t.view is not None and not t.loading for t in many[:4]), 15)
+    yield ("wait", 1500)
+    first = [t.view is not None for t in many]
+    w.select(many[7])
+    yield ("until", loaded(many[7], "many7"), 10)
+    chosen = [t.view is not None for t in many]
+    w.select(front)
+    app.settings["pages_recent_mb"] = 5000
+    yield ("until", lambda: all(t.view is not None for t in many), 20)
+    check("many opened at once load a few at a time", first == [True] * 4 + [False] * 4 and chosen == [True] * 4 + [False] * 3 + [True]
+          and all(t.view is not None for t in many), f"at first {first}, one chosen {chosen}, then {[t.view is not None for t in many]}")
+    app.settings["pages_recent_mb"] = 0
+    for t in many:
+        w.close_tab(t, really=True)
+
 
 def passwords_phase(app):
     w = app.windows[0]
