@@ -289,6 +289,13 @@ def render(widget):
     return widget.get_root().get_renderer().render_texture(node, None)
 
 
+def picture(widget, name):
+    """What it looks like, to look at later. Mid-layout there may be nothing to draw: no picture then."""
+    texture = render(widget)
+    if texture is not None:
+        texture.save_to_png(os.path.join(SHOTS, name))
+
+
 def shot(win, name):
     """A screenshot of a window: GTK's own rendering, else an X copy."""
     path = os.path.join(SHOTS, name + ".png")
@@ -1627,7 +1634,7 @@ def marks_phase(app):
     node = marks.find(t.url)
     check("Ctrl+Shift+D keeps the page and shows its card", pop.get_mapped() and node in marks.tree
           and title.get_text() == "The Quiet Article" and "Bookmarked" in texts(pop), str(texts(pop)))
-    render(pop).save_to_png(os.path.join(SHOTS, "80-card.png"))
+    picture(pop, "80-card.png")
     title.set_text("Quiet")
     where.set_selected(1)
     box.save()
@@ -1714,7 +1721,7 @@ def marks_phase(app):
     yield ("wait", 400)
     seen = texts(folder.get_popover())
     check("a folder drops its list", "Quiet" in seen and "Open All in a Group" in seen, str(seen))
-    render(folder.get_popover()).save_to_png(os.path.join(SHOTS, "83-bar-folder.png"))
+    picture(folder.get_popover(), "83-bar-folder.png")
     folder.popdown()
     for i in range(30):
         marks.add(f"Number {i}", f"https://n{i}.example/")
@@ -4153,7 +4160,7 @@ def boards_phase(app):
     yield ("wait", 600)
     a.set_value(0)
     yield ("wait", 400)
-    render(w.root).save_to_png(os.path.join(SHOTS, "95-board.png"))
+    picture(w.root, "95-board.png")
     n = len(w.tabs)
     boards.edit(video, url=f"{BASE}/video.html?2")
     page.use(video)
@@ -4166,7 +4173,7 @@ def boards_phase(app):
     page.go()
     yield ("until", lambda: bt.native is not None and bt.native.get_mapped() and bt.native.open == "", 5)
     yield ("wait", 500)
-    render(w.root).save_to_png(os.path.join(SHOTS, "96-boards.png"))
+    picture(w.root, "96-boards.png")
     check("moved to another board", [len(b["items"]) for b in boards.list][0] == 2 and "Lamps" in texts(bt.native))
     pop = w.save_to_board(t)
     yield ("wait", 300)
@@ -4226,12 +4233,12 @@ def folders_phase(app):
     yield ("wait", 400)
     card = w.site_card
     check("the site card says where", card.is_open() and card.folder_label.get_label() == F.short(code), str(texts(card)))
-    render(card.get_child()).save_to_png(os.path.join(SHOTS, "97-card.png"))
+    picture(card.get_child(), "97-card.png")
     w.close_site_card()
     d = folders_card.manage(w)
     yield ("wait", 600)
     check("and the dialog", "localhost" in texts(d) and F.short(code) in texts(d), str(texts(d)))
-    render(d.get_child()).save_to_png(os.path.join(SHOTS, "98-folders.png"))
+    picture(d.get_child(), "98-folders.png")
     d.close()
     yield ("wait", 400)
     shutil.rmtree(code)
@@ -4310,7 +4317,7 @@ def models_phase(app):
     check("Ctrl+Shift+A opens the panel beside the page", a.get_mapped() and wide - t.view.get_width() - a.get_width() in (0, 1),  # its hairline
           f"{wide} {t.view.get_width()} {a.get_width()}")
     check("with no model, it says how to get one", "Connect a model" in texts(a) and not a.foot.get_mapped(), str(texts(a)))
-    render(w.root).save_to_png(os.path.join(SHOTS, "90-ask-empty.png"))
+    picture(w.root, "90-ask-empty.png")
     press(a, "Open Models")
     yield ("until", lambda: w.active.native is not None and w.active.native.get_mapped(), 5)
     page = w.active.native
@@ -4325,7 +4332,7 @@ def models_phase(app):
     page.join()
     yield ("until", lambda: app.models.services and page.names.get("other"), 5)
     yield ("wait", 300)
-    render(w.root).save_to_png(os.path.join(SHOTS, "91-models.png"))
+    picture(w.root, "91-models.png")
     check("a good one is, in the keyring only", app.models.use == "other"
           and "made-up" not in storage.SETTINGS_FILE.read_text())
     drop = next(x for x in walk(page) if isinstance(x, Gtk.DropDown))
@@ -4343,7 +4350,7 @@ def models_phase(app):
     check("the page's text goes with the question", "The Quiet Article" in sent and sent.endswith("short points.") and "secret" not in sent, sent[:120])
     check("the answer is shown, its marks as looks", any(x.get_text() == "The point: quiet is useful.\n• one\n• two <b>"
           for x in walk(a) if isinstance(x, Gtk.Label)), str(texts(a)))
-    render(w.root).save_to_png(os.path.join(SHOTS, "92-ask.png"))
+    picture(w.root, "92-ask.png")
     a.entry.get_buffer().set_text("And then?")
     a._send()
     yield ("until", lambda: len(a.turns) == 4, 8)

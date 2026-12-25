@@ -765,8 +765,6 @@ class Tab:
         if kind == T.RESPONSE:
             if not decision.is_mime_type_supported() and decision.get_response().get_uri().startswith("http"):
                 decision.download()
-                if self._opened_by is not None and self.here == "about:blank":
-                    GLib.idle_add(self._only_a_download)
                 return True
             return False
         if kind not in (T.NAVIGATION_ACTION, T.NEW_WINDOW_ACTION):
@@ -869,11 +867,12 @@ class Tab:
                           priority=GLib.PRIORITY_HIGH_IDLE)
         return view
 
-    def _only_a_download(self):
-        """The link that opened this tab was a file: back to where it was."""
+    def only_a_download(self):
+        """The link that opened this tab was a file, which is being written: back to
+        where it was. Any sooner, and the download would go with the tab."""
         opener = self._opened_by() if self._opened_by is not None else None
         w = self.window
-        if self.alive and self.here == "about:blank":
+        if self.alive and self._opened_by is not None and self.here == "about:blank":
             if opener in w.tabs and w.active is self:
                 w.select(opener)
             w.close_tab(self, really=True, remember=False)

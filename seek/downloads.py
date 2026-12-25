@@ -5,12 +5,13 @@ WebKitGTK can stop a download but not pause one, so there is no pause: a
 stopped or failed one can be started again from the beginning."""
 
 import time
+import weakref
 from pathlib import Path
 
 import gi
 
 gi.require_version("WebKit", "6.0")
-from gi.repository import WebKit  # noqa: E402
+from gi.repository import GLib, WebKit  # noqa: E402
 
 from . import folders, storage  # noqa: E402
 from .web import host_of  # noqa: E402
@@ -161,7 +162,15 @@ class Downloads:
             item.download = None
             self.changed()
 
+        of = weakref.ref(view) if view is not None else lambda: None  # its page shouldn't stay for the download
+
+        def written(_dl, _path):
+            tab = next((t for w in self.app.windows for t in w.tabs if t.view is not None and t.view is of()), None)
+            if tab is not None:
+                GLib.idle_add(tab.only_a_download)
+
         download.connect("decide-destination", destination)
+        download.connect("created-destination", written)
         download.connect("received-data", received)
         download.connect("failed", failed)
         download.connect("finished", finished)
