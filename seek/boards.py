@@ -80,7 +80,7 @@ class Boards:
         self.watchers = []
 
     def changed(self):
-        storage.write_json(self.path, self.list)
+        storage.write_json(self.path, self.list, keep=True)
         for fn in list(self.watchers):
             fn()
 

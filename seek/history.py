@@ -5,6 +5,7 @@ Ranked as Search does: how well an address fits what was typed, times the
 logarithm of how often and how lately it, and everything under it, was
 visited. So a visit deep in a site counts for its home page as well."""
 
+import contextlib
 import math
 import re
 import sqlite3
@@ -79,15 +80,48 @@ def fit(typed, words, address, title):
 class History:
     def __init__(self, path=None):
         self.lock = threading.Lock()
-        self.db = sqlite3.connect(path or storage.HISTORY_DB, check_same_thread=False)
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS visits ("
-            " url TEXT PRIMARY KEY, title TEXT, count INTEGER, last REAL, typed INTEGER DEFAULT 0)"
-        )
-        self.db.commit()
+        self.path = path or storage.HISTORY_DB
+        try:
+            self.db = self._open()
+        except sqlite3.DatabaseError as e:
+            print(f"seek: history can't be read: {e}")
+            if isinstance(e, sqlite3.OperationalError):  # locked, or no room: nothing wrong with the file
+                self.path = ":memory:"
+            else:
+                storage.set_aside(self.path)
+            self.db = self._open()
         self._places = None  # [(url, address, title, lowercase title, popularity)], made when asked for
         self.on_change = None
         self.on_forget = None  # fn(urls deleted, or None, since): for the other computers (sync.py)
+
+    def _open(self):
+        db = sqlite3.connect(self.path, check_same_thread=False)
+        try:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS visits ("
+                " url TEXT PRIMARY KEY, title TEXT, count INTEGER, last REAL, typed INTEGER DEFAULT 0)"
+            )
+            db.execute("SELECT * FROM visits ORDER BY last LIMIT 1").fetchall()  # reads all of it: it's small
+            db.commit()
+        except sqlite3.Error:
+            db.close()
+            raise
+        return db
+
+    @contextlib.contextmanager
+    def _writing(self):
+        """Changes to the file, all or none. A full disk costs a visit, not the page's own work."""
+        with self.lock:
+            try:
+                with self.db:
+                    yield
+            except sqlite3.Error as e:
+                print(f"seek: history not written: {e}")
+
+    def _scrub(self):
+        """Deleted rows would stay readable in the file."""
+        with self._writing():
+            self.db.execute("VACUUM")
 
     def _changed(self):
         self._places = None
@@ -98,7 +132,7 @@ class History:
         url = page_key(url)
         if url is None:
             return
-        with self.lock:
+        with self._writing():
             self.db.execute(
                 "INSERT INTO visits(url, title, count, last, typed) VALUES(?,?,1,?,?) "
                 "ON CONFLICT(url) DO UPDATE SET count=count+1, last=excluded.last, "
@@ -108,7 +142,6 @@ class History:
             )
             if self.db.execute("SELECT count(*) FROM visits").fetchone()[0] > KEEP + SLACK:
                 self._prune()
-            self.db.commit()
         self._changed()
 
     def _prune(self):
@@ -121,10 +154,10 @@ class History:
         url = page_key(url)
         if not title or url is None:
             return
-        with self.lock:
+        done = None
+        with self._writing():
             done = self.db.execute("UPDATE visits SET title=? WHERE url=? AND title!=?", (title, url, title))
-            self.db.commit()
-        if done.rowcount:
+        if done is not None and done.rowcount:
             self._changed()
 
     def merge(self, rows):
@@ -132,7 +165,7 @@ class History:
         larger count is kept, not the sum, so bringing them twice changes
         nothing. -> how many pages are new."""
         new = 0
-        with self.lock:
+        with self._writing():
             for url, title, count, when in rows:
                 key = page_key(url)
                 if key is None:
@@ -145,7 +178,6 @@ class History:
                     "title=CASE WHEN title='' THEN excluded.title ELSE title END",
                     (key, title or "", max(1, int(count)), when))
             self._prune()
-            self.db.commit()
         self._changed()
         return new
 
@@ -228,8 +260,8 @@ class History:
         with self.lock:
             self.db.executemany("DELETE FROM visits WHERE url=?", [(u,) for u in urls])
             self.db.commit()
-            if not here:
-                self.db.execute("VACUUM")
+        if not here:
+            self._scrub()
         if here and self.on_forget is not None:
             self.on_forget(urls, 0)
         self._changed()
@@ -239,7 +271,7 @@ class History:
         with self.lock:
             self.db.execute("DELETE FROM visits WHERE last>=?", (since or 0,))
             self.db.commit()
-            self.db.execute("VACUUM")  # deleted rows would stay readable in the file
+        self._scrub()
         if self.on_forget is not None:
             self.on_forget(None, since or 0)
         self._changed()

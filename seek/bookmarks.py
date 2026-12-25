@@ -59,7 +59,7 @@ class Bookmarks:
         self.last = None  # the id of the folder last chosen in a page's card: the next goes there too
 
     def changed(self):
-        storage.write_json(self.path, self.tree)
+        storage.write_json(self.path, self.tree, keep=True)
         for fn in list(self.watchers):
             fn()
 

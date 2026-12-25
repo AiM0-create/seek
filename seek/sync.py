@@ -29,7 +29,7 @@ from .passwords import PLAIN, libsecret  # noqa: E402
 from .timer import Timer  # noqa: E402
 
 FILE = storage.DATA / "sync.json"   # where the folder is, and what goes in it; no secret
-BASE = storage.DATA / "sync.base"   # what was last agreed on, encrypted as the folder's files are
+BASE = storage.SYNC_BASE
 FOLDER = "Seek Sync"
 KEY_FILE = "key.json"
 MAGIC = b"SEEKSYNC1\n"

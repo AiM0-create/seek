@@ -1,5 +1,8 @@
+import faulthandler
 import re
 import sys
+
+faulthandler.enable()  # a crash says where, in the journal
 
 # The libraries Seek is built on, and the Debian/Ubuntu package that installs
 # each one's GObject introspection data.

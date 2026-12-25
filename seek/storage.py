@@ -5,6 +5,7 @@ browser somebody is actually using. Set SEEK_PROFILE to a directory and every
 file -- settings, session, history, cookies, caches -- goes under it instead.
 """
 
+import copy
 import json
 import os
 import unicodedata
@@ -33,22 +34,98 @@ HIDDEN_FILE = DATA / "hidden.json"
 ZOOM_FILE = DATA / "zoom.json"
 SETTINGS_FILE = CONFIG / "settings.json"
 HISTORY_DB = DATA / "history.sqlite"
+SYNC_BASE = DATA / "sync.base"   # what the computers last agreed on, encrypted as the folder's files are
+
+
+on_trouble = None  # fn(text), once a file couldn't be written; the app says it
+_unsaved = {}      # {path: (value, keep)}: what is still to be written
+_copied = set()    # the files whose copy was made since Seek started
+
+
+def _beside(path, what):
+    return Path(f"{path}.{what}")
 
 
 def read_json(path, default):
+    """What was kept in path. A damaged file is put aside as .damaged, never
+    written over, and the copy write_json made (keep) is read instead."""
+    for p in (Path(path), _beside(path, "bak")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            if p == Path(path):
+                return default  # deleted, or never there
+        except (OSError, ValueError, RecursionError) as e:
+            print(f"seek: {p.name} can't be read: {e}")
+            if p == Path(path):
+                set_aside(p)
+                # Else sync would take what is missing now for deleted, on the
+                # other computers too: without this it joins them afresh.
+                SYNC_BASE.unlink(missing_ok=True)
+    return default
+
+
+def set_aside(path):
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
+        os.replace(path, _beside(path, "damaged"))
+    except OSError:
+        pass
 
 
-def write_json(path, value):
-    """Write atomically, so a crash mid-write never leaves half a file."""
-    tmp = Path(str(path) + ".tmp")
+def write_json(path, value, keep=False):
+    """Write atomically, so a crash mid-write never leaves half a file. keep:
+    it can't be had again, so it goes all the way to the disk, and the file as
+    it was when Seek started stays beside it as .bak.
+
+    A full disk loses nothing: False, and it's written with the next file that can be."""
+    _unsaved[Path(path)] = (value, keep)
+    try:
+        for p, (v, k) in list(_unsaved.items()):
+            try:
+                _write(p, v, k)
+            except (TypeError, ValueError):  # a mistake of Seek's own: not to be tried again
+                del _unsaved[p]
+                raise
+            del _unsaved[p]
+    except OSError as e:
+        print(f"seek: {Path(path).name} not saved: {e.strerror}")
+        if on_trouble is not None:
+            on_trouble(f"Seek can't save: {e.strerror}")
+        return False
+    return True
+
+
+def _write(path, value, keep):
+    if keep and path not in _copied:
+        _copied.add(path)
+        bak = _beside(path, "bak.tmp")
+        bak.unlink(missing_ok=True)
+        try:
+            os.link(path, bak)
+            os.replace(bak, _beside(path, "bak"))
+        except OSError:  # nothing there yet, or a disk without links
+            pass
+    tmp = _beside(path, "tmp")
     with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
         json.dump(value, f, ensure_ascii=False, indent=1)
+        if keep:
+            f.flush()
+            os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def forget_copies(path):
+    """What was kept beside path goes too: it was cleared."""
+    for what in ("bak", "damaged", "tmp"):
+        _beside(path, what).unlink(missing_ok=True)
+
+
+def like(value, default):
+    """Whether a stored value is of the kind its default is."""
+    if type(default) in (int, float):
+        return type(value) in (int, float)
+    return type(value) is type(default)
 
 
 ZOOM_MIN, ZOOM_MAX = 0.3, 3.0
@@ -174,18 +251,19 @@ class Settings:
         stored = read_json(SETTINGS_FILE, {})
         if not isinstance(stored, dict):
             stored = {}
-        self.values = {**DEFAULT_SETTINGS, **stored}
+        # A value of the wrong kind would stop Seek from starting.
+        self.values = {**copy.deepcopy(DEFAULT_SETTINGS), **{k: v for k, v in stored.items() if like(v, DEFAULT_SETTINGS.get(k, v))}}
         self.first_run = not stored
         self.watchers = []  # fn(key), after a change
         if stored != self.values:
-            write_json(SETTINGS_FILE, self.values)
+            write_json(SETTINGS_FILE, self.values, keep=True)
 
     def __getitem__(self, key):
         return self.values[key]
 
     def __setitem__(self, key, value):
         self.values[key] = value
-        write_json(SETTINGS_FILE, self.values)
+        write_json(SETTINGS_FILE, self.values, keep=True)
         for fn in list(self.watchers):
             fn(key)
 

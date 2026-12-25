@@ -73,7 +73,7 @@ class Spaces:
             self._save()
 
     def _save(self):
-        storage.write_json(self.path, {"spaces": [s.record() for s in self.list], "gone": self._gone})
+        storage.write_json(self.path, {"spaces": [s.record() for s in self.list], "gone": self._gone}, keep=True)
 
     def changed(self):
         self._save()

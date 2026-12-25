@@ -11,6 +11,9 @@ downloads and clearing what sites keep.
 
 import json
 import os
+import signal
+import time
+import traceback
 from pathlib import Path
 
 import gi
@@ -62,6 +65,7 @@ class SeekApp(Adw.Application):
         self._had_main = False  # an ordinary window has opened: the session is ours to write
         self._web_settings = None
         self._sync = None
+        self._said_at = -60.0  # when it was last said that nothing can be saved
 
     @property
     def sync(self):
@@ -87,12 +91,16 @@ class SeekApp(Adw.Application):
         GLib.set_application_name("Seek")
         early.start()  # done already when started as `python3 -m seek`
         display = Gdk.Display.get_default()
+        storage.on_trouble = self._cant_save
         self.settings = storage.Settings()
+        # Logging out and shutting down are quitting, with everything kept.
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda: (self.quit_all(), False)[1])
         covers.start()
         self.apply_theme()  # each window adds .dark itself
         self.downloads = Downloads(self)
         self.archive = Archive()
-        self.hidden = storage.read_json(storage.HIDDEN_FILE, {})
+        self.hidden = _hidden(storage.read_json(storage.HIDDEN_FILE, {}))
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
         self.content = Content(self)
@@ -278,30 +286,36 @@ class SeekApp(Adw.Application):
         self._restoring = True
         try:
             for wd in windows:
-                # Sized, folded and filled before it's shown: the first frame
-                # is the window as it was left.
-                w = self._window(space=wd["space"])
-                w.set_default_size(*wd["size"])
-                if wd["folded"]:
-                    w.fold(True)
-                # The column is filled once, after the last tab: refreshed
-                # per tab, a big session cost the square of its size.
-                for row in wd["parked"]:
-                    space = self.spaces.get(row["space"])
-                    if space is not None and space.id != w.space:
-                        with w.in_space(space):
-                            self._fill_row(w, row)
-                self._fill_row(w, wd)
-                front = w.active  # so the column puts the highlight on it at once
-                w.refresh_rows()
-                if front is not None:
-                    w.select(front)
-                else:
-                    w.field.open("new")
-                w.present()
+                try:
+                    self._restore_window(wd)
+                except Exception:  # noqa: BLE001 -- one window that can't be had back mustn't keep Seek from starting
+                    traceback.print_exc()
         finally:
             self._restoring = False
         return bool(self.windows)
+
+    def _restore_window(self, wd):
+        # Sized, folded and filled before it's shown: the first frame
+        # is the window as it was left.
+        w = self._window(space=wd["space"])
+        w.set_default_size(*wd["size"])
+        if wd["folded"]:
+            w.fold(True)
+        # The column is filled once, after the last tab: refreshed
+        # per tab, a big session cost the square of its size.
+        for row in wd["parked"]:
+            space = self.spaces.get(row["space"])
+            if space is not None and space.id != w.space:
+                with w.in_space(space):
+                    self._fill_row(w, row)
+        self._fill_row(w, wd)
+        front = w.active  # so the column puts the highlight on it at once
+        w.refresh_rows()
+        if front is not None:
+            w.select(front)
+        else:
+            w.field.open("new")
+        w.present()
 
     @staticmethod
     def _fill_row(w, row):
@@ -344,7 +358,7 @@ class SeekApp(Adw.Application):
             windows.append(session.window_record(
                 tabs, active, w.folded if before is None else before, w.get_default_size(), splits, w.space, parked, kept))
         if windows or self._quitting:
-            storage.write_json(storage.SESSION_FILE, session.session_record(windows))
+            storage.write_json(storage.SESSION_FILE, session.session_record(windows), keep=True)
 
     def window_closing(self, w):
         # The last ordinary window closing is quitting: keep its tabs for next time.
@@ -514,6 +528,13 @@ class SeekApp(Adw.Application):
             tab.window.show_tab(tab)
             tab.window.present()
 
+    def _cant_save(self, text):
+        """Said once in a while: with a full disk every save fails."""
+        now = time.monotonic()
+        if now - self._said_at > 60:
+            self._said_at = now
+            self._toast(text)
+
     def _toast(self, text):
         w = self._front_window()
         if w:
@@ -529,6 +550,8 @@ class SeekApp(Adw.Application):
 
     def clear_history(self, profile):
         profile.history.clear()
+        for path in (storage.SESSION_FILE, self.archive.path):
+            storage.forget_copies(path)
         self.dusk.seen.clear()
         covers.start()  # pictures of pages, too
         self._toast("History cleared")
@@ -547,6 +570,13 @@ class SeekApp(Adw.Application):
 
         ask(w, f"Clear all cookies and site data{self._whose(w)}?", "You'll be signed out of every site. This can't be undone.",
             "Cancel", "Clear", lambda yes: yes and profile.clear(cleared))
+
+
+def _hidden(stored):
+    """{host: [selector]}, without trusting the file."""
+    if not isinstance(stored, dict):
+        return {}
+    return {h: [s for s in found if isinstance(s, str)] for h, found in stored.items() if isinstance(found, list)}
 
 
 def main():
