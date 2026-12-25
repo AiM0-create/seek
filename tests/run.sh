@@ -108,6 +108,7 @@ new_profile
 phase groups 90 x11
 new_profile
 phase strip 120 x11
+phase marks 90 x11
 phase reader 90 x11
 new_profile
 phase guard 90 x11

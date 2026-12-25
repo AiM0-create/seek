@@ -4,9 +4,9 @@ changed in place."""
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import address, plate  # noqa: E402
+from . import marks as cards, plate  # noqa: E402
 from .bookmarks import HOME, from_html, is_folder  # noqa: E402
 
 FILE_MOST = 64 << 20
@@ -35,13 +35,17 @@ class BookmarksPage(plate.Listed):
                 continue
             any_shown = True
             ends = () if f is None else (
+                plate.door("tab-new-symbolic", "Open them all in a group", lambda f=f: cards.open_folder(self.window, f)),
                 self._edit(f), plate.door("user-trash-symbolic", "Delete this folder", lambda f=f: self._delete_folder(f)))
             card = self.group(" › ".join((*path, f["title"])) if f else "Not in a folder", *ends)
+            self._drop(card.get_prev_sibling(), lambda n, _low, f=f: self.marks.move(n, f and self.marks.by_id(f["id"])))
             for n in items[:left]:
                 card.append(self._row(n))
             left -= len(items[:left])
             if not items:
-                card.append(plate.line("Empty", "Fills the grid under a new tab's field" if f["title"] == HOME else ""))
+                empty = plate.line("Empty", "Fills the grid under a new tab's field" if f["title"] == HOME else "")
+                self._drop(empty, lambda n, _low, f=f: self.marks.move(n, self.marks.by_id(f["id"])))
+                card.append(empty)
             if left <= 0:
                 self.groups.append(plate.label("Search to find the rest", "plate-nothing", halign=Gtk.Align.CENTER))
                 break
@@ -52,7 +56,10 @@ class BookmarksPage(plate.Listed):
     def _row(self, n):
         row = Gtk.Box()
         row.node = n
-        row.append(self.link(n["url"], n["title"], start=plate.letter(n["url"], n["title"])))
+        link = self.link(n["url"], n["title"], start=plate.letter(n["url"], n["title"]))
+        self._drag(link, n)
+        self._drop(row, lambda moved, low: self._beside(moved, n, low))
+        row.append(link)
         row.append(self._edit(n))
         x = plate.door("window-close-symbolic", "Delete", lambda: self.marks.remove(n))
         x.set_margin_end(8)
@@ -70,41 +77,40 @@ class BookmarksPage(plate.Listed):
         return b
 
     def _fill_edit(self, pop, node):
-        marks = self.marks
-        box = plate.vbox("plate-edit", 8)
-        title = Gtk.Entry(text=node["title"], placeholder_text="Name", width_chars=34)
-        box.append(title)
-        url = None
-        if not is_folder(node):
-            url = Gtk.Entry(text=node["url"], placeholder_text="Address")
-            box.append(url)
-        places = [(None, "Not in a folder")] + [
-            (f, " › ".join((*path, f["title"]))) for f, path in marks.folders() if f is not node]
-        now = next((f for f, _p in marks.folders() if any(n is node for n in f["children"])), None)
-        where = Gtk.DropDown.new_from_strings([t for _f, t in places])
-        where.set_selected(next(i for i, (f, _t) in enumerate(places) if f is now))
-        box.append(where)
+        pop.set_child(cards.editor(self.window, node, pop.popdown))
 
-        def save(*_):
-            new = None
-            if url is not None:
-                new = address.parse(url.get_text())
-                if new is None or not new.startswith(("http://", "https://", "file://")):
-                    url.add_css_class("error")
-                    return
-            pop.popdown()
-            into = places[where.get_selected()][0]
-            if into is not now and not marks.move(node, into):
-                self.window.toast("A folder can't go inside itself")
-            marks.rename(node, title.get_text().strip(), new)
+    # A bookmark is dragged by its row: onto another, to go in front of it or
+    # after it; onto a folder's name, to go in it.
 
-        for e in (title, url):
-            if e is not None:
-                e.connect("activate", save)
-        done = plate.pill("Save", save, main=True)
-        done.set_halign(Gtk.Align.END)
-        box.append(done)
-        pop.set_child(box)
+    def _drag(self, widget, n):
+        src = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+        src.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # before the button takes the press for its own
+        src.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(f"mark:{n['id']}"))
+        src.connect("drag-begin", lambda s, _d: s.set_icon(Gtk.WidgetPaintable.new(s.get_widget()), 20, 20))
+        widget.add_controller(src)
+
+    def _drop(self, widget, fn):
+        """fn(the bookmark let go on it, whether on its lower half)"""
+        target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+
+        def dropped(t, value, _x, y):
+            n = self.marks.by_id(value[5:]) if value.startswith("mark:") else None
+            if n is None:
+                return False
+            low = y > t.get_widget().get_height() / 2
+            GLib.idle_add(lambda: (fn(n, low), False)[1])  # once the drag is over: the rows are made anew
+            return True
+
+        target.connect("drop", dropped)
+        widget.add_controller(target)
+
+    def _beside(self, n, onto, after):
+        into = self.marks.parent(onto)
+        there = into["children"] if into is not None else self.marks.tree
+        i = next((i for i, x in enumerate(there) if x["id"] == onto["id"]), len(there)) + after
+        before = there[i] if i < len(there) else None
+        if before is not n:
+            self.marks.move(n, into, before)
 
     def _new_folder(self):
         names = {n["title"] for n in self.marks.tree if is_folder(n)}

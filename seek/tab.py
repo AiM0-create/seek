@@ -788,7 +788,7 @@ class Tab:
         if action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED:
             middle = action.get_mouse_button() == 2
             if middle or ctrl:
-                self.window.open_tab(uri, after=self, select=shift)
+                self.window.open_from(uri, self, select=shift)
                 decision.ignore()
                 return True
             if mods & Gdk.ModifierType.ALT_MASK:
@@ -934,7 +934,7 @@ class Tab:
                     menu.remove(item)  # Seek's own pages and your files aren't a site's to open
                     continue
                 gaction = Gio.SimpleAction.new("open-in-tab", None)
-                gaction.connect("activate", lambda *_: self.window.open_tab(link, after=self, select=False))
+                gaction.connect("activate", lambda *_: self.window.open_from(link, self))
                 menu.remove(item)
                 menu.insert(WebKit.ContextMenuItem.new_from_gaction(gaction, "Open Link in New Tab", None), i)
             elif act == A.COPY_LINK_TO_CLIPBOARD and hit.context_is_link() and clean(hit.get_link_uri()) != hit.get_link_uri():

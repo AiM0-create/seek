@@ -30,8 +30,12 @@ second copy of Chromium.
     unloads it, and it returns to its pinned page next time.
   - Drag rows to reorder them.
   - `Ctrl+K` finds an open tab by name.
-  - `Ctrl+S` folds the column away. Push the pointer against that edge and it
-    slides out over the page.
+  - `Ctrl+S`, or the button beside the window's own, collapses them. Push the
+    pointer against that edge and they slide out over the page.
+  - They can be on the left, the right, the top or the bottom (Settings,
+    Appearance).
+  - `Ctrl+Alt+S` puts the tabs of each site in a group. A link can open in a
+    group with its page (Settings, Tabs).
 - **Peek.** Shift+click a link (one that opens a new window too) to open it
   in a panel over the page. `Esc`, `Ctrl+W`, a click outside it, or × closes
   it. "Open as Tab" keeps it without reloading. `Ctrl+F` searches the page in
@@ -46,6 +50,9 @@ second copy of Chromium.
   - Old tabs can close themselves (off by default).
 - **Bookmarks, history and downloads** each have a page you can search.
   Settings, General brings them over from Brave, Chrome, Edge or Chromium.
+  `Ctrl+Shift+D` keeps a page and shows where. Drag bookmarks into order, open
+  a folder as a group, keep all tabs in one (the menu), or show a bar of them
+  above the page (`Ctrl+Shift+B`).
 - **Passwords** are kept in the desktop's keyring and offered in sign-in forms.
   A sign-up form is offered a new strong one.
 - **Sync** (Settings, General): bookmarks, history, settings and, if you turn it
@@ -142,7 +149,7 @@ typelibs).
 
 - `search_engine`: `brave`, `duckduckgo`, `google`, `startpage`, `kagi`, or any
   address with `{}` where the words go
-- `sidebar_side`
+- `sidebar_side`: `left`, `right`, `top` or `bottom`
 - `sleep_after_minutes` (0 = never)
 - `pages_recent_mb` (0 = no early sleep)
 - `adblock_refresh_days`
@@ -165,7 +172,7 @@ this, so they never touch your real browser.
 | `seek/sleeper.py` | Which tabs left alone sleep or close, and when |
 | `seek/covers.py` | The picture over a tab that is waking |
 | `seek/ask.py`, `seek/menu.py`, `seek/timer.py` | The one question dialog, menu and one-shot timer everything uses |
-| `seek/column.py` | The tab column: window buttons, pins, tabs and the site at the foot, with the gliding highlight |
+| `seek/column.py` | The tab column: window buttons, pins, tabs and the site at the foot, with the gliding highlight; or the same in a strip at the top or bottom |
 | `seek/field.py` | The one field: an address, a search, or an open tab's name; completes only from history and open tabs |
 | `seek/peek.py` | Peek: a link opened in a panel over the page, which "Open as Tab" moves into the column |
 | `seek/tab.py` | One tab: a web view kept alive while it's worth what it costs |
@@ -195,6 +202,7 @@ this, so they never touch your real browser.
 | `seek/address.py` | What was typed: an address, words for a site, slips of the finger (pure Python) |
 | `seek/bar.py` | The optional row above the page: back, forward, reload, the address |
 | `seek/bookmarks.py`, `seek/bookmarks_page.py` | Bookmarks, their HTML file, and `seek://bookmarks` |
+| `seek/marks.py` | The card that keeps a page, the bookmarks bar, folders as groups |
 | `seek/importer.py`, `seek/import_page.py` | Bringing bookmarks, history and tabs from Brave, Chrome, Edge or Chromium |
 | `seek/welcome.py` | The first run |
 | `seek/split.py` | Two tabs side by side, and the divider |

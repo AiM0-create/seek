@@ -33,7 +33,7 @@ from .tab import Tab  # noqa: E402
 from .timer import Timer  # noqa: E402
 from .address import clean  # noqa: E402
 from .names import address as shown_address  # noqa: E402
-from .web import HERE, bare, host_of  # noqa: E402
+from .web import HERE, bare, base_domain, host_of  # noqa: E402
 
 GAP = 8           # around the card
 HOT_EDGE = 4      # the strip that brings a folded column out
@@ -94,6 +94,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self._grace, self._picture_timer, self._toast_timer, self._link_timer = self._timers = [Timer() for _ in range(4)]
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
+        self.marks_bar = None  # as is this
+        self._mark_card = None  # while it's up
         self.set_default_size(1280, 820)
         self.set_title("Seek")
         self.add_css_class("seek-window")
@@ -141,6 +143,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.set_content(self.root)
         self._place_column()
         self.show_bar(self.app.settings["address_bar"])
+        self.show_marks(self.app.settings["bookmarks_bar"])
 
         # The hot edge and the grace for a folded column.
         edge = Gtk.EventControllerMotion()
@@ -526,26 +529,55 @@ class BrowserWindow(Adw.ApplicationWindow):
                 return t
         return self.open_tab(url)
 
-    def _favicon_for_sleeping(self, tab):
-        if tab not in self.tabs or self.profile.private or not tab.url or pages.kind_of(tab.url) is not None:
+    def open_here(self, url):
+        """In the tab in front; in a new one from a pin, or with none."""
+        tab = self.active
+        if tab is None or tab.pinned:
+            return self.open_tab(url, after=tab)
+        tab.load(url)
+        self.select(tab)
+        return tab
+
+    def open_group(self, name, sites):
+        """[(url, title)] as a new group: the first in front, the others
+        asleep until they are looked at."""
+        group = groups.Group(name[:groups.MOST] or "Group", self._free_colour())
+        tabs = [self.open_tab(url, select=False, title=title, lazy=i > 0, refresh=False) for i, (url, title) in enumerate(sites)]
+        for t in tabs:
+            t.group = group
+        self.refresh_rows(animate=self.get_mapped())
+        self.select(tabs[0])
+        return group
+
+    def favicon(self, profile, url, got):
+        """got(texture) if the site's icon is known."""
+        if profile.private or not url.startswith(("http://", "https://")):
             return
         try:
-            db = tab.profile.session.get_website_data_manager().get_favicon_database()
+            db = profile.session.get_website_data_manager().get_favicon_database()
         except (AttributeError, GLib.Error):
             return
         if db is None:
             return
 
-        def got(db, res):
+        def found(db, res):
             try:
                 texture = db.get_favicon_finish(res)
             except GLib.Error:
                 return
-            if texture is not None and tab.favicon is None:
+            if texture is not None:
+                got(texture)
+
+        db.get_favicon(url, None, found)
+
+    def _favicon_for_sleeping(self, tab):
+        def got(texture):
+            if tab.favicon is None:
                 tab.favicon = texture
                 self.update_row(tab)
 
-        db.get_favicon(tab.url, None, got)
+        if tab in self.tabs:
+            self.favicon(tab.profile, tab.url, got)
 
     def select(self, tab, column=True):
         if self.closing or tab not in self.tabs:
@@ -785,6 +817,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         """The buttons at the column's foot, and the colour of the chrome."""
         spaces = self.app.spaces
         self.column.set_spaces(spaces.list if spaces.several else [], self.space)
+        if self.marks_bar is not None and self.marks_bar.get_visible():
+            self.marks_bar.follow(self.profile.bookmarks)
         here = spaces.get(self.space)
         for i in range(1, len(COLOURS)):
             (self.add_css_class if here is not None and here.colour == i else self.remove_css_class)(f"wash-{i}")
@@ -862,14 +896,53 @@ class BrowserWindow(Adw.ApplicationWindow):
             return None
         from .group_edit import edit
         pinned = tab.pinned
-        used = {g.colour for g in groups.of(self.tabs)}
-        colour = next((c for c in range(1, len(COLOURS)) if c not in used), 1)
+        colour = self._free_colour()
 
         def done(name, colour):
             if tab in self.tabs and tab.pinned == pinned:
                 self.put_in(tab, groups.Group(name, colour, pinned))
 
         return edit(self, "Folder" if pinned else "Group", None, done, colour)
+
+    def _free_colour(self):
+        used = [g.colour for g in groups.of(self.tabs)]
+        return min(range(1, len(COLOURS)), key=used.count)
+
+    @staticmethod
+    def _site(tab):
+        host = host_of(tab.url) if tab.url.startswith(("http://", "https://")) else ""
+        return base_domain(host)[:groups.MOST] if host else None
+
+    def group_by_site(self):
+        """The loose tabs of each site with two or more, in a group of its own."""
+        found = groups.by_site(self.tabs, self._site)
+        for name, group, tabs in found:
+            group = group or groups.Group(name, self._free_colour())
+            for t in tabs:
+                for x in t.both:  # the two of a split stay together
+                    x.group = group
+        if found:
+            self.refresh_rows(animate=True)
+            n = sum(len(tabs) for *_, tabs in found)
+            self.toast(f"{n} tab{'' if n == 1 else 's'} in {len(found)} group{'' if len(found) == 1 else 's'}")
+        else:
+            self.toast("No two loose tabs are on the same site")
+
+    def ungroup_all(self):
+        for t in self.tabs:
+            if not t.pinned:
+                t.group = None
+        self.refresh_rows(animate=True)
+
+    def open_from(self, url, tab, select=False):
+        """A link of `tab`'s page in a new tab, in a group with it if that is wanted."""
+        if self.app.settings["group_links"] and tab in self.tabs and not tab.pinned and tab.group is None:
+            name = self._site(tab)
+            if name:
+                group = groups.Group(name, self._free_colour())
+                for t in tab.both:
+                    t.group = group
+        return self.open_tab(url, after=tab, select=select)
 
     def put_in(self, tab, group):
         """The tab goes last in the group."""
@@ -1201,12 +1274,16 @@ class BrowserWindow(Adw.ApplicationWindow):
         if self.space is not None:
             menu.item("New Space…", self.new_space)
         menu.item("Collapse Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
+        menu.item("Group Tabs by Site", self.group_by_site, "Ctrl+Alt+S")
+        if any(not g.pinned for g in groups.of(self.tabs)):
+            menu.item("Ungroup All Tabs", self.ungroup_all)
         menu.line()
         menu.item("History", lambda: self.open_page("history"), "Ctrl+H")
         menu.item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
         menu.item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
         menu.item("Passwords", lambda: self.open_page("passwords"))
         menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
+        menu.item("Bookmark All Tabs…", self.bookmark_all)
         menu.item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         menu.line()
         menu.item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
@@ -1243,15 +1320,33 @@ class BrowserWindow(Adw.ApplicationWindow):
             tab.view.grab_focus()
 
     def bookmark(self, tab=None):
-        """Keep the page in the bookmarks; its editing is in their page."""
+        """Keep the page in the bookmarks, and show its card (marks.py)."""
         tab = tab or self.page_tab()
         if tab is None or not tab.url.startswith(("http://", "https://", "file://")):
             return
-        if self.profile.bookmarks.find(tab.url) is not None:
-            self.toast("Already in your bookmarks")
-            return
-        self.profile.bookmarks.add(tab.title or bare(tab.url), tab.url)
-        self.toast("Bookmarked")
+        from .marks import save_card
+        self.close_site_card()
+        if self._mark_card is not None:
+            self._mark_card.popdown()  # the keys again: the card goes
+            return None
+        self._mark_card = card = save_card(self, tab)
+        if card is not None:
+            card.connect("closed", lambda _p: setattr(self, "_mark_card", None))
+        return card
+
+    def bookmark_all(self):
+        from .marks import save_tabs
+        return save_tabs(self)
+
+    def show_marks(self, on):
+        """The bookmarks bar above the page, made the first time it's on."""
+        if on and self.marks_bar is None:
+            from .marks import MarksBar
+            self.marks_bar = MarksBar(self)
+            self.bar.get_parent().insert_child_after(self.marks_bar, self.bar)
+        if self.marks_bar is not None:
+            self.marks_bar.set_visible(bool(on))
+            self.marks_bar.follow(self.profile.bookmarks if on else None)
 
     def copy_url(self, tab=None):
         tab = tab or self.page_tab()
@@ -1346,11 +1441,13 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.fold(True)
             self.card.add_css_class("bare")
             self.bar.set_visible(False)
+            self.show_marks(False)
             self._set_card_gap(0)
             self.fullscreen()
         else:
             self.card.remove_css_class("bare")
             self.show_bar(self.app.settings["address_bar"])
+            self.show_marks(self.app.settings["bookmarks_bar"])
             self._set_card_gap(GAP)
             self.unfullscreen()
             was = self._fold_before_page_fullscreen
@@ -1371,6 +1468,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.closing = True  # nothing re-enters close_tab, select or a wake from here
         self._left()
         self.signin.gone()
+        if self.marks_bar is not None:
+            self.marks_bar.follow(None)
+            self.marks_bar.more.set_create_popup_func(None)  # a callback kept in C
         if self.space is not None and self._spaces_changed in self.app.spaces.watchers:
             self.app.spaces.watchers.remove(self._spaces_changed)
         self.peek_panel.close(animate=False)

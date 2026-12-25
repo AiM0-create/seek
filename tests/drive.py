@@ -1608,6 +1608,168 @@ def layout_phase(app):
     yield from layout_and_motion(app)
 
 
+def marks_phase(app):
+    """The bookmark card, the bar, a folder as a group, all tabs, groups by site."""
+    from seek import marks as M
+    w = app.windows[0]
+    w.field.close()
+    marks = app.bookmarks
+    t = w.open_tab(f"{BASE}/article.html", select=True)
+    yield ("until", lambda: loaded(t)() and t.title, 10)
+    news = marks.add_folder("News")
+
+    # -- the card
+    key(w, Gdk.KEY_d, C | S)
+    yield ("wait", 500)
+    pop = w._mark_card
+    box = pop.card
+    title, url, where, new = box.parts
+    node = marks.find(t.url)
+    check("Ctrl+Shift+D keeps the page and shows its card", pop.get_mapped() and node in marks.tree
+          and title.get_text() == "The Quiet Article" and "Bookmarked" in texts(pop), str(texts(pop)))
+    render(pop).save_to_png(os.path.join(SHOTS, "80-card.png"))
+    title.set_text("Quiet")
+    where.set_selected(1)
+    box.save()
+    yield ("wait", 400)
+    check("its name and folder are kept", node["title"] == "Quiet" and marks.parent(node) is news and w._mark_card is None)
+    p2 = w.open_tab(f"{BASE}/page2.html", select=True)
+    yield ("until", lambda: loaded(p2)() and p2.title, 10)
+    key(w, Gdk.KEY_d, C | S)
+    yield ("wait", 400)
+    check("the next page goes in the same folder", marks.parent(marks.find(p2.url)) is news)
+    box = w._mark_card.card
+    box.parts[2].set_selected(2)
+    box.parts[3].set_text("Later")
+    box.save()
+    yield ("wait", 400)
+    later = marks.parent(marks.find(p2.url))
+    check("or in a new one, made there", later is not None and later["title"] == "Later" and later in marks.tree)
+    key(w, Gdk.KEY_d, C | S)
+    yield ("wait", 400)
+    pop = w._mark_card
+    check("a page that is kept shows its card", "In your bookmarks" in texts(pop) and len(marks.items()) == 2)
+    next(b for b in walk(pop) if isinstance(b, Gtk.Button) and b.get_label() == "Remove").emit("clicked")
+    yield ("wait", 400)
+    check("Remove takes it out", marks.find(p2.url) is None and not later["children"])
+
+    # -- the page: put in order by dragging
+    for i in range(3):
+        marks.add(f"M{i}", f"https://m{i}.example/", news)
+    key(w, Gdk.KEY_o, C | S)
+    yield ("wait", 500)
+    page = w.active.native
+
+    def names(f):
+        return [n["title"] for n in f["children"]]
+
+    def let_go(onto, n, low):
+        drop = next(c for c in onto.observe_controllers() if isinstance(c, Gtk.DropTarget))
+        return drop.emit("drop", f"mark:{n['id']}", 5.0, onto.get_height() * (0.9 if low else 0.1))
+
+    def row(title):
+        return next(x for x in walk(page) if getattr(x, "node", None) is not None and x.node["title"] == title)
+
+    let_go(row("Quiet"), marks.find("https://m2.example/"), False)
+    yield ("wait", 200)
+    first = names(news)
+    let_go(row("M1"), marks.find("https://m2.example/"), True)
+    yield ("wait", 200)
+    check("bookmarks are put in order", first == ["M2", "Quiet", "M0", "M1"] and names(news) == ["Quiet", "M0", "M1", "M2"],
+          f"{first} {names(news)}")
+    head = next(x for x in walk(page) if isinstance(x, Gtk.Label) and x.get_label() == "Later").get_parent()
+    let_go(head, marks.find("https://m0.example/"), False)
+    yield ("wait", 200)
+    check("and dropped in a folder", names(later) == ["M0"] and names(news) == ["Quiet", "M1", "M2"])
+    shot(w, "81-page")
+
+    # -- a folder as a group
+    n = len(w.tabs)
+    door = next(b for b in walk(page) if isinstance(b, Gtk.Button) and b.get_tooltip_text() == "Open them all in a group")
+    door.emit("clicked")
+    yield ("wait", 500)
+    got = [x for x in w.tabs if x.group is not None and x.group.name == "News"]
+    check("a folder opens as a group, only its first page loaded", len(got) == 3 and len(w.tabs) == n + 3 and w.active is got[0]
+          and all(x.view is None and x.asleep for x in got[1:]), f"{[(x.url, x.asleep) for x in got]}")
+    w._group_action(got[0].group, "close")
+    yield ("wait", 400)
+
+    # -- the bar
+    key(w, Gdk.KEY_b, C | S)
+    marks.add("Example", f"{BASE}/page2.html?bar")
+    yield ("wait", 500)
+    bar = w.marks_bar
+    shown = [b.node["title"] for b in bar.line.items]
+    b, c = bounds(bar, w.card), bounds(w.stack, w.card)
+    check("the bar shows the top level, above the page", app.settings["bookmarks_bar"] and bar.get_mapped()
+          and shown == ["News", "Later", "Example"] and b[1] < 3 and c[1] >= b[1] + b[3] - 1, f"{shown} {b} {c}")
+    shot(w, "82-bar")
+    w.select(t)
+    count = len(w.tabs)
+    bar.line.items[2].emit("clicked")
+    yield ("until", loaded(t, "bar"), 8)
+    check("a click opens it here", t.url.endswith("page2.html?bar") and len(w.tabs) == count, t.url)
+    folder = bar.line.items[0]
+    folder.popup()
+    yield ("wait", 400)
+    seen = texts(folder.get_popover())
+    check("a folder drops its list", "Quiet" in seen and "Open All in a Group" in seen, str(seen))
+    render(folder.get_popover()).save_to_png(os.path.join(SHOTS, "83-bar-folder.png"))
+    folder.popdown()
+    for i in range(30):
+        marks.add(f"Number {i}", f"https://n{i}.example/")
+    yield ("wait", 400)
+    fit = bar.line.fit
+    more = bar.line.more
+    check("what doesn't fit is behind »", 3 < fit < 33 and more.get_child_visible()
+          and w.root.get_width() <= 1280, f"{fit} of {len(bar.line.items)}")
+    more.popup()
+    yield ("wait", 400)
+    check("and listed there", len([x for x in texts(more.get_popover()) if x.startswith("Number")]) == 33 - fit)
+    more.popdown()
+    menu = bar._right(bar.line.items[2], marks.tree[2])
+    yield ("wait", 300)
+    check("a right click has its menu", "Edit…" in texts(menu) and "Hide This Bar" in texts(menu))
+    menu.popdown()
+    key(w, Gdk.KEY_b, C | S)
+    yield ("wait", 200)
+    check("Ctrl+Shift+B puts it away, and it lets go", not bar.get_visible() and bar._changed not in marks.watchers)
+
+    # -- all tabs
+    pages_ = [x for x in w.tabs if x.url.startswith("http")]
+    d = w.bookmark_all()
+    yield ("wait", 400)
+    d.name.set_text("Session")
+    d.emit("response", "save")
+    d.force_close()
+    kept = next(f for f, _p in marks.folders() if f["title"] == "Session")
+    check("all tabs are kept in a folder", [x["url"] for x in kept["children"]] == [x.url for x in pages_], str(kept))
+    yield ("wait", 400)
+
+    # -- groups by site
+    urls = ("https://www.example.com/a", "https://two.test/", "https://mail.example.com/b", "https://three.test/")
+    a, b1, c1, d1 = (w.open_tab(u, select=False, title=u, lazy=True) for u in urls)
+    key(w, Gdk.KEY_s, C | Gdk.ModifierType.ALT_MASK)
+    yield ("wait", 700)
+    check("tabs are grouped by site", a.group is not None and a.group is c1.group and a.group.name == "example.com"
+          and b1.group is None and d1.group is None and w.tabs.index(c1) == w.tabs.index(a) + 1,
+          f"{[(x.url, x.group and x.group.name) for x in w.tabs]}")
+    e = w.open_tab("https://example.com/late", select=False, title="late", lazy=True)
+    e.group = None
+    w.group_by_site()
+    check("a later one joins its site's group", e.group is not None and e.group is a.group)
+    shot(w, "84-by-site")
+    w.ungroup_all()
+    check("and all come apart again", all(x.group is None for x in w.tabs if not x.pinned))
+    app.settings["group_links"] = True
+    w.select(p2)
+    link = w.open_from(f"{BASE}/article.html?link", p2)
+    check("a link opened behind its page is grouped with it", link.group is not None and link.group is p2.group
+          and w.active is p2, f"{link.group and link.group.name}")
+    app.settings["group_links"] = False
+    yield ("wait", 300)
+
+
 def strip_phase(app):
     """The tabs on each side of the window: placed, folded, highlighted."""
     from seek.groups import Group
@@ -2532,6 +2694,7 @@ def field_phase(app):
     w.select(t)
     key(w, Gdk.KEY_d, C | S)
     key(w, Gdk.KEY_d, C | S)
+    yield ("wait", 300)
     marks = app.bookmarks
     check("Ctrl+Shift+D keeps the page, once", [n["title"] for n in marks.items()] == ["The Quiet Article"], str(marks.tree))
     home = marks.add_folder("Home")
@@ -4362,7 +4525,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase}[PHASE](self))
 
 
 app = Test()

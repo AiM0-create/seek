@@ -50,6 +50,18 @@ def of(tabs):
     return list(dict.fromkeys(t.group for t in tabs if t.group is not None))
 
 
+def by_site(tabs, site):
+    """[(the site, its group or None, the loose tabs that go in it)]: two or
+    more loose tabs of one site, or any of a site that has its group.
+    `site(tab)`: its name, or None for a tab that stays out."""
+    loose, have = {}, {g.name: g for g in of(tabs) if not g.pinned}
+    for t in tabs:
+        name = site(t) if t.group is None and not t.pinned else None
+        if name:
+            loose.setdefault(name, []).append(t)
+    return [(name, have.get(name), ts) for name, ts in loose.items() if name in have or len(ts) > 1]
+
+
 def pins(tabs):
     return sum(1 for t in tabs if t.pinned)
 

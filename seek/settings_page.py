@@ -212,6 +212,8 @@ SECTIONS = [
                 "sidebar column position strip horizontal fold hide collapse"),
             Row("Address bar above the page", "Back, forward, reload and the address in a row. Off, Ctrl+L brings the "
                 "address when you need it", toggle("address_bar", _show_bar), "toolbar url navigation buttons top"),
+            Row("Bookmarks bar above the page", "The bookmarks in no folder, and the folders. Ctrl+Shift+B",
+                toggle("bookmarks_bar", lambda page, on: page.app.set_marks_bar(on)), "favourites favorites toolbar"),
         ]),
         ("Advanced", [
             Row("Smooth wheel scrolling", "Each notch of a mouse wheel glides. Uses more of the processor",
@@ -235,6 +237,12 @@ SECTIONS = [
             Row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways "
                 "over the tabs, or Ctrl+Alt+1 to 9", button("Open", lambda page: page.window.open_page("spaces")),
                 "profiles workspaces accounts containers work personal"),
+        ]),
+        ("Groups", [
+            Row("Group links with their page", "A link opened behind the page you're on goes in a group with it, named after "
+                "the site", toggle("group_links"), "ctrl click middle tab groups automatic"),
+            Row("Group tabs by site", "Once, for the tabs open now. Also in the menu, or Ctrl+Alt+S",
+                button("Group", lambda page: page.window.group_by_site()), "sort organise organize tidy smart automatic"),
         ]),
         ("Tidying up", [
             Row("Close tabs left alone for", "Pinned tabs, tabs playing sound and tabs with something typed in them stay",

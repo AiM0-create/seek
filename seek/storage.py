@@ -151,6 +151,10 @@ DEFAULT_SETTINGS = {
     "seen_version": "",
     # The row with back, forward, reload and the address, above the page.
     "address_bar": False,
+    # The bookmarks above the page.
+    "bookmarks_bar": False,
+    # A link opened behind its page goes in a group with it.
+    "group_links": False,
     # A link from another app opens in a small window of its own, this big.
     "little_window": True,
     "little_size": [900, 640],

@@ -83,3 +83,8 @@
 .plate .shortcuts { padding: 9px 14px; }
 .plate-secret { font-family: monospace; font-size: 9pt; color: var(--muted); }
 .find-bar.save-offer { padding: 14px 16px; }
+
+/* where a dragged bookmark would go */
+.plate-card > *:drop(active) { box-shadow: inset 0 2px var(--muted); }
+.plate-group:drop(active), *:drop(active) > .plate-group { color: var(--ink); }
+popover .plate { background: none; }

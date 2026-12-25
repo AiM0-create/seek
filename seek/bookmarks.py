@@ -56,6 +56,7 @@ class Bookmarks:
         self.path = path
         self.tree = _checked(storage.read_json(path, []))
         self.watchers = []
+        self.last = None  # the id of the folder last chosen in a page's card: the next goes there too
 
     def changed(self):
         storage.write_json(self.path, self.tree)
@@ -77,6 +78,13 @@ class Bookmarks:
 
     def folders(self):
         return [(n, path) for n, path, _l in self.walk() if is_folder(n)]
+
+    def by_id(self, id_):
+        return next((n for n, _p, _l in self.walk() if n["id"] == id_), None) if id_ else None
+
+    def parent(self, node):
+        """The folder it is in; None at the top."""
+        return next((f for f, _p in self.folders() if any(n["id"] == node["id"] for n in f["children"])), None)
 
     def find(self, url):
         key = page_key(url)
@@ -121,8 +129,9 @@ class Bookmarks:
         self.changed()
         return n
 
-    def add_folder(self, title, into=None):
-        n = folder(title)
+    def add_folder(self, title, into=None, items=()):
+        """`items`: [(title, url)] it begins with."""
+        n = folder(title, [item(t, u) for t, u in items])
         (into["children"] if into is not None else self.tree).append(n)
         self.changed()
         return n
@@ -140,14 +149,18 @@ class Bookmarks:
             node["url"] = url
         self.changed()
 
-    def move(self, node, into):
-        """Into a folder, or the top for None; never into itself."""
+    def move(self, node, into, before=None):
+        """Into a folder, or the top for None, in front of `before` or last;
+        never into itself."""
+        if node is before:
+            return False
         if node is into or is_folder(node) and any(n is into for n, _p, _l in self.walk(node["children"])):
             return False
         for n, _path, where in self.walk():
             if n is node:
                 where.remove(n)
-                (into["children"] if into is not None else self.tree).append(n)
+                there = into["children"] if into is not None else self.tree
+                there.insert(next((i for i, x in enumerate(there) if x is before), len(there)), n)
                 self.changed()
                 return True
         return False

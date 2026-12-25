@@ -81,6 +81,7 @@ KEYS = {
         Gdk.KEY_c: lambda w: w.copy_url(),
         Gdk.KEY_d: lambda w: w.bookmark(),
         Gdk.KEY_o: lambda w: w.open_page("bookmarks"),
+        Gdk.KEY_b: lambda w: w.app.set_marks_bar(not w.app.settings["bookmarks_bar"]),
         Gdk.KEY_g: lambda w: w.find_bar.step(-1),
         Gdk.KEY_i: _inspect,
         Gdk.KEY_ISO_Left_Tab: lambda w: w.switcher.step(-1),
@@ -95,6 +96,7 @@ KEYS = {
         Gdk.KEY_k: lambda w: w.step_space(1),
         Gdk.KEY_j: lambda w: w.step_space(-1),
         Gdk.KEY_g: lambda w: w.new_group(),
+        Gdk.KEY_s: lambda w: w.group_by_site(),
     },
     ALT: {
         Gdk.KEY_Left: _back,

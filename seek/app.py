@@ -150,6 +150,11 @@ class SeekApp(Adw.Application):
             if profile is not None:
                 profile.apply_cookies()
 
+    def set_marks_bar(self, on):
+        self.settings["bookmarks_bar"] = on
+        for w in self.windows:
+            w.show_marks(on)
+
     def setting_came(self, key):
         """A setting changed elsewhere than on its page: what it does, now."""
         if key == "theme":
@@ -160,6 +165,8 @@ class SeekApp(Adw.Application):
             self.apply_cookies()
         elif key == "smooth_scrolling" and self._web_settings is not None:
             self._web_settings.set_enable_smooth_scrolling(self.settings[key])
+        elif key == "bookmarks_bar":
+            self.set_marks_bar(self.settings[key])
         elif key in ("sidebar_side", "address_bar"):
             for w in self.windows:
                 w.set_column_side(self.settings[key]) if key == "sidebar_side" else w.show_bar(self.settings[key])
