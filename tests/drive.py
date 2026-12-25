@@ -3574,7 +3574,7 @@ def asleep_phase(app):
     for t in tabs:
         yield ("until", lambda t=t: t.title == "token null" and not t.loading, 10)
         yield ("js", t, "window.held = Array.from({length: 40}, () => new Uint8Array(1 << 20).fill(7)); 1")
-    for t in (a, b, c, d, e, other):
+    for t in [t for t in w.all_tabs() if t is not front and t not in tabs]:  # the last phase's too
         w.close_tab(t, really=True, remember=False)
     w.select(front)
     for i, t in enumerate(tabs):
