@@ -15,20 +15,22 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango, WebKit  # noqa: E402
 
-from . import motion, pages, storage  # noqa: E402
-from . import groups, covers, pictures  # noqa: E402
+from . import covers, groups, keys, motion, pages, pictures, shortcuts, storage  # noqa: E402
 from .spaces import COLOURS  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
 from .column import Column  # noqa: E402
 from .field import Field  # noqa: E402
+from .findbar import FindBar  # noqa: E402
+from .menu import Menu  # noqa: E402
 from .peek import Peek  # noqa: E402
 from .preview import Preview  # noqa: E402
 from .scalebin import cut  # noqa: E402
 from .split import Pair  # noqa: E402
 from .switcher import Switcher  # noqa: E402
 from .tab import Tab  # noqa: E402
+from .timer import Timer  # noqa: E402
 from .address import clean  # noqa: E402
 from .names import address as shown_address  # noqa: E402
 from .web import HERE, bare, host_of  # noqa: E402
@@ -40,59 +42,6 @@ TOAST_MS = 2600
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
 LINK_MS = 120     # a link's address goes this long after the pointer has left it
 DROP_EDGE = 120   # a tab dropped this close to the page's side opens beside it
-
-# (group, [(what it does, "keys / other keys")]), in two columns.
-SHORTCUTS = (
-    (
-        ("Tabs", [
-            ("New tab", "Ctrl T"), ("Close tab", "Ctrl W"), ("Reopen closed tab", "Ctrl Shift T"),
-            ("Find an open tab", "Ctrl K"), ("Back to the last used tab, or hold for all", "Ctrl Tab"),
-            ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"), ("Open a page beside this one", "Ctrl Alt N"),
-            ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"), ("Move tab", "Ctrl Shift PgUp / PgDn"),
-            ("Pin or unpin", "Ctrl D"), ("Put in a new group", "Ctrl Alt G"), ("Fold the tab column", "Ctrl S")]),
-        ("Links", [
-            ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"),
-            ("Open in front", "Ctrl Shift click"), ("Open beside this page", "Alt click"), ("From the address field", "Alt Enter / Ctrl Enter")]),
-        ("Windows", [
-            ("New window", "Ctrl N"), ("New private window", "Ctrl Shift N"), ("Full screen", "F11"),
-            ("Quit", "Ctrl Q")]),
-    ),
-    (
-        ("Getting around", [
-            ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
-            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D")]),
-        ("On the page", [
-            ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
-            ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"),
-            ("Hide elements", "Ctrl Shift H"), ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"),
-            ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
-        ("Spaces", [("Go to space 1 … 9", "Ctrl Alt 1…9"), ("Next / previous", "Ctrl Alt K / Ctrl Alt J")]),
-        ("Seek", [
-            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"),
-            ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
-    ),
-)
-
-
-def _key_caps(keys):
-    """"Ctrl G / Ctrl Shift G" as keycaps, with a slash between the two."""
-    box = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
-    for key in keys.split():
-        cap = Gtk.Label(label=key)
-        cap.add_css_class("shortcuts-or" if key == "/" else "keycap")
-        box.append(cap)
-    return box
-
-
-def _together(tabs):
-    """The tabs with the two of each split next to each other, in its order."""
-    out, seen = [], set()
-    for t in tabs:
-        for x in t.pair.tabs if t.pair is not None else (t,):
-            if id(x) not in seen:
-                seen.add(id(x))
-                out.append(x)
-    return out
 
 
 def unplug(window):
@@ -141,11 +90,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.closing = False  # set once close-request is under way
         self.closed = []  # (record, index, space, group) for Ctrl+Shift+T
         self.folded = False
-        self._shown = False        # a folded column, slid out over the page
-        self._grace = None
-        self._picture_timer = None
-        self._toast_timer = None
-        self._link_timer = None
+        self.column_shown = False        # a folded column, slid out over the page
+        self._grace, self._picture_timer, self._toast_timer, self._link_timer = self._timers = [Timer() for _ in range(4)]
         self._fold_before_page_fullscreen = None
         self._site_card = None  # built the first time it's opened
         self.set_default_size(1280, 820)
@@ -204,7 +150,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.column.connect("tab-card", lambda _c, t: self.open_site_card(t, self.column.anchor_for(t)))
         self.column.site_button.connect(
             "clicked", lambda b: self.open_site_card(self.active, b))
-        self.main_pop = Gtk.Popover()
+        self.main_pop = Menu()
         self.column.menu_button.set_popover(self.main_pop)
         self.column.menu_button.set_create_popup_func(lambda _b: self._fill_main_menu())
 
@@ -222,8 +168,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.empty, "empty")
         self.stack.set_vexpand(True)
         # Over a tab that is waking: its page as it was (covers.py).
-        self.cover = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_target=False, visible=False)
-        self._cover_of = self._cover_timer = None
+        self.cover = covers.Cover()
         pages_ = Gtk.Overlay(child=self.stack)
         pages_.add_overlay(self.cover)
         self.bar = AddressBar(self)
@@ -267,7 +212,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.toast_label.set_visible(False)
         self.card.add_overlay(self.toast_label)
 
-        self.find_bar = self._build_find()
+        self.find_bar = FindBar(self)
         self.card.add_overlay(self.find_bar)
 
         self.field = Field(self)
@@ -306,7 +251,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.root.add_controller(edge)
         self._edge = edge
         over = Gtk.EventControllerMotion()
-        over.connect("enter", lambda *_: self._stop_grace())
+        over.connect("enter", lambda *_: self._grace.stop())
         over.connect("leave", lambda *_: self._start_grace())
         self.column.add_controller(over)
         self._over_column = over
@@ -319,40 +264,6 @@ class BrowserWindow(Adw.ApplicationWindow):
     def _set_card_gap(self, gap):
         for side in ("top", "bottom", "start", "end"):
             getattr(self.card, f"set_margin_{side}")(gap)
-
-    def _build_find(self):
-        box = Gtk.Box(spacing=4)
-        box.add_css_class("find-bar")
-        box.set_halign(Gtk.Align.END)
-        box.set_valign(Gtk.Align.START)
-        box.set_margin_top(10)
-        box.set_margin_end(12)
-        self.find_entry = Gtk.SearchEntry()
-        self.find_entry.set_size_request(220, -1)
-        self.find_entry.connect("search-changed", lambda e: self.find(e.get_text()))
-        self.find_entry.connect("activate", lambda *_: self.find_step(1))
-        self.find_entry.connect("next-match", lambda *_: self.find_step(1))
-        self.find_entry.connect("previous-match", lambda *_: self.find_step(-1))
-        self.find_entry.connect("stop-search", lambda *_: self.close_find())
-        keys = Gtk.EventControllerKey()
-        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._on_find_key)
-        self.find_entry.add_controller(keys)
-        self.find_count = Gtk.Label()
-        self.find_count.add_css_class("dim")
-        box.append(self.find_entry)
-        box.append(self.find_count)
-        for icon, step in (("go-up-symbolic", -1), ("go-down-symbolic", 1)):
-            b = Gtk.Button.new_from_icon_name(icon)
-            b.add_css_class("flat")
-            b.connect("clicked", lambda _b, s=step: self.find_step(s))
-            box.append(b)
-        x = Gtk.Button.new_from_icon_name("window-close-symbolic")
-        x.add_css_class("flat")
-        x.connect("clicked", lambda *_: self.close_find())
-        box.append(x)
-        box.set_visible(False)
-        return box
 
     def _follow_dark(self):
         dark = Adw.StyleManager.get_default().get_dark()
@@ -390,12 +301,6 @@ class BrowserWindow(Adw.ApplicationWindow):
         rect.height = root.get_height()
         return True
 
-    set_sidebar_side = set_column_side  # today's name
-
-    def toggle_sidebar(self, show=None):
-        """Today's show/hide of the tabs, now folding: show=False folds."""
-        self.fold(not self.folded if show is None else not show)
-
     def fold(self, folded):
         """Folded, the card takes the whole window; the column waits off the
         edge and slides out over the page when the pointer pushes there."""
@@ -404,9 +309,9 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         self.folded = folded
         col = self.column
-        self._stop_grace()
+        self._grace.stop()
         motion.cancel(col, "offset")
-        self._shown = False
+        self.column_shown = False
         if folded:
             self.box.remove(col)
             col.add_css_class("over")
@@ -420,7 +325,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.app.save_soon()
 
     def _slide(self, out):
-        self._shown = out
+        self.column_shown = out
         to = 0 if out else -self.column.width
         anim = motion.animate(self.column, motion.prop(self.column, "offset"), to, "out" if out else "in")
         if isinstance(anim, Adw.SpringAnimation):
@@ -431,44 +336,35 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         width = self.root.get_width()
         left = self.column.side == "left"
-        if not self._shown:
+        if not self.column_shown:
             if self.is_fullscreen():
                 return
             if (x <= HOT_EDGE) if left else (x >= width - HOT_EDGE):
-                self._stop_grace()
+                self._grace.stop()
                 self._slide(True)
             return
         inside = x < self.column.width if left else x > width - self.column.width
         if inside:
-            self._stop_grace()
+            self._grace.stop()
         else:
             self._start_grace()
 
     def _start_grace(self):
-        if not self.folded or not self._shown or self._grace is not None:
-            return
-        self._grace = GLib.timeout_add(GRACE_MS, self._grace_over)
-
-    def _stop_grace(self):
-        if self._grace is not None:
-            GLib.source_remove(self._grace)
-            self._grace = None
+        if self.folded and self.column_shown and not self._grace.running:
+            self._grace.start(GRACE_MS, self._grace_over)
 
     def _grace_over(self):
-        self._grace = None
-        col = self.column
-        if not self.folded or not self._shown:
-            return False
-        if self.site_card_open() or col.menu_button.get_active():
-            self._grace = GLib.timeout_add(GRACE_MS, self._grace_over)  # a menu is open
-            return False
-        self._slide(False)
-        return False
+        if not self.folded or not self.column_shown:
+            return
+        if self.site_card_open() or self.column.menu_button.get_active():
+            self._start_grace()  # a menu is open
+        else:
+            self._slide(False)
 
     # -- tabs ------------------------------------------------------------------------
 
     def refresh_rows(self, animate=False):
-        self.tabs = groups.arranged(_together(self.tabs))
+        self.tabs = groups.arranged(groups.together(self.tabs))
         self.column.set_tabs(self.tabs, self.active, animate=animate)
         self.app.save_soon()
 
@@ -489,17 +385,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         if folder and not tab.pinned:
             self.separate(tab, refresh=False)
             tab.pinned, tab.home = True, tab.url
-        for t in tab.pair.tabs if tab.pair is not None else (tab,):
+        for t in tab.both:
             t.group = group
-        if tab.pair is not None:
-            index -= tab.pair.other(tab) in [t for t in self.tabs if t is not tab][:index]
-        for t in tab.pair.tabs if tab.pair is not None else (tab,):
-            self.tabs.remove(t)
-        pins = 0 if tab.pinned else sum(1 for t in self.tabs if t.pinned)
-        at = max(pins, min(index, len(self.tabs)))
-        if 0 < at < len(self.tabs) and self.tabs[at].pair is not None and self.tabs[at].pair is self.tabs[at - 1].pair:
-            at += 1  # not between two that are together
-        self.tabs[at:at] = tab.pair.tabs if tab.pair is not None else (tab,)
+        self.tabs = groups.put(self.tabs, tab, index)
         self.refresh_rows(animate=True)
 
     def _tab_action(self, tab, action):
@@ -541,7 +429,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.open_site_card(tab, self.column.anchor_for(tab))
 
     def _insert_tab(self, tab, after, pinned=False, select=False):
-        pins = sum(1 for t in self.tabs if t.pinned)
+        pins = groups.pins(self.tabs)
         if pinned:
             idx = pins
         elif after is not None and after in self.tabs:
@@ -595,7 +483,7 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.refresh_rows(animate=self.get_mapped())
         if lazy:
             # After the window is shown: asking starts the network session.
-            GLib.idle_add(lambda: (tab in self.tabs and self._favicon_for_sleeping(tab), False)[1])
+            GLib.idle_add(self._favicon_for_sleeping, tab)
         elif url:
             # Not for a tab closed while the rules were loading.
             self.app.shield.when_ready(lambda: tab.alive and tab.view is None and tab.load(url))
@@ -615,7 +503,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         return self.open_tab(url)
 
     def _favicon_for_sleeping(self, tab):
-        if self.profile.private or not tab.url or pages.kind_of(tab.url) is not None:
+        if tab not in self.tabs or self.profile.private or not tab.url or pages.kind_of(tab.url) is not None:
             return
         try:
             db = tab.profile.session.get_website_data_manager().get_favicon_database()
@@ -645,9 +533,11 @@ class BrowserWindow(Adw.ApplicationWindow):
             self._leave(prev)
             self.update_row(prev)
         self.preview.hide()
-        if tab is not self._cover_of:
-            (self._cover if tab.asleep else lambda _t: self._uncover())(tab)
-        for t in tab.pair.tabs if tab.pair is not None else (tab,):
+        if tab.asleep and tab is not self.cover.of:
+            self.cover.lay(tab)
+        elif tab is not self.cover.of:
+            self.cover.lift()
+        for t in tab.both:
             self.app.load_queue.shown(id(t))
             if t.asleep and (t.state or t.url):
                 self.app.shield.when_ready(lambda t=t: t.alive and t.wake())
@@ -662,8 +552,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.update_row(tab)
         self.tab_changed(tab)
         self.update_progress(tab)
-        if self.find_bar.get_visible():
-            self.find(self.find_entry.get_text())
+        self.find_bar.again()
         if tab.view and not self.field.get_visible():
             tab.view.grab_focus()
         self.app.save_soon()
@@ -712,8 +601,8 @@ class BrowserWindow(Adw.ApplicationWindow):
         partner = tab.pair.other(tab) if tab.pair is not None else None
         self.separate(tab, refresh=False)
         covers.forget(tab)
-        if tab is self._cover_of:
-            self._uncover()
+        if tab is self.cover.of:
+            self.cover.lift()
         i = self.tabs.index(tab)
         self.tabs.remove(tab)
         for t in self.tabs:
@@ -732,12 +621,15 @@ class BrowserWindow(Adw.ApplicationWindow):
             if nxt:
                 self.select(nxt, column=False)
             else:
-                self.stack.set_visible_child(self.empty)
-                self.tab_changed(None)
-                self.update_progress(None)
+                self._show_nothing()
                 self._emptied()
             return
         self.refresh_rows(animate=True)
+
+    def _show_nothing(self):
+        self.stack.set_visible_child(self.empty)
+        self.tab_changed(None)
+        self.update_progress(None)
 
     def _emptied(self):
         self.field.open("new")
@@ -760,16 +652,11 @@ class BrowserWindow(Adw.ApplicationWindow):
             return
         tab.last_active = tab.left = time.time()
 
-        if self._picture_timer is not None:
-            GLib.source_remove(self._picture_timer)
-
         def picture():
-            self._picture_timer = None
             if tab in self.tabs and tab.alive and not self.on_screen(tab):
                 pictures.take(tab, lambda: pictures.forget(self.tabs))
-            return False
 
-        self._picture_timer = GLib.timeout_add(PICTURE_MS, picture)
+        self._picture_timer.start(PICTURE_MS, picture)
 
     def _left(self):
         """The window isn't the one in use any more."""
@@ -818,8 +705,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.peek_panel.close(animate=False)
         self.field.close()
         self._left()
-        if self.find_bar.get_visible():
-            self.close_find()
+        self.find_bar.close()
         self._leave(self.active)
         self._swap(space)
         self._spaces_changed()
@@ -827,14 +713,12 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.column.slide_in(side)
         for t in self.tabs:
             if t.asleep and t.favicon is None:
-                GLib.idle_add(lambda t=t: (t in self.tabs and self._favicon_for_sleeping(t), False)[1])
+                GLib.idle_add(self._favicon_for_sleeping, t)
         if self.active is not None:
             self.select(self.active)
         else:
-            self._uncover()
-            self.stack.set_visible_child(self.empty)
-            self.tab_changed(None)
-            self.update_progress(None)
+            self.cover.lift()
+            self._show_nothing()
             self.field.open("new")
         self._show_players()
 
@@ -863,13 +747,11 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _space_menu(self, space, button):
         from . import spaces_page
-        pop = Gtk.Popover()
-        box = self._menu_box()
-        self._menu_item(box, pop, "Edit…", lambda: spaces_page.edit(self, space))
+        pop = Menu()
+        pop.item("Edit…", lambda: spaces_page.edit(self, space))
         if self.app.spaces.several:
-            self._menu_item(box, pop, "Delete…", lambda: spaces_page.delete(self, space))
-        self._menu_item(box, pop, "All Spaces", lambda: self.open_page("spaces"))
-        pop.set_child(box)
+            pop.item("Delete…", lambda: spaces_page.delete(self, space))
+        pop.item("All Spaces", lambda: self.open_page("spaces"))
         pop.set_parent(button)
         pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
         pop.popup()
@@ -976,37 +858,18 @@ class BrowserWindow(Adw.ApplicationWindow):
             self._move_tab(tab, last + 1, group)
 
     def take_from_group(self, tab):
-        """Out of its group, to just after it. From a folder it's a square again."""
-        group = tab.group
-        if tab not in self.tabs or group is None:
-            return
-        both = tab.pair.tabs if tab.pair is not None else (tab,)
-        for t in both:
-            t.group = None
-            self.tabs.remove(t)
-        at = next((i + 1 for i in range(len(self.tabs) - 1, -1, -1) if self.tabs[i].group is group), None)
-        if at is None:
-            at = sum(1 for t in self.tabs if t.pinned) if not tab.pinned else 0
-        self.tabs[at:at] = both
-        self.refresh_rows(animate=True)
+        """Out of its group, to just after it."""
+        if tab in self.tabs and tab.group is not None:
+            self.tabs = groups.put_out(self.tabs, tab)
+            self.refresh_rows(animate=True)
 
     def move_group(self, group, before):
         """The whole group, to where the tab `before` is, or its group; None: last."""
         if before is not None and (before.group is group or before.pinned != group.pinned):
             return
-        moving = [t for t in self.tabs if t.group is group]
-        if not moving or (before is None and group.pinned):
+        if group not in groups.of(self.tabs) or (before is None and group.pinned):
             return
-        if before is not None:
-            whole = before.pair.tabs if before.pair is not None else (before,)
-            front = [i for i, t in enumerate(self.tabs)
-                     if t in whole or (before.group is not None and t.group is before.group)]
-            # Dragged down, it goes past what it's dropped on; up, before it.
-            down = self.tabs.index(moving[0]) < front[0]
-            mark = self.tabs[front[-1] if down else front[0]]
-        rest = [t for t in self.tabs if t.group is not group]
-        at = len(rest) if before is None else rest.index(mark) + down
-        self.tabs = rest[:at] + moving + rest[at:]
+        self.tabs = groups.moved(self.tabs, group, before)
         self.refresh_rows(animate=True)
 
     def _group_action(self, group, action):
@@ -1041,8 +904,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     # -- side by side ------------------------------------------------------------------
 
     def on_screen(self, tab):
-        a = self.active
-        return a is not None and (tab is a or (a.pair is not None and tab in a.pair.tabs))
+        return self.active is not None and tab in self.active.both
 
     def join(self, first, second, ratio=0.5, select=True):
         """Show two tabs side by side. False if they can't be."""
@@ -1172,9 +1034,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         if space != self.space:
             self.go_space(self.app.spaces.get(space))  # with the sign-ins it had
         tab = self.open_tab(rec["url"], select=False, title=rec["title"], state=rec["state"], lazy=True)
-        self.tabs.remove(tab)
-        pins = sum(1 for t in self.tabs if t.pinned)
-        self.tabs.insert(max(pins, min(i, len(self.tabs))), tab)
+        self.tabs = groups.put(self.tabs, tab, i)
         if group is not None and not group.pinned:
             tab.group = group  # back again with its first tab, if it had gone
         self._leave(self.active)
@@ -1188,8 +1048,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         tab.group = None
         tab.home = tab.url if tab.pinned else None
         self.tabs.remove(tab)
-        pins = sum(1 for t in self.tabs if t.pinned)
-        self.tabs.insert(pins, tab)
+        self.tabs.insert(groups.pins(self.tabs), tab)
         self.refresh_rows(animate=True)
         self.toast("Pinned" if tab.pinned else "Unpinned")
 
@@ -1197,35 +1056,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         t = self.active
         if not t or t.pinned:
             return
-        both = t.pair.tabs if t.pair is not None else (t,)
-        # Past one tab, or both of a split. The two of a split move as one.
-        items = []
-        for x in self.tabs:
-            item = [x] if x.pair is None else list(x.pair.tabs)
-            if item not in items:
-                items.append(item)
-        i = next(n for n, item in enumerate(items) if t in item)
-        j = i + step
-        beyond = items[j][0] if 0 <= j < len(items) and not items[j][0].pinned else None
-        if t.group is not None and (beyond is None or beyond.group is not t.group):
-            for x in both:
-                x.group = None  # at its end: out of the group, and no further
-            self.refresh_rows(animate=True)
-        elif beyond is None:
-            return
-        elif beyond.group is not t.group and not beyond.group.collapsed:
-            for x in both:
-                x.group = beyond.group  # into it, at the near end
-            self.refresh_rows(animate=True)
-        elif beyond.group is not t.group:
-            self.tabs = [x for x in self.tabs if x not in both]
-            past = [n for n, x in enumerate(self.tabs) if x.group is beyond.group]
-            at = past[-1] + 1 if step > 0 else past[0]
-            self.tabs[at:at] = both
-            self.refresh_rows(animate=True)
-        else:
-            items[i], items[j] = items[j], items[i]
-            self.tabs = [x for item in items for x in item]
+        order = groups.stepped(self.tabs, t, step)
+        if order is not None:
+            self.tabs = order
             self.refresh_rows(animate=True)
 
     def cycle(self, step):
@@ -1267,20 +1100,16 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.progress.set_visible(False)
 
     def show_link(self, uri):
-        if self._link_timer is not None:
-            GLib.source_remove(self._link_timer)
-            self._link_timer = None
+        self._link_timer.stop()
         if uri and self.app.settings["status_line"]:
             self.link_label.set_label(bare(shown_address(uri[:400])))
             self.link_label.set_visible(True)
         elif self.link_label.get_visible():
-            self._link_timer = GLib.timeout_add(LINK_MS, self._hide_link)
+            self._link_timer.start(LINK_MS, self._hide_link)
 
     def _hide_link(self):
-        self._link_timer = None
         self.link_label.set_visible(False)
         self.link_label.set_halign(Gtk.Align.START)
-        return False
 
     def _mind_the_link(self, _ctrl, x, y):
         """The link's address steps aside when the pointer comes to it."""
@@ -1292,142 +1121,30 @@ class BrowserWindow(Adw.ApplicationWindow):
             label.set_halign(Gtk.Align.END)
             self.card.queue_allocate()  # which places it; the label alone wouldn't move
 
-    # -- the picture over a waking tab ---------------------------------------------------
-
-    def _uncover(self, after=0):
-        """Take it off, at once or in a moment."""
-        if self._cover_timer is not None:
-            GLib.source_remove(self._cover_timer)
-            self._cover_timer = None
-        if after:
-            self._cover_timer = GLib.timeout_add(after, self._cover_over)
-        else:
-            self._cover_of = None
-            self.cover.set_visible(False)
-            self.cover.set_paintable(None)
-
-    def _cover_over(self):
-        self._cover_timer = None
-        self._uncover()
-        return False
-
-    def _cover(self, tab):
-        self._uncover()
-        path = covers.path_of(tab)
-        if tab.pair is None and path.exists():
-            self.cover.set_filename(str(path))
-            self.cover.set_visible(True)
-            self._cover_of = tab
-            self._uncover(covers.LONGEST_MS)
-
     def page_came(self, tab, after=0):
         """The tab's page has something to show, or never will."""
         covers.forget(tab)
-        if tab is self._cover_of:
-            self._uncover(after)
+        if tab is self.cover.of:
+            self.cover.lift(after)
 
     def toast(self, text):
         self.toast_label.set_label(text)
         self.toast_label.set_visible(True)
-        if self._toast_timer:
-            GLib.source_remove(self._toast_timer)
-
-        def hide():
-            self.toast_label.set_visible(False)
-            self._toast_timer = None
-            return False
-
-        self._toast_timer = GLib.timeout_add(TOAST_MS, hide)
+        self._toast_timer.start(TOAST_MS, self.toast_label.set_visible, False)
 
     def peek(self, uri, from_tab):
         self.peek_panel.open(uri, from_tab)
 
-    # -- finding in the page ----------------------------------------------------
-
-    def _page_tab(self):
+    def page_tab(self):
         """The tab the page shortcuts act on: the Peek's while one is open."""
         return self.peek_panel.tab if self.peek_panel.is_open() else self.active
 
-    def _find_view(self):
-        """The page Ctrl+F searches: the Peek's when one is open."""
-        tab = self._page_tab()
-        return tab.view if tab is not None else None
-
     def open_find(self):
-        tab = self._page_tab()
+        tab = self.page_tab()
         if tab is not None and tab.native is not None:
             tab.native.focus_find()
-            return
-        self.find_bar.set_visible(True)
-        self.find_entry.grab_focus()
-        self.find_entry.select_region(0, -1)
-
-    def close_find(self):
-        self.find_bar.set_visible(False)
-        v = self._find_view()
-        if v is not None:
-            v.get_find_controller().search_finish()
-            v.grab_focus()
-
-    def find(self, text):
-        v = self._find_view()
-        if not v:
-            return
-        fc = v.get_find_controller()
-        if not text:
-            fc.search_finish()
-            self.find_count.set_label("")
-            return
-        opts = WebKit.FindOptions.CASE_INSENSITIVE | WebKit.FindOptions.WRAP_AROUND
-        fc.count_matches(text, opts, 1000)
-        fc.search(text, opts, 1000)
-
-    def find_step(self, step):
-        v = self._find_view()
-        if v:
-            fc = v.get_find_controller()
-            (fc.search_next if step > 0 else fc.search_previous)()
-
-    def on_find_count(self, fc, count):
-        self.find_count.set_label("No matches" if not count else f"{count} match{'es' if count != 1 else ''}")
-
-    def _on_find_key(self, _ctrl, keyval, _code, state):
-        if keyval == Gdk.KEY_Escape:
-            self.close_find()
-            return True
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state & Gdk.ModifierType.SHIFT_MASK:
-            self.find_step(-1)
-            return True
-        return False
-
-    # -- menus ------------------------------------------------------------------------
-
-    @staticmethod
-    def _menu_box():
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.add_css_class("menu-box")
-        return box
-
-    def _menu_item(self, box, pop, label, fn, accel="", sensitive=True):
-        b = Gtk.Button()
-        b.add_css_class("flat")
-        b.add_css_class("menu-item")
-        row = Gtk.Box(spacing=16)
-        row.append(Gtk.Label(label=label, xalign=0, hexpand=True))
-        if accel:
-            a = Gtk.Label(label=accel, xalign=1)
-            a.add_css_class("dim")
-            row.append(a)
-        b.set_child(row)
-        b.set_sensitive(sensitive)
-
-        def clicked(_b):
-            pop.popdown()
-            fn()
-
-        b.connect("clicked", clicked)
-        box.append(b)
-        return b
+        else:
+            self.find_bar.open()
 
     def set_blocking(self, host, on):
         self.app.shield.set_allowed(host, not on)
@@ -1438,7 +1155,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def toggle_dusk(self, tab=None):
         """Darken the site this tab is on, or leave it as it was made."""
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         dusk = self.app.dusk
         host = tab and tab.view is not None and dusk_site(tab.url)
         if not host:
@@ -1452,61 +1169,31 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.toast(f"{host} is darkened" if on else f"{host} is left as it was made")
 
     def _fill_main_menu(self):
-        pop = self.main_pop
-        box = self._menu_box()
-        item = lambda label, fn, accel="": self._menu_item(box, pop, label, fn, accel)  # noqa: E731
-        item("New Window", lambda: self.app.new_window(), "Ctrl+N")
-        item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
+        menu = self.main_pop
+        menu.empty()
+        menu.item("New Window", lambda: self.app.new_window(), "Ctrl+N")
+        menu.item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
         if self.space is not None:
-            item("New Space…", self.new_space)
-        item("Fold Tabs" if not self.folded else "Unfold Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
-        box.append(Gtk.Separator())
-
-        item("History", lambda: self.open_page("history"), "Ctrl+H")
-        item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
-        item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
-        item("Passwords", lambda: self.open_page("passwords"))
-        item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
-        item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
-        box.append(Gtk.Separator())
-        item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
-        item("Quit", self.app.quit_all, "Ctrl+Q")
-        pop.set_child(box)
+            menu.item("New Space…", self.new_space)
+        menu.item("Fold Tabs" if not self.folded else "Unfold Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
+        menu.line()
+        menu.item("History", lambda: self.open_page("history"), "Ctrl+H")
+        menu.item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
+        menu.item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
+        menu.item("Passwords", lambda: self.open_page("passwords"))
+        menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
+        menu.item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
+        menu.line()
+        menu.item("Keyboard Shortcuts", self.show_shortcuts, "Ctrl+?")
+        menu.item("Quit", self.app.quit_all, "Ctrl+Q")
 
     def show_shortcuts(self):
-        page = Gtk.Box(spacing=16, homogeneous=True)
-        page.add_css_class("shortcuts")
-        for groups in SHORTCUTS:
-            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-            for title, rows in groups:
-                group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                name = Gtk.Label(label=title, xalign=0)
-                name.add_css_class("shortcuts-title")
-                group.append(name)
-                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                card.add_css_class("shortcuts-card")
-                for what, keys in rows:
-                    row = Gtk.Box(spacing=12)
-                    row.append(Gtk.Label(label=what, xalign=0, hexpand=True))
-                    row.append(_key_caps(keys))
-                    card.append(row)
-                group.append(card)
-                column.append(group)
-            page.append(column)
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
-        scroller.set_child(page)
-        view = Adw.ToolbarView(content=scroller)
-        view.add_top_bar(Adw.HeaderBar())
-        d = Adw.Dialog(title="Keyboard Shortcuts", child=view, content_width=780)
-        if self.has_css_class("dark"):
-            d.add_css_class("dark")
-        d.present(self)
-        return d
+        return shortcuts.show(self)
 
     # -- page actions ---------------------------------------------------------------
 
     def toggle_reader(self, tab=None):
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if not tab or not tab.view:
             return
         if tab.reading:
@@ -1524,7 +1211,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         tab.run((HERE / "reader.js").read_text(), done)
 
     def start_hiding(self, tab=None):
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if tab and tab.view:
             self.app.picking = tab
             tab.run("__seek.picker()")
@@ -1532,7 +1219,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def bookmark(self, tab=None):
         """Keep the page in the bookmarks; its editing is in their page."""
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if tab is None or not tab.url.startswith(("http://", "https://", "file://")):
             return
         if self.profile.bookmarks.find(tab.url) is not None:
@@ -1542,14 +1229,14 @@ class BrowserWindow(Adw.ApplicationWindow):
         self.toast("Bookmarked")
 
     def copy_url(self, tab=None):
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if tab and tab.url:
             self.get_display().get_clipboard().set(tab.url)
             self.toast("Address copied")
 
     def copy_clean(self, url=None):
         """The address without what only tells the site who shared it."""
-        tab = self._page_tab()
+        tab = self.page_tab()
         url = url or (tab.url if tab is not None else "")
         if url:
             self.get_display().get_clipboard().set(clean(url))
@@ -1558,7 +1245,7 @@ class BrowserWindow(Adw.ApplicationWindow):
     def zoom(self, step, tab=None):
         """Zoom the page in or out by `step`, or back to 100% for 0. The
         site keeps it: its pages open at it (zoom.json)."""
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         v = tab and tab.view
         if not v:
             return
@@ -1569,7 +1256,7 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def print_page(self, tab=None):
         """The page's print dialog (WebKit's, over this window)."""
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if tab is None or tab.view is None:
             return
         WebKit.PrintOperation.new(tab.view).run_dialog(self)
@@ -1590,53 +1277,21 @@ class BrowserWindow(Adw.ApplicationWindow):
         """The site card for `tab` (the page shortcuts' tab when None),
         hanging from `anchor` (its row, its pin, the site at the column's
         foot) or from where the tab is. Again for the same tab, it goes."""
-        tab = tab or self._page_tab()
+        tab = tab or self.page_tab()
         if self.closing or tab is None or not tab.url or tab.native is not None:
             return False
         card = self.site_card
-        if card.is_open() and card.tab is tab:
-            card.close()
-            return False
         if card.is_open():
+            again = card.tab is tab
             card.close()
-        parent, rect, position, anchor = self._card_place(tab, anchor)
-        card.open(tab, parent, rect, position, anchor)
+            if again:
+                return False
+        card.open(tab, *card.place(tab, anchor))
         return True
 
     def close_site_card(self):
         if self.site_card_open():
             self._site_card.close()
-
-    def _card_place(self, tab, anchor):
-        """(parent, rect, side, anchor) for the card. Its parent is the window's
-        content, which has no gestures of its own: a click inside a popover
-        also goes through its parent's, and a row's would take it for a
-        click on the row."""
-        col = self.column
-        side = Gtk.PositionType.RIGHT if col.side == "left" else Gtk.PositionType.LEFT
-        if anchor is None:
-            if tab is self.peek_panel.tab and self.peek_panel.is_open():
-                anchor, side = self.peek_panel.host, Gtk.PositionType.BOTTOM
-            elif not self.folded or self._shown:
-                anchor = col.anchor_for(tab) or (col.site_button if col.site_button.get_visible() else None)
-        if anchor is col.site_button:
-            side = Gtk.PositionType.TOP
-        elif anchor is self.bar.site:
-            side = Gtk.PositionType.BOTTOM
-        rect = Gdk.Rectangle()
-        ok, b = anchor.compute_bounds(self.root) if anchor is not None and anchor.get_mapped() else (False, None)
-        if ok:
-            rect.x, rect.y = int(b.get_x()), int(b.get_y())
-            rect.width, rect.height = max(1, int(b.get_width())), max(1, int(b.get_height()))
-        else:
-            # Nothing to hang from (the column folded away): the page's top corner.
-            ok, b = self.card.compute_bounds(self.root)
-            x = (int(b.get_x()) if ok else GAP) + 24
-            if col.side == "right" and ok:
-                x = int(b.get_x() + b.get_width()) - 24
-            rect.x, rect.y, rect.width, rect.height = x, (int(b.get_y()) if ok else GAP) + 8, 1, 1
-            side = Gtk.PositionType.BOTTOM
-        return self.root, rect, side, anchor
 
     def _own_event(self, controller):
         """Whether the event `controller` is handling happened on this
@@ -1678,204 +1333,10 @@ class BrowserWindow(Adw.ApplicationWindow):
             self.fold(bool(was))
         return False
 
-    def on_permission(self, view, request, tab=None):
-        kinds = {
-            WebKit.GeolocationPermissionRequest: ("know your location", ["location"]),
-            WebKit.NotificationPermissionRequest: ("show notifications", ["notifications"]),
-            WebKit.UserMediaPermissionRequest: ("use your camera or microphone", ["camera", "microphone"]),
-            WebKit.ClipboardPermissionRequest: ("read your clipboard", []),
-        }
-        what, asked = next((v for k, v in kinds.items() if isinstance(request, k)), (None, []))
-        if what is None:
-            if isinstance(request, (WebKit.PointerLockPermissionRequest, WebKit.MediaKeySystemPermissionRequest)):
-                request.allow()  # games and DRM video; harmless, and expected
-            else:
-                request.deny()
-            return True
-        if isinstance(request, WebKit.UserMediaPermissionRequest):
-            screen = WebKit.user_media_permission_is_for_display_device(request)
-            audio, video = request.props.is_for_audio_device, request.props.is_for_video_device
-            if screen:
-                what, asked = "see your screen", []  # asked every time
-            elif audio and not video:
-                what, asked = "use your microphone", ["microphone"]
-            elif video and not audio:
-                what, asked = "use your camera", ["camera"]
-        # The page that is there, not one on its way: a page can start for
-        # another site and ask in its name.
-        here = tab.here if tab is not None else view.get_uri()
-        return self.ask_permission(host_of(here or ""), what, asked, request.allow, request.deny, tab)
-
-    def ask_permission(self, host, what, kinds, allow, deny, tab=None):
-        """Ask whether `host` may `what` ("know your location"), unless it was
-        answered already this session for every one of `kinds` (camera,
-        microphone, location, notifications). The answer is remembered for
-        them; the site card's Forget lets the site ask again. Exactly one of
-        allow() and deny() is called, once."""
-        store = (tab.profile if tab is not None else self.profile).permissions
-        if not host:
-            kinds = []  # nobody to remember it for
-        known = store.answer(host, kinds)
-        if known is not None:
-            (allow if known else deny)()
-            return True
-        d = Adw.AlertDialog.new(f"{host or 'This page'} wants to {what}", None)
-        d.add_response("deny", "Don't Allow")
-        d.add_response("allow", "Allow")
-        d.set_default_response("deny")
-        # Escape, or the tab going, is no answer: denied this time, not remembered.
-        d.set_close_response("dismiss")
-        once = []
-
-        def answer(response):
-            if once:
-                return  # a request is answered exactly once
-            once.append(response)
-            if response in ("allow", "deny"):
-                for kind in kinds:
-                    store.set(host, kind, response == "allow")
-            (allow if response == "allow" else deny)()
-
-        def answered(dialog, res):
-            try:
-                response = dialog.choose_finish(res)
-            except GLib.Error:
-                response = "dismiss"
-            if tab is not None and dialog in tab.dialogs:
-                tab.dialogs.remove(dialog)
-            answer(response)
-
-        if tab is not None:
-            # The tab closes the dialog when its page goes (Tab.close_dialogs).
-            tab.dialogs.append(d)
-        d.choose(self, None, answered)
-        return True
-
     # -- keys ---------------------------------------------------------------------------
 
-    def _go_to_number(self, k):
-        n = k - Gdk.KEY_1
-        self.select(self.tabs[-1] if n == 8 else self.tabs[min(n, len(self.tabs) - 1)])
-
     def _on_key(self, _ctrl, keyval, _code, state):
-        if self.get_visible_dialog() is not None:
-            return False  # the dialog has the keys; nothing acts behind it
-        M = Gdk.ModifierType
-        state = state & Gtk.accelerator_get_default_mod_mask()
-        if self.switcher.active and self.switcher.key(keyval, bool(state & M.SHIFT_MASK)):
-            return True
-        self.preview.hide()
-        k = Gdk.keyval_to_lower(keyval)
-        if keyval == Gdk.KEY_Escape and not state and self.site_card_open():
-            self._site_card.close()  # Escape puts the card away first, wherever the caret is
-            return True
-        if self.signin.is_open() and self.signin.key(keyval, state):
-            return True
-        peek = self.peek_panel.is_open()
-        if peek and keyval == Gdk.KEY_Escape and not state:
-            # The field and the find bar stack above a Peek: Escape is theirs first.
-            focus = self.get_focus()
-            if self.field.get_visible() or (focus is not None and focus.is_ancestor(self.find_bar)):
-                return False
-            self.peek_panel.close()
-            return True
-        if peek and k == Gdk.KEY_w and state == M.CONTROL_MASK:
-            self.peek_panel.close()  # Ctrl+W puts the Peek away, not the tab under it
-            return True
-        tab = self.active
-        page = self._page_tab()  # reload, history, inspector: the Peek's page when one is open
-        v = page.view if page else None
-        ctrl, shift, alt = state == M.CONTROL_MASK, state == M.CONTROL_MASK | M.SHIFT_MASK, state == M.ALT_MASK
-        actions = {}
-        if ctrl:
-            actions = {
-                Gdk.KEY_t: lambda: self.field.open("new"),
-                Gdk.KEY_l: lambda: self.field.open("go"),
-                Gdk.KEY_k: lambda: self.field.open("tabs"),
-                Gdk.KEY_w: lambda: tab and self.close_tab(tab),
-                Gdk.KEY_n: lambda: self.app.new_window(),
-                Gdk.KEY_r: lambda: v and v.reload(),
-                Gdk.KEY_f: self.open_find,
-                Gdk.KEY_i: lambda: self.open_site_card(),
-                Gdk.KEY_h: lambda: self.open_page("history"),
-                Gdk.KEY_j: lambda: self.open_page("downloads"),
-                Gdk.KEY_comma: lambda: self.open_page("settings"),
-                Gdk.KEY_p: lambda: self.print_page(),
-                Gdk.KEY_g: lambda: self.find_step(1),
-                Gdk.KEY_d: lambda: tab and self.toggle_pin(tab),
-                Gdk.KEY_s: lambda: self.fold(not self.folded),
-                Gdk.KEY_q: self.app.quit_all,
-                Gdk.KEY_Tab: lambda: self.switcher.step(1),
-                Gdk.KEY_Page_Down: lambda: self.cycle(1),
-                Gdk.KEY_Page_Up: lambda: self.cycle(-1),
-                Gdk.KEY_plus: lambda: self.zoom(0.1),
-                Gdk.KEY_equal: lambda: self.zoom(0.1),
-                Gdk.KEY_KP_Add: lambda: self.zoom(0.1),
-                Gdk.KEY_minus: lambda: self.zoom(-0.1),
-                Gdk.KEY_KP_Subtract: lambda: self.zoom(-0.1),
-                Gdk.KEY_0: lambda: self.zoom(0),
-                Gdk.KEY_bracketleft: lambda: v and v.go_back(),
-                Gdk.KEY_bracketright: lambda: v and v.go_forward(),
-                Gdk.KEY_question: self.show_shortcuts,
-                Gdk.KEY_slash: self.show_shortcuts,
-            }
-            if Gdk.KEY_1 <= k <= Gdk.KEY_9 and self.tabs:
-                self._go_to_number(k)
-                return True
-        elif shift:
-            actions = {
-                Gdk.KEY_t: self.reopen_closed,
-                Gdk.KEY_n: lambda: self.app.new_window(private=True),
-                Gdk.KEY_r: self.toggle_reader,
-                Gdk.KEY_h: self.start_hiding,
-                Gdk.KEY_l: self.toggle_dusk,
-                Gdk.KEY_p: self.app.toggle_float,
-                Gdk.KEY_c: self.copy_url,
-                Gdk.KEY_d: self.bookmark,
-                Gdk.KEY_o: lambda: self.open_page("bookmarks"),
-                Gdk.KEY_g: lambda: self.find_step(-1),
-                Gdk.KEY_i: lambda: v and v.get_inspector().show(),
-                Gdk.KEY_ISO_Left_Tab: lambda: self.switcher.step(-1),
-                Gdk.KEY_Tab: lambda: self.switcher.step(-1),
-                Gdk.KEY_Page_Down: lambda: self.move_active(1),
-                Gdk.KEY_Page_Up: lambda: self.move_active(-1),
-                Gdk.KEY_question: self.show_shortcuts,
-            }
-        elif state == M.CONTROL_MASK | M.ALT_MASK:
-            actions = {
-                Gdk.KEY_n: lambda: self.field.open("beside" if tab else "new"),
-                Gdk.KEY_c: self.copy_clean,
-                Gdk.KEY_k: lambda: self.step_space(1),
-                Gdk.KEY_j: lambda: self.step_space(-1),
-                Gdk.KEY_g: self.new_group,
-            }
-            if Gdk.KEY_1 <= k <= Gdk.KEY_9 and self.space is not None:
-                spaces = self.app.spaces.list
-                if k - Gdk.KEY_1 < len(spaces):
-                    self.go_space(spaces[k - Gdk.KEY_1])
-                return True
-        elif alt:
-            actions = {
-                Gdk.KEY_Left: lambda: v and v.go_back(),
-                Gdk.KEY_Right: lambda: v and v.go_forward(),
-            }
-            if Gdk.KEY_1 <= k <= Gdk.KEY_9 and self.tabs:
-                self._go_to_number(k)
-                return True
-        elif state == 0:
-            actions = {
-                Gdk.KEY_F5: lambda: v and v.reload(),
-                Gdk.KEY_F6: lambda: self.field.open("go"),
-                Gdk.KEY_F11: lambda: self.unfullscreen() if self.is_fullscreen() else self.fullscreen(),
-                Gdk.KEY_F12: lambda: v and v.get_inspector().show(),
-            }
-            if k == Gdk.KEY_Escape and v and page.loading:
-                v.stop_loading()
-        fn = actions.get(k) or actions.get(keyval)
-        if fn:
-            fn()
-            return True
-        return False
+        return keys.pressed(self, keyval, state)
 
     def _on_key_released(self, _ctrl, keyval, _code, _state):
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R) and self.switcher.active:
@@ -1883,7 +1344,6 @@ class BrowserWindow(Adw.ApplicationWindow):
 
     def _on_close_request(self, *_):
         self.closing = True  # nothing re-enters close_tab, select or a wake from here
-        self._stop_grace()
         self._left()
         self.signin.gone()
         if self.space is not None and self._spaces_changed in self.app.spaces.watchers:
@@ -1892,16 +1352,9 @@ class BrowserWindow(Adw.ApplicationWindow):
         # A closed window keeps the widget that had the focus (a page's view)
         # and, through its handlers, everything that view points back to.
         self.set_focus(None)
-        if self._toast_timer:
-            GLib.source_remove(self._toast_timer)
-            self._toast_timer = None
-        self._uncover()
-        if self._link_timer:
-            GLib.source_remove(self._link_timer)
-            self._link_timer = None
-        if self._picture_timer:
-            GLib.source_remove(self._picture_timer)
-            self._picture_timer = None
+        self.cover.lift()
+        for timer in self._timers:
+            timer.stop()
         if self._dark_handler:
             Adw.StyleManager.get_default().disconnect(self._dark_handler)
             self._dark_handler = None

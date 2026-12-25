@@ -12,6 +12,7 @@ from gi.repository import Gdk, GLib, Graphene, Gtk, Pango  # noqa: E402
 
 from . import plate  # noqa: E402
 from .web import base_domain  # noqa: E402  # noqa: E402
+from .timer import Timer  # noqa: E402
 
 SHOWN_S = 0.5     # a list that has only just appeared takes no click meant for the page
 GOING_MS = 150    # a click on the list may move the caret first
@@ -36,9 +37,9 @@ class SignIn:
         self.at = -1
         self.url = ""
         self._since = 0.0
-        self._going = 0
+        self._going = Timer()
         self.card = None     # the offer
-        self._offer_timer = 0
+        self._offer_timer = Timer()
 
     @property
     def window(self):
@@ -58,7 +59,7 @@ class SignIn:
         w = self.window
         if w is None or tab.view is None or not tab.view.get_mapped() or w.get_focus() is not tab.view:
             return
-        self._stay()
+        self._going.stop()
         zoom = tab.view.get_zoom_level()
         x, y, width, height = (n * zoom for n in rect)
         ok, at = tab.view.compute_point(w.card, Graphene.Point().init(x, y))
@@ -142,25 +143,15 @@ class SignIn:
             if tab is not self.tab:
                 return
         if soon:
-            if not self._going:
-                self._going = GLib.timeout_add(GOING_MS, self._gone)
+            if not self._going.running:
+                self._going.start(GOING_MS, self.close)
             return
-        self._stay()
+        self._going.stop()
         pop, self.pop, self.tab, self.rows, self.at = self.pop, None, None, [], -1
         self._same = None
         if pop is not None:
             pop.popdown()
             GLib.idle_add(lambda: (pop.set_child(None), pop.unparent(), False)[2])  # after the click that asked
-
-    def _gone(self):
-        self._going = 0
-        self.close()
-        return False
-
-    def _stay(self):
-        if self._going:
-            GLib.source_remove(self._going)
-            self._going = 0
 
     # -- the offer ------------------------------------------------------------------
 
@@ -199,17 +190,14 @@ class SignIn:
         card.append(buttons)
         self.card = card
         w.card.add_overlay(card)
-        self._offer_timer = GLib.timeout_add_seconds(OFFER_S, lambda: self.drop_offer(timer=False))
+        self._offer_timer.start(OFFER_S * 1000, self.drop_offer)
 
-    def drop_offer(self, timer=True):
-        if timer and self._offer_timer:
-            GLib.source_remove(self._offer_timer)
-        self._offer_timer = 0
+    def drop_offer(self):
+        self._offer_timer.stop()
         card, self.card = self.card, None
         w = self.window
         if card is not None and w is not None:
             GLib.idle_add(lambda: (card.get_parent() is not None and w.card.remove_overlay(card), False)[1])
-        return False
 
     def gone(self):
         """The window is closing."""

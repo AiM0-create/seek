@@ -11,7 +11,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from .web import at_rest, host_of, is_local  # noqa: E402
+from .address import is_local  # noqa: E402
+from .web import at_rest, host_of  # noqa: E402
 
 DIM = 0.55  # of the address, all but the name
 

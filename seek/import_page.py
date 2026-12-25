@@ -11,7 +11,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from . import importer, plate, storage  # noqa: E402
-from .bookmarks_page import choose_file, result  # noqa: E402
+from .bookmarks_page import choose_file  # noqa: E402
 
 RECORD = storage.DATA / "imports.json"
 KINDS = (("bookmarks", "Bookmarks"), ("history", "History"), ("passwords", "Passwords"), ("tabs", "Open tabs"))
@@ -108,10 +108,10 @@ class ImportPanel(Gtk.Box):
         if self.want["bookmarks"] and found["bookmarks"]:
             if self.replace:
                 into.bookmarks.drop_from(key)
-            said.append(result(*into.bookmarks.merge(found["bookmarks"], key), "bookmark"))
+            said.append(plate.came(*into.bookmarks.merge(found["bookmarks"], key), "bookmark"))
         if self.want["history"] and found["history"]:
             new = into.history.merge(found["history"])
-            said.append(result(new, len(found["history"]) - new, "page") + " in your history")
+            said.append(plate.came(new, len(found["history"]) - new, "page") + " in your history")
         if self.want["tabs"] and found["tabs"]:
             w = self.page.window
             for url, title, pinned in found["tabs"]:
@@ -136,7 +136,7 @@ class ImportPanel(Gtk.Box):
         self.said.set_label(" · ".join([*said, "Reading passwords…"]))
 
         def done(new, updated, had, refused, missed):
-            text = result(new, had, "password") + (f", {updated:,} updated" if updated else "")
+            text = plate.came(new, had, "password") + (f", {updated:,} updated" if updated else "")
             if refused:
                 text += f", {refused:,} refused by the keyring"
             if missed:

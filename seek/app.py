@@ -11,7 +11,6 @@ downloads and clearing what sites keep.
 
 import json
 import os
-import time
 from pathlib import Path
 
 import gi
@@ -20,27 +19,24 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import covers, dusk, early, groups, memory, news, passwords, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
+from .ask import ask  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
+from .sleeper import Sleeper  # noqa: E402
 from .jar import last_look  # noqa: E402
 from .spaces import Spaces  # noqa: E402
+from .timer import Timer  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
-SLEEP_CHECK_S = 30
-LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
-RECENT_WAIT_S = 2 * 60  # and when only the pages not used lately hold more than Settings keeps ready
-HEARD_WAIT_S = 2 * 60 * 60  # since a page last played: woken, it would start from the beginning
-PAGE_GONE_S = 3  # for a sleeping tab's process to end, before the rest are weighed
-SLEEP_ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
 FLOAT_SIZE = (480, 270)
 FLOAT_NOTE = "Playing in a floating window · Ctrl+Shift+P to bring it back"
 
@@ -54,13 +50,12 @@ class SeekApp(Adw.Application):
         self.set_resource_base_path(None)
         self.windows = []
         self.load_queue = LoadQueue(turns(), lambda s, fn: GLib.timeout_add_seconds(s, lambda: (fn(), False)[1]))
-        self._sleeping = False  # going through the tabs, one at a time
         self.float_window = None
         self.floating_tab = None
         self.picking = None
         self.profile = None
         self.private_profile = None
-        self._save_timer = None
+        self._save_timer = Timer()
         self._quitting = False
         self._restoring = False
         self._had_main = False  # an ordinary window has opened: the session is ours to write
@@ -104,9 +99,7 @@ class SeekApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._css = css
-        GLib.timeout_add_seconds(SLEEP_CHECK_S, self._look_over_tabs)
-        self._memory_monitor = Gio.MemoryMonitor.dup_default()
-        self._memory_monitor.connect("low-memory-warning", self._on_low_memory)
+        self.sleeper = Sleeper(self)
 
     def apply_theme(self):
         S = Adw.ColorScheme
@@ -217,7 +210,7 @@ class SeekApp(Adw.Application):
             early.ready()
             GLib.timeout_add_seconds(3, lambda: (early.shown(), False)[1])
         w = make()
-        w.connect("notify::is-active", self._on_window_active)
+        w.connect("notify::is-active", lambda w, _p: w.is_active() or memory.trim_if_grown())
         self.windows.append(w)
         return w
 
@@ -283,15 +276,13 @@ class SeekApp(Adw.Application):
                 [g.record() for g in groups.of(tabs)])
 
     def save_soon(self):
-        if self._save_timer is None and not self._quitting and not self._restoring:
-            self._save_timer = GLib.timeout_add(SAVE_DELAY_MS, self.save_session)
+        if not self._save_timer.running and not self._quitting and not self._restoring:
+            self._save_timer.start(SAVE_DELAY_MS, self.save_session)
 
     def save_session(self):
-        if self._save_timer is not None:
-            GLib.source_remove(self._save_timer)
-        self._save_timer = None
+        self._save_timer.stop()
         if not self._had_main:
-            return False  # only links from other apps so far: last time's session stands
+            return  # only links from other apps so far: last time's session stands
         windows = []
         for w in self.main_windows():
             if not w.all_tabs():
@@ -304,7 +295,6 @@ class SeekApp(Adw.Application):
                 tabs, active, w.folded if before is None else before, w.get_default_size(), splits, w.space, parked, kept))
         if windows or self._quitting:
             storage.write_json(storage.SESSION_FILE, session.session_record(windows))
-        return False
 
     def window_closing(self, w):
         # The last ordinary window closing is quitting: keep its tabs for next time.
@@ -344,154 +334,6 @@ class SeekApp(Adw.Application):
             return False
 
         last_look([p.jar for p in self.profiles.values()], lambda: GLib.idle_add(done))
-
-    # -- tabs left alone ----------------------------------------------------------------
-
-    def _look_over_tabs(self):
-        self._close_old()
-        self._sleep_tabs()
-        self._fit_pages()
-        self._fit_recent()
-        return True
-
-    def _close_old(self):
-        """Close the tabs left alone for as long as Settings says (off at
-        first) and keep their addresses (archive.py). One that's awake is put
-        to sleep first and closes the next time round: that way whatever
-        keeps a tab awake, such as words typed in it, also keeps it open."""
-        wait = self.settings["close_after_hours"] * 3600
-        if wait <= 0:
-            return
-        cutoff = time.time() - wait
-        for w in self.main_windows():
-            old = set()
-            for t in w.tabs:
-                item = t.pair.tabs if t.pair is not None else (t,)  # a split closes whole or not at all
-                if any(w.on_screen(x) or x.pinned or x.last_active > cutoff or (x.view is not None and x.keeps_awake())
-                       for x in item):
-                    continue
-                awake = [x for x in item if x.view is not None]
-                for x in awake:
-                    x.sleep(if_idle=True)
-                if not awake:
-                    old.update(item)
-            for t in [t for t in w.tabs if t in old]:
-                if t.url.startswith(("http://", "https://", "file://")):
-                    self.archive.add(t.url, t.title)
-                w.close_tab(t, really=True, remember=False)
-            if old:
-                w.toast(f"{len(old)} old tab{'s' if len(old) > 1 else ''} closed · seek://closed")
-
-    def _sleep_tabs(self, wait=None, heard=0):
-        """Put to sleep the tabs left alone for `wait` seconds (or as long as
-        Settings says), the longest left first and one at a time: together,
-        they would ask for the most memory just when there is least."""
-        if wait is None:
-            wait = self.settings["sleep_after_minutes"] * 60
-            if wait <= 0:
-                return True  # never
-            heard = HEARD_WAIT_S
-        if self._sleeping:
-            return True
-        idle = self._idle_tabs(wait, heard)
-        if idle:
-            self._sleeping = True
-            self._sleep_next(idle)
-        return True
-
-    def _idle_tabs(self, wait, heard=0):
-        """The tabs that may sleep, left alone for `wait` seconds, longest first;
-        one that played something, silent for `heard` too."""
-        cutoff, silent = time.time() - wait, time.time() - heard
-        idle = [t for w in self.windows for t in w.all_tabs()
-                if t.view is not None and t.last_active <= cutoff and t.heard <= silent and not t.keeps_awake()]
-        return sorted(idle, key=lambda t: t.last_active)
-
-    def _fit_pages(self, wait=LOW_MEMORY_WAIT_S):
-        """While the open pages hold more than Settings allows, put the tab
-        unused longest to sleep and weigh the rest again (from Search, MIT).
-        The clock alone bounds nothing: a morning of heavy pages adds up."""
-        percent = self.settings["pages_memory_percent"]
-        if self._sleeping or percent <= 0 or self.settings["sleep_after_minutes"] <= 0:
-            return
-        limit = memory.allowed_mb(percent)
-        tried = set()  # each is asked once: what stays awake may be over by itself
-
-        def look():
-            idle = [t for t in self._idle_tabs(wait) if t not in tried]
-            if not idle or memory.pages_mb() <= limit:
-                self._sleeping = False
-                if tried:
-                    memory.trim_if_grown()
-                return False
-            tried.add(idle[0])
-            self._sleep_next(idle[:1], lambda: GLib.timeout_add_seconds(PAGE_GONE_S, look))
-            return False
-
-        self._sleeping = True
-        look()
-
-    def _fit_recent(self):
-        """The pages in front and the last ones used stay ready; the others,
-        while the pages hold more than Settings keeps for that, sleep within
-        minutes. Looking at one thing with ten open then costs about what one
-        thing does. Only pages at rest go this early (Tab.busy), and never the
-        last one left: going back and forth between two waits for neither."""
-        limit = self.settings["pages_recent_mb"]
-        if self._sleeping or limit <= 0 or self.settings["sleep_after_minutes"] <= 0:
-            return
-        tried = set()
-
-        def look():
-            behind = [t for w in self.windows for t in w.all_tabs() if t.view is not None and not w.on_screen(t)]
-            last = max(behind, key=lambda t: t.last_active, default=None)
-            idle = [t for t in self._idle_tabs(RECENT_WAIT_S, HEARD_WAIT_S)
-                    if t not in tried and t is not last and not t.busy()]
-            if not idle or memory.pages_mb() <= limit:
-                self._sleeping = False
-                if tried:
-                    memory.trim_if_grown()
-                return False
-            tried.add(idle[0])
-            self._sleep_next(idle[:1], lambda: GLib.timeout_add_seconds(PAGE_GONE_S, look), early=True)
-            return False
-
-        self._sleeping = True
-        look()
-
-    def _sleep_next(self, idle, then=None, early=False):
-        if not idle and then:
-            then()
-            return
-        if not idle:
-            self._sleeping = False
-            memory.trim_if_grown()
-            return
-        tab = idle.pop(0)
-        went_on = False
-
-        def go_on():
-            nonlocal went_on
-            if not went_on:
-                went_on = True
-                self._sleep_next(idle, then, early)
-            return False
-
-        if tab.alive and tab.view is not None and not tab.keeps_awake():
-            GLib.timeout_add_seconds(SLEEP_ANSWER_S, go_on)
-            tab.sleep(if_idle=True, done=go_on, early=early)
-        else:
-            go_on()
-
-    def _on_low_memory(self, _monitor, level):
-        if self.settings["sleep_after_minutes"] <= 0:
-            return  # never means never
-        critical = level >= Gio.MemoryMonitorWarningLevel.CRITICAL
-        self._sleep_tabs(0 if critical else min(LOW_MEMORY_WAIT_S, self.settings["sleep_after_minutes"] * 60))
-
-    def _on_window_active(self, window, _pspec):
-        if not window.is_active():
-            memory.trim_if_grown()
 
     # -- page script messages ------------------------------------------------------
 
@@ -545,12 +387,10 @@ class SeekApp(Adw.Application):
 
     def tabs_on(self, host):
         """Every open tab with a page on `host` or under it, Peeks included."""
-        for w in self.windows:
-            peek = w.peek_panel.tab
-            for t in w.all_tabs() + ([peek] if peek is not None else []):
-                h = host_of(t.url)
-                if t.view is not None and host and (h == host or h.endswith("." + host)):
-                    yield t
+        for t in self.every_tab():
+            h = host_of(t.url)
+            if t.view is not None and host and (h == host or h.endswith("." + host)):
+                yield t
 
     # -- floating video ---------------------------------------------------------------
 
@@ -645,14 +485,7 @@ class SeekApp(Adw.Application):
 
     def clear_site_data(self):
         w = self._front_window()
-        d = Adw.AlertDialog.new(f"Clear all cookies and site data{self._whose(w)}?",
-                                "You'll be signed out of every site. This can't be undone.")
         profile = w.profile
-        d.add_response("cancel", "Cancel")
-        d.add_response("clear", "Clear")
-        d.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
-        d.set_default_response("cancel")
-        d.set_close_response("cancel")
 
         def cleared(manager, res):
             try:
@@ -662,11 +495,8 @@ class SeekApp(Adw.Application):
                 return
             self._toast("Cookies and site data cleared")
 
-        def answered(dialog, res):
-            if dialog.choose_finish(res) == "clear":
-                profile.clear(cleared)
-
-        d.choose(w, None, answered)
+        ask(w, f"Clear all cookies and site data{self._whose(w)}?", "You'll be signed out of every site. This can't be undone.",
+            "Cancel", "Clear", lambda yes: yes and profile.clear(cleared))
 
 
 def main():

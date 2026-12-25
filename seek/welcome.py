@@ -121,14 +121,14 @@ class WelcomePage(plate.Page):
     def _links(self):
         box = self._step("Links from other apps", "And a few keys worth knowing.")
         self._rows(box, "Default browser")
-        from .window import _key_caps
+        from .shortcuts import caps
         card = plate.vbox("plate-card")
         for what, keys in KEYS:
             row = Gtk.Box(spacing=12)
             row.add_css_class("plate-line")
             row.add_css_class("shortcuts")
             row.append(plate.label(what, "plate-title", hexpand=True))
-            row.append(_key_caps(keys))
+            row.append(caps(keys))
             card.append(row)
         box.append(card)
         return box

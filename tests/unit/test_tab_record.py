@@ -58,7 +58,7 @@ class SlotTests(unittest.TestCase):
         t = Tab(w, "https://x.test")
         w.app.load_queue.ask(id(t), lambda: None, visible=True)
         self.assertIn(id(t), w.app.load_queue.running)
-        t._tls_answer(object(), "cert", "x.test", "https://x.test", "back")
+        t._tls_answer(object(), "cert", "x.test", "https://x.test", False)
         self.assertNotIn(id(t), w.app.load_queue.running)
         self.assertEqual(w.session_calls, [])
 

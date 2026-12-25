@@ -16,7 +16,6 @@ from gi.repository import GLib, Soup, WebKit  # noqa: E402
 from . import address, bookmarks, jar, spaces, storage  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .history import History  # noqa: E402
-from .address import is_local  # noqa: E402, F401
 from .names import ascii_of, display  # noqa: E402
 
 HERE = Path(__file__).resolve().parent

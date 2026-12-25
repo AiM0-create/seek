@@ -70,23 +70,23 @@ class FieldMotion(unittest.TestCase):
         f = self._field()
         f.open("tabs")
         self.assertTrue(f.get_visible())
-        self.assertEqual(f.get_opacity(), 1.0)
+        self.assertEqual(f._bin.get_opacity(), 1.0)
         self.assertEqual(f._bin.props.scale, 1.0)
 
     def test_open_starts_below_one(self):
         os.environ["SEEK_REDUCE_MOTION"] = "0"
         f = self._field()
         f.open("tabs")
-        self.assertLess(f.get_opacity(), 1.0)
+        self.assertLess(f._bin.get_opacity(), 1.0)
         self.assertLess(f._bin.props.scale, 1.0)
 
     def test_reopen_does_not_restart(self):
         os.environ["SEEK_REDUCE_MOTION"] = "0"
         f = self._field()
         f.open("tabs")
-        f.set_opacity(0.7)
+        f._bin.set_opacity(0.7)
         f.open("tabs")
-        self.assertAlmostEqual(f.get_opacity(), 0.7, places=2)
+        self.assertAlmostEqual(f._bin.get_opacity(), 0.7, places=2)
 
     def test_close_cancels_entrance(self):
         os.environ["SEEK_REDUCE_MOTION"] = "0"

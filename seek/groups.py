@@ -50,6 +50,15 @@ def of(tabs):
     return list(dict.fromkeys(t.group for t in tabs if t.group is not None))
 
 
+def pins(tabs):
+    return sum(1 for t in tabs if t.pinned)
+
+
+def together(tabs):
+    """The tabs with the two of each split next to each other, in its order."""
+    return list(dict.fromkeys(x for t in tabs for x in t.both))
+
+
 def arranged(tabs):
     """Loose pins, folders, then the rest, with each group's tabs together
     where its first one is."""
@@ -74,7 +83,70 @@ def lines(tabs, active):
         if g is not None and g is not last:
             out.append(g)
         last = g
-        front = t is active or (t.pair is not None and active in t.pair.tabs)
-        if g is None or not g.collapsed or front:
+        if g is None or not g.collapsed or active in t.both:
             out.append(t)
     return out
+
+
+# -- moving a tab: each gives the row's new order. The two of a split go as one. --
+
+def put(tabs, tab, index):
+    """`tab` at `index` among the others: after the pins, unless it is one."""
+    if tab.pair is not None:
+        index -= tab.pair.other(tab) in [t for t in tabs if t is not tab][:index]
+    rest = [t for t in tabs if t not in tab.both]
+    at = max(0 if tab.pinned else pins(rest), min(index, len(rest)))
+    if 0 < at < len(rest) and rest[at].pair is not None and rest[at].pair is rest[at - 1].pair:
+        at += 1  # not between two that are together
+    return [*rest[:at], *tab.both, *rest[at:]]
+
+
+def put_out(tabs, tab):
+    """`tab` out of its group, to just after it. From a folder it's a square again."""
+    group = tab.group
+    for t in tab.both:
+        t.group = None
+    rest = [t for t in tabs if t not in tab.both]
+    last = [i for i, t in enumerate(rest) if t.group is group]
+    at = last[-1] + 1 if last else 0 if tab.pinned else pins(rest)
+    return [*rest[:at], *tab.both, *rest[at:]]
+
+
+def moved(tabs, group, before):
+    """The whole group, to where the tab `before` is, or its group; None: last."""
+    moving = [t for t in tabs if t.group is group]
+    rest = [t for t in tabs if t.group is not group]
+    if before is None:
+        return rest + moving
+    front = [i for i, t in enumerate(tabs) if t in before.both or (before.group is not None and t.group is before.group)]
+    # Dragged down, it goes past what it's dropped on; up, before it.
+    down = tabs.index(moving[0]) < front[0]
+    at = rest.index(tabs[front[-1] if down else front[0]]) + down
+    return rest[:at] + moving + rest[at:]
+
+
+def stepped(tabs, tab, step):
+    """`tab` one place up or down: past one tab (or both of a split), into a
+    group at its near end or out of it, or past one that's folded. None if
+    there is nowhere to go."""
+    items = list(dict.fromkeys(tuple(t.both) for t in tabs))
+    i = items.index(tuple(tab.both))
+    j = i + step
+    beyond = items[j][0] if 0 <= j < len(items) and not items[j][0].pinned else None
+    if tab.group is not None and (beyond is None or beyond.group is not tab.group):
+        for x in tab.both:
+            x.group = None  # at its end: out of the group, and no further
+        return tabs
+    if beyond is None:
+        return None
+    if beyond.group is tab.group:
+        items[i], items[j] = items[j], items[i]
+        return [x for item in items for x in item]
+    if not beyond.group.collapsed:
+        for x in tab.both:
+            x.group = beyond.group
+        return tabs
+    rest = [x for x in tabs if x not in tab.both]
+    past = [n for n, x in enumerate(rest) if x.group is beyond.group]
+    at = past[-1] + 1 if step > 0 else past[0]
+    return [*rest[:at], *tab.both, *rest[at:]]

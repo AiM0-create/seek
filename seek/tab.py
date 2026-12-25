@@ -10,14 +10,14 @@ from urllib.parse import urlparse
 import gi
 
 gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import covers, pages  # noqa: E402
-from .address import clean  # noqa: E402
-from .web import WORLD, bare, host_of, is_local, origin, web_context  # noqa: E402
+from . import covers, pages, permissions  # noqa: E402
+from .address import clean, is_local  # noqa: E402
+from .ask import ask  # noqa: E402
+from .web import WORLD, bare, host_of, origin, web_context  # noqa: E402
 
 HTTPS_WAIT_S = 4  # for a site that never answers over https
 
@@ -155,8 +155,9 @@ class Tab:
             return True
 
     @property
-    def shares_process(self):
-        return self.kin is not None
+    def both(self):
+        """The two of its split, in their order; or just itself."""
+        return self.pair.tabs if self.pair is not None else (self,)
 
     @property
     def asleep(self):
@@ -218,7 +219,7 @@ class Tab:
             ("create", self._on_create),
             ("close", self._on_close),
             ("mouse-target-changed", self._on_hover),
-            ("permission-request", lambda view, req: self.window.on_permission(view, req, self)),
+            ("permission-request", lambda _view, req: permissions.asked(self, req)),
             ("enter-fullscreen", lambda *_: self.window.page_fullscreen(True, self)),
             ("leave-fullscreen", lambda *_: self.window.page_fullscreen(False, self)),
             ("web-process-terminated", self._on_crash),
@@ -233,8 +234,8 @@ class Tab:
         click.connect("pressed", self._on_button)
         v.add_controller(click)
         fc = v.get_find_controller()
-        fc.connect("counted-matches", lambda c, n: self.window.on_find_count(c, n))
-        fc.connect("failed-to-find-text", lambda *_: self.window.on_find_count(None, 0))
+        fc.connect("counted-matches", lambda c, n: self.window.find_bar.counted(n))
+        fc.connect("failed-to-find-text", lambda *_: self.window.find_bar.counted(0))
 
     # -- loading, through the queue ------------------------------------------
 
@@ -679,35 +680,16 @@ class Tab:
             return True  # http was asked for, not this
         host = urlparse(failing_uri).hostname or failing_uri
         v.stop_loading()
-        d = Adw.AlertDialog.new(
-            f"{host} isn't proving who it is",
+        ask(self.window, f"{host} isn't proving who it is",
             "Its certificate isn't valid, so someone could be reading or changing what you "
             "send it. Continue only if you know this site, like a device on your own network.",
-        )
-        d.add_response("back", "Go Back")
-        d.add_response("go", "Continue Anyway")
-        d.set_default_response("back")
-        d.set_close_response("back")
-        d.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)
-
-        def answered(dialog, res):
-            try:
-                answer = dialog.choose_finish(res)
-            except GLib.Error:
-                answer = "back"
-            if dialog in self.dialogs:
-                self.dialogs.remove(dialog)
-            self._tls_answer(v, cert, host, failing_uri, answer)
-
-        # Closed with the tab like the permission dialogs (Tab.close_dialogs).
-        self.dialogs.append(d)
-        d.choose(self.window, None, answered)
+            "Go Back", "Continue Anyway", lambda yes: self._tls_answer(v, cert, host, failing_uri, yes), tab=self)
         return True
 
-    def _tls_answer(self, v, cert, host, failing_uri, answer):
+    def _tls_answer(self, v, cert, host, failing_uri, go_on):
         # WebKit sends no load-failed after a TLS error, so the slot ends here.
         self.release()
-        if answer == "go":
+        if go_on is True:
             self.profile.session.allow_tls_certificate_for_host(cert, host)
             if self.view is v:
                 self._asked = self.url = failing_uri
@@ -732,28 +714,16 @@ class Tab:
             if gesture:
                 self.window.toast(f"No app opens {scheme}: links")
             return
-        d = Adw.AlertDialog.new(f"Open {app.get_display_name()}?",
-                                f"{host_of(self.here or '') or 'This page'} wants to open a link in it.")
-        d.add_response("no", "Cancel")
-        d.add_response("open", "Open")
-        d.set_default_response("no")
-        d.set_close_response("no")
-        self._apps = d
 
-        def answered(dialog, res):
-            try:
-                answer = dialog.choose_finish(res)
-            except GLib.Error:
-                answer = "no"
-            if dialog in self.dialogs:
-                self.dialogs.remove(dialog)
-            if self._apps is dialog:
-                self._apps = None if answer == "open" else False
-            if answer == "open":
+        def answered(yes):
+            if self._apps is asked:  # not for a page that came since
+                self._apps = None if yes else False
+            if yes:
                 self._open_external(uri, scheme)
 
-        self.dialogs.append(d)
-        d.choose(self.window, None, answered)
+        self._apps = asked = ask(self.window, f"Open {app.get_display_name()}?",
+                         f"{host_of(self.here or '') or 'This page'} wants to open a link in it.",
+                         "Cancel", "Open", answered, danger=False, tab=self)
 
     def _open_external(self, uri, scheme):
         def finished(launcher, res):
@@ -890,31 +860,16 @@ class Tab:
             return
         if self._stuck is not None or not self.window.on_screen(self):
             return
-        d = Adw.AlertDialog.new("This page isn't responding",
-                                f"{host_of(self.here or '') or 'It'} has been busy for a while. You can wait, or stop it. "
-                                "Your other tabs aren't affected.")
-        d.add_response("wait", "Wait")
-        d.add_response("stop", "Stop Page")
-        d.set_default_response("wait")
-        d.set_close_response("wait")
-        d.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
 
-        def answered(dialog, res):
-            try:
-                answer = dialog.choose_finish(res)
-            except GLib.Error:
-                answer = "wait"
-            if dialog in self.dialogs:
-                self.dialogs.remove(dialog)
-            if self._stuck is dialog:
-                self._stuck = None
-            if answer == "stop" and self.view is v:
+        def answered(yes):
+            self._stuck = None
+            if yes and self.view is v:
                 v.terminate_web_process()
                 v.load_alternate_html(HUNG, self.url, None)
 
-        self._stuck = d
-        self.dialogs.append(d)
-        d.choose(self.window, None, answered)
+        self._stuck = ask(self.window, "This page isn't responding",
+                          f"{host_of(self.here or '') or 'It'} has been busy for a while. You can wait, or stop it. "
+                          "Your other tabs aren't affected.", "Wait", "Stop Page", answered, tab=self)
 
     def _on_crash(self, v, reason):
         if reason == WebKit.WebProcessTerminationReason.TERMINATED_BY_API:

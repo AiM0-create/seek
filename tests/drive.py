@@ -251,7 +251,7 @@ from gi.repository import Gio, Adw, Gdk, GLib, Graphene, Gtk, WebKit  # noqa: E4
 
 from seek import app as A  # noqa: E402
 from seek import column as COL  # noqa: E402
-from seek import motion, storage  # noqa: E402
+from seek import motion, permissions, storage  # noqa: E402
 from seek.web import WORLD  # noqa: E402
 
 sys.path.insert(0, HERE)
@@ -605,10 +605,10 @@ def first(app):
     key(w, Gdk.KEY_0, C)
     w.select(t2)
     key(w, Gdk.KEY_f, C)
-    w.find_entry.set_text("again")
+    w.find_bar.entry.set_text("again")
     yield ("wait", 600)
-    check("find on page counts matches", "1 match" in w.find_count.get_label(), w.find_count.get_label())
-    w.close_find()
+    check("find on page counts matches", "1 match" in w.find_bar.count.get_label(), w.find_bar.count.get_label())
+    w.find_bar.close()
 
     # The new layout and motion checks, in a second ordinary window.
     yield from layout_and_motion(app)
@@ -1097,7 +1097,7 @@ def lifecycle(app):
     alone, alone_detail = yield from ticks_after_close(t3)
     op, pp = yield from shared_pair(w, "tick.html", "ticks")
     yield ("until", lambda: pp is not None and pp.title.startswith("tick "), 10)
-    shared = bool(pp and op.shares_process and pp.shares_process)
+    shared = bool(pp and (op.kin is not None) and (pp.kin is not None))
     if pp is not None:
         popup, popup_detail = yield from ticks_after_close(pp)
     else:
@@ -1137,14 +1137,14 @@ def lifecycle(app):
     w.peek(f"{BASE}/page2.html?find", a)
     yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "find")(), 10)
     key(w, Gdk.KEY_f, C)
-    w.find_entry.set_text("again")
-    yield ("until", lambda: "match" in w.find_count.get_label(), 5)
+    w.find_bar.entry.set_text("again")
+    yield ("until", lambda: "match" in w.find_bar.count.get_label(), 5)
     fc = peek.tab.view.get_find_controller()
-    in_peek = fc.get_search_text() == "again" and "1 match" in w.find_count.get_label()
+    in_peek = fc.get_search_text() == "again" and "1 match" in w.find_bar.count.get_label()
     active_fc = a.view.get_find_controller().get_search_text()
-    w.close_find()
+    w.find_bar.close()
     check("find_in_peek", in_peek and not active_fc,
-          f"Peek's page searched for {fc.get_search_text()!r} ({w.find_count.get_label()!r}); "
+          f"Peek's page searched for {fc.get_search_text()!r} ({w.find_bar.count.get_label()!r}); "
           f"the page under it for {active_fc!r}")
     del fc
 
@@ -1248,15 +1248,15 @@ def lifecycle(app):
     gt = w.open_tab(f"{BASE}/page2.html?geo", select=True)
     yield ("until", loaded(gt), 10)
     answers = []
-    orig = w.on_permission
+    orig = permissions.asked
 
-    def spy(view, request, tab=None):
+    def spy(tab, request):
         for name in ("allow", "deny"):
             real = getattr(request, name)
             setattr(request, name, lambda real=real, name=name: (answers.append(name), real())[1])
-        return orig(view, request, tab)
+        return orig(tab, request)
 
-    w.on_permission = spy
+    permissions.asked = spy
     try:
         yield ("js", gt, "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1")
         asked = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
@@ -1266,7 +1266,7 @@ def lifecycle(app):
         yield ("wait", 600)
         gone = w.get_visible_dialog() is None
     finally:
-        del w.on_permission
+        permissions.asked = orig
     check("permission_dialog_goes_with_tab", asked and waited and gone and answers == ["deny"],
           f"asked {asked}; Ctrl+W ignored under the dialog {waited}; dialog gone with the tab {gone}; "
           f"answers {answers}")
@@ -1395,7 +1395,7 @@ def lifecycle(app):
         yield ("wait", 500)
         rss = {p: rss_mb(p) for p in web_pids() - base}
         theirs = {p for p, mb in rss.items() if mb >= 150}
-        unshared = not t.shares_process
+        unshared = not (t.kin is not None)
         if how == "sleep":
             t.sleep()
             yield ("until", lambda t=t: t.view is None, 5)
@@ -1418,7 +1418,7 @@ def lifecycle(app):
     for t, more in zip(pair, ("opener2", "popup2")):  # one more history entry each
         t.view.load_uri(f"{BASE}/page2.html?{more}")
         yield ("until", loaded(t, more), 10)
-    precondition = pp is not None and op.shares_process and pp.shares_process
+    precondition = pp is not None and (op.kin is not None) and (pp.kin is not None)
     w.select(a)
     for t in pair:
         t.sleep()
@@ -1436,7 +1436,7 @@ def lifecycle(app):
           f"asleep {asleep}; woke with back history {woke} at {[t.url for t in pair]}")
 
     op, pp = yield from shared_pair(w, "page2.html?popup2", "pin")
-    precondition = pp is not None and op.shares_process
+    precondition = pp is not None and (op.kin is not None)
     w.toggle_pin(op)
     w.select(op)
     key(w, Gdk.KEY_w, C)  # a pin is put down, not closed
@@ -1447,7 +1447,7 @@ def lifecycle(app):
           f"view {op.view}; its popup kept {pp in w.tabs}")
 
     op, pp = yield from shared_pair(w, "page2.html?popup3", "block")
-    precondition = pp is not None and op.shares_process and pp.shares_process
+    precondition = pp is not None and (op.kin is not None) and (pp.kin is not None)
     on_host = [t for t in w.tabs if t.view is not None and "127.0.0.1" in t.url]
     old_views = {t: weakref.ref(t.view) for t in on_host}  # weak: the check needs them gone
     ended = set()
@@ -1476,14 +1476,14 @@ def lifecycle(app):
 
     # -- the popup closes: its opener, alone in its process now, is unshared
     op, pp = yield from shared_pair(w, "page2.html?popup5", "lone")
-    before = (op.shares_process, pp is not None and pp.shares_process)
+    before = ((op.kin is not None), pp is not None and (pp.kin is not None))
     if pp is not None:
         w.close_tab(pp)
     yield ("wait", 300)
     alive = yield ("js", op, "String(document.title)")
-    check("lone_survivor_unshared", before == (True, True) and not op.shares_process and op.kin is None
+    check("lone_survivor_unshared", before == (True, True) and not (op.kin is not None) and op.kin is None
           and alive == '"Opener"',
-          f"shared before {before}; after the popup closed: opener shares {op.shares_process}, "
+          f"shared before {before}; after the popup closed: opener shares {(op.kin is not None)}, "
           f"group {op.kin}, page answers {alive}")
 
     # -- closing a window with shared tabs: nothing comes back into close_tab,
@@ -1492,7 +1492,7 @@ def lifecycle(app):
     w2.field.close()
     op2, pp2 = yield from shared_pair(w2, "page2.html?popup4", "winclose")
     lazy = w2.open_tab(f"{BASE}/page2.html?lazy", select=False, lazy=True)
-    precondition = pp2 is not None and op2.shares_process and pp2.shares_process
+    precondition = pp2 is not None and (op2.kin is not None) and (pp2.kin is not None)
     calls = []
     for name in ("close_tab", "select"):
         real = getattr(w2, name)
@@ -1598,10 +1598,10 @@ def layout_phase(app):
     t = w.open_tab(f"{BASE}/page2.html", select=True)
     yield ("until", loaded(t), 15)
     key(w, Gdk.KEY_f, C)
-    w.find_entry.set_text("again")
-    yield ("until", lambda: bool(w.find_count.get_label()), 5)
-    check("find on page counts matches", "1 match" in w.find_count.get_label(), w.find_count.get_label())
-    w.close_find()
+    w.find_bar.entry.set_text("again")
+    yield ("until", lambda: bool(w.find_bar.count.get_label()), 5)
+    check("find on page counts matches", "1 match" in w.find_bar.count.get_label(), w.find_bar.count.get_label())
+    w.find_bar.close()
     yield from layout_and_motion(app)
 
 
@@ -1670,7 +1670,7 @@ def site_card(app):
     card.actions["find"].emit("clicked")  # an action runs: the card goes first
     yield ("until", lambda: not is_open() and w.find_bar.get_visible(), 5)
     goes["action"] = not is_open() and w.find_bar.get_visible()
-    w.close_find()
+    w.find_bar.close()
     # The field keeps its caret while the card is up, and Escape is the card's first.
     w.field.open("go")
     yield ("wait", 200)
@@ -1689,7 +1689,7 @@ def site_card(app):
 
     # -- Ctrl+P: the print dialog, for the page (the card's Print too)
     printed = []
-    w.print_page = lambda tab=None: printed.append(tab or w._page_tab())
+    w.print_page = lambda tab=None: printed.append(tab or w.page_tab())
     key(w, Gdk.KEY_p, C)
     key(w, Gdk.KEY_i, C)
     yield ("until", lambda: is_open(a), 3)
@@ -1793,8 +1793,8 @@ def site_card(app):
     store = w.profile.permissions
 
     def ask(kind, what):
-        return w.ask_permission(host, what, [kind], lambda: answers.append(f"{kind} allow"),
-                                lambda: answers.append(f"{kind} deny"), L)
+        return permissions.ask(L, host, what, [kind], lambda: answers.append(f"{kind} allow"),
+                               lambda: answers.append(f"{kind} deny"))
 
     def respond(response):
         dialog = w.get_visible_dialog()
@@ -1806,13 +1806,13 @@ def site_card(app):
 
     ask("location", "know your location")
     asked = yield ("until", lambda: w.get_visible_dialog() is not None, 5)
-    respond("allow")
+    respond("yes")
     yield ("until", lambda: w.get_visible_dialog() is None, 3)
     ask("location", "know your location")  # answered: not asked again
     not_asked = w.get_visible_dialog() is None
     ask("camera", "use your camera")
     yield ("until", lambda: w.get_visible_dialog() is not None, 5)
-    respond("deny")
+    respond("no")
     yield ("until", lambda: w.get_visible_dialog() is None, 3)
     remembered = store.of(host)
     key(w, Gdk.KEY_i, C)
@@ -2117,12 +2117,12 @@ def memory_phase(app):
                          "document.getElementById('t').focus(); document.execCommand('insertText', false, 'words')")
     w.select(tab)
     yield ("wait", 300)
-    app._on_low_memory(None, Gio.MemoryMonitorWarningLevel.LOW)
+    app.sleeper.on_low_memory(None, Gio.MemoryMonitorWarningLevel.LOW)
     yield ("wait", 1000)
     early = [t.view is None for t in tabs]
-    app._on_low_memory(None, Gio.MemoryMonitorWarningLevel.CRITICAL)
+    app.sleeper.on_low_memory(None, Gio.MemoryMonitorWarningLevel.CRITICAL)
     yield ("until", lambda: all(t.view is None for t in tabs[:3]), 10)
-    yield ("until", lambda: not app._sleeping, 10)
+    yield ("until", lambda: not app.sleeper.busy, 10)
     check("sleep_under_pressure", not any(early) and all(t.view is None for t in tabs[:3])
           and typing.view is not None and tab.view is not None,
           f"on a warning, asleep after a second's idling: {sum(early)}; critical: {sum(t.view is None for t in tabs[:3])}"
@@ -2138,12 +2138,12 @@ def memory_phase(app):
     held = memory.pages_mb()
     real = memory.allowed_mb
     memory.allowed_mb = lambda _p: held - 30
-    app._fit_pages()
-    yield ("until", lambda: not app._sleeping, 15)
+    app.sleeper.fit_pages()
+    yield ("until", lambda: not app.sleeper.busy, 15)
     asleep = [t.view is None for t in heavy]
     memory.allowed_mb = lambda _p: 1
-    app._fit_pages()
-    yield ("until", lambda: not app._sleeping, 30)
+    app.sleeper.fit_pages()
+    yield ("until", lambda: not app.sleeper.busy, 30)
     memory.allowed_mb = real
     check("pages_kept_to_their_limit", held > 120 and asleep == [True, False, False] and all(t.view is None for t in heavy)
           and typing.view is not None and tab.view is not None,
@@ -2733,12 +2733,12 @@ def tabs_phase(app):
     old = time.time() - 13 * 3600
     w.select(e)
     c.last_active = d.last_active = b.last_active = old
-    app._close_old()
+    app.sleeper.close_old()
     check("no tab closes by itself unless asked to", c in w.tabs and d in w.tabs)
     app.settings["close_after_hours"] = 12
-    app._close_old()
+    app.sleeper.close_old()
     yield ("until", lambda: c.view is None and d.view is None, 10)
-    app._close_old()
+    app.sleeper.close_old()
     gone = [r[0] for r in app.archive.items]
     check("then old ones do, pins don't", {r[1] for r in app.archive.items} == {"Video Page", "Second Page"} and c not in w.tabs and d not in w.tabs and b in w.tabs and len(gone) == 2, str(gone))
     app.settings["close_after_hours"] = 0
@@ -3336,11 +3336,11 @@ def guard_phase(app):
     yield ("until", lambda: a.loading, 5)
     yield ("wait", 500)
     asked = []
-    real = w.ask_permission
-    w.ask_permission = lambda host, *rest: (asked.append(host), rest[-2]())[0] and True
+    real = permissions.ask
+    permissions.ask = lambda _tab, host, *rest: (asked.append(host), rest[-1]())[0] and True
     yield ("js", a, "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1")
     yield ("wait", 500)
-    w.ask_permission = real
+    permissions.ask = real
     check("a page going to a slow site keeps its own name", a.url == page and shown() == "127.0.0.1",
           f"tab says {a.url}, column {shown()!r}, WebKit {a.view.get_uri()}")
     check("and asks for the location in its own", asked == ["127.0.0.1"], str(asked))
@@ -3435,7 +3435,7 @@ def guard_phase(app):
     yield ("until", lambda: len(ticks) >= 40, 5)
     longest = max(y - x for x, y in zip(ticks, ticks[1:])) if len(ticks) > 1 else 9
     if d:
-        d.set_close_response("stop")
+        d.set_close_response("yes")
         d.close()
     yield ("until", lambda: a.title == "You stopped this page", 8)
     check("a page that hangs can be stopped, and holds nothing else up", said == "This page isn't responding" and longest < 0.2
@@ -3460,7 +3460,7 @@ def guard_phase(app):
 def asleep_phase(app):
     """Tabs sleep within minutes to spare memory: nothing may be lost by it."""
     import socket
-    from seek.app import HEARD_WAIT_S
+    from seek.sleeper import HEARD_WAIT_S
 
     w = app.windows[0]
     w.field.close()
@@ -3548,8 +3548,8 @@ def asleep_phase(app):
     # A track paused a while ago, by the clock and when memory is short.
     long_ago = time.time() - 3600
     e.last_active, e.heard = long_ago, long_ago
-    by_clock = e in app._idle_tabs(600, HEARD_WAIT_S)
-    check("a paused track waits longer, unless memory is short", not by_clock and e in app._idle_tabs(600), f"by the clock {by_clock}")
+    by_clock = e in app.sleeper.idle(600, HEARD_WAIT_S)
+    check("a paused track waits longer, unless memory is short", not by_clock and e in app.sleeper.idle(600), f"by the clock {by_clock}")
     e.heard = 0.0
 
     class Sound:
@@ -3581,12 +3581,12 @@ def asleep_phase(app):
         t.last_active, t.stirred = time.time() - 300 + i, 0.0
     yield ("wait", 2500)
     app.settings["pages_recent_mb"] = memory.pages_mb() - 30
-    app._fit_recent()
-    yield ("until", lambda: not app._sleeping, 20)
+    app.sleeper.fit_recent()
+    yield ("until", lambda: not app.sleeper.busy, 20)
     some = [t.view is None for t in tabs]
     app.settings["pages_recent_mb"] = 1
-    app._fit_recent()
-    yield ("until", lambda: not app._sleeping, 40)
+    app.sleeper.fit_recent()
+    yield ("until", lambda: not app.sleeper.busy, 40)
     most = [t.view is None for t in tabs]
     app.settings["pages_recent_mb"] = 0
     check("the recent pages stay, the others make room", some == [True, False, False, False] and most == [True, True, True, False]

@@ -7,12 +7,14 @@ import threading
 
 import gi
 
+gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, WebKit  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, WebKit  # noqa: E402
 
 from . import storage  # noqa: E402
+from .timer import Timer  # noqa: E402
 
 DIR = storage.CACHE / "covers"
 LONGEST_MS = 4000       # over a page that is slow to come
@@ -62,3 +64,31 @@ def save(tab, then):
 
 def forget(tab):
     path_of(tab).unlink(missing_ok=True)
+
+
+class Cover(Gtk.Picture):
+    """A window's: over its pages, showing the one that is waking as it was."""
+
+    def __init__(self):
+        super().__init__(content_fit=Gtk.ContentFit.COVER, can_target=False, visible=False)
+        self.of = None  # the tab
+        self._timer = Timer()
+
+    def lay(self, tab):
+        self.lift()
+        path = path_of(tab)
+        if tab.pair is None and path.exists():
+            self.set_filename(str(path))
+            self.set_visible(True)
+            self.of = tab
+            self._timer.start(LONGEST_MS, self.lift)
+
+    def lift(self, after=0):
+        """Take it off, at once or in a moment."""
+        if after:
+            self._timer.start(after, self.lift)
+            return
+        self._timer.stop()
+        self.of = None
+        self.set_visible(False)
+        self.set_paintable(None)

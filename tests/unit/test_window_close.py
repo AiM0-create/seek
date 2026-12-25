@@ -30,8 +30,7 @@ class _App:
 
 class _Win:
     """Stands in for BrowserWindow (which needs a display) as `self`."""
-    _toast_timer = None
-    _picture_timer = _link_timer = None
+    _timers = ()
     _dark_handler = None
     _site_card = None  # never opened
     active = None
@@ -57,14 +56,11 @@ class _Win:
     def set_focus(self, widget):
         pass
 
-    def _stop_grace(self):
-        pass
-
     def _left(self):
         pass
 
-    def _uncover(self):
-        pass
+    class cover:
+        lift = staticmethod(lambda: None)
 
     _let_go_of_tabs = BrowserWindow._let_go_of_tabs
     site_card_open = BrowserWindow.site_card_open

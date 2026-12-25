@@ -161,7 +161,7 @@ def _folder(page):
 
 
 def _clear_history(page):
-    plate.ask(page.window, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.",
+    plate.sure(page.window, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.",
               "Clear", lambda: page.app.clear_history(page.tab.profile))
 
 

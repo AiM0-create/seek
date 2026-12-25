@@ -23,10 +23,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import GLib, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import motion  # noqa: E402
-from .scalebin import ScaleBin  # noqa: E402
+from .scalebin import ScaleBin, cut  # noqa: E402
 from .names import display  # noqa: E402
 from .web import host_of  # noqa: E402
 
@@ -220,23 +219,12 @@ class SiteCard(Gtk.Popover):
 
     __gtype_name__ = "SeekSiteCard"
 
-    # The settle spring overshoots 1.0, which opacity refuses: fade clamps.
-    @GObject.Property(type=float, default=1.0)
-    def fade(self):
-        return self._fade
-
-    @fade.setter
-    def fade(self, value):
-        self._fade = value
-        self._bin.set_opacity(max(0.0, min(1.0, value)))
-
     @property
     def window(self):
         return self._window()
 
     def __init__(self, window):
         super().__init__()
-        self._fade = 1.0
         self._window = weakref.ref(window)  # the window holds the card
         self.tab = None
         self.anchor = None
@@ -274,19 +262,39 @@ class SiteCard(Gtk.Popover):
         self.set_offset(*{P.RIGHT: (gap, -6), P.LEFT: (-gap, -6), P.TOP: (0, -gap), P.BOTTOM: (0, gap)}[position])
         self.rebuild()
         self.popup()
-        self._enter()
+        self._bin.come_in()
 
-    def _enter(self):
-        motion.cancel(self, "fade")
-        motion.cancel(self._bin, "scale")
-        if motion.reduced():
-            self.fade = 1.0
-            self._bin.set_property("scale", 1.0)
-            return
-        self.fade = 0.0
-        self._bin.set_property("scale", 0.96)
-        motion.animate(self, motion.prop(self, "fade"), 1.0, "settle", start=0.0)
-        motion.animate(self._bin, motion.prop(self._bin, "scale"), 1.0, "settle", start=0.96)
+    def place(self, tab, anchor):
+        """(parent, rect, side, anchor) for the card of `tab`. Its parent is the window's
+        content, which has no gestures of its own: a click inside a popover
+        also goes through its parent's, and a row's would take it for a
+        click on the row."""
+        w = self.window
+        col = w.column
+        side = Gtk.PositionType.RIGHT if col.side == "left" else Gtk.PositionType.LEFT
+        if anchor is None:
+            if tab is w.peek_panel.tab and w.peek_panel.is_open():
+                anchor, side = w.peek_panel.host, Gtk.PositionType.BOTTOM
+            elif not w.folded or w.column_shown:
+                anchor = col.anchor_for(tab) or (col.site_button if col.site_button.get_visible() else None)
+        if anchor is col.site_button:
+            side = Gtk.PositionType.TOP
+        elif anchor is w.bar.site:
+            side = Gtk.PositionType.BOTTOM
+        rect = Gdk.Rectangle()
+        ok, b = anchor.compute_bounds(w.root) if anchor is not None and anchor.get_mapped() else (False, None)
+        if ok:
+            rect.x, rect.y = int(b.get_x()), int(b.get_y())
+            rect.width, rect.height = max(1, int(b.get_width())), max(1, int(b.get_height()))
+        else:
+            # Nothing to hang from (the column folded away): the page's top corner.
+            ok, b = w.card.compute_bounds(w.root)
+            x = (int(b.get_x()) if ok else w.card.get_margin_top()) + 24
+            if col.side == "right" and ok:
+                x = int(b.get_x() + b.get_width()) - 24
+            rect.x, rect.y, rect.width, rect.height = x, (int(b.get_y()) if ok else w.card.get_margin_top()) + 8, 1, 1
+            side = Gtk.PositionType.BOTTOM
+        return w.root, rect, side, anchor
 
     def anchor_hit(self, widget):
         """Whether `widget` is what opened the card, or inside it."""
@@ -301,10 +309,7 @@ class SiteCard(Gtk.Popover):
 
     def _on_closed(self):
         self._unreveal()
-        motion.cancel(self, "fade")
-        motion.cancel(self._bin, "scale")
-        self.fade = 1.0
-        self._bin.set_property("scale", 1.0)
+        self._bin.settle()
         self.tab = None
         self.anchor = None
         self.expanded = False
@@ -514,7 +519,7 @@ class SiteCard(Gtk.Popover):
         self._bin.set_child(box)
         if old is not None:
             # After the click that may have asked for this has finished.
-            GLib.idle_add(lambda: (_drop_handlers(old), False)[1])
+            GLib.idle_add(lambda: (cut(old), False)[1])
 
     def _percent(self):
         v = self.tab.view if self.tab is not None else None
@@ -574,19 +579,3 @@ class SiteCard(Gtk.Popover):
             w.app.content.apply_hidden(w.app.hidden)
         if self.tab is not None:
             self.tab.run("__seek.outline(null)")
-
-
-def _drop_handlers(widget):
-    """A replaced section's handlers close over the card: cut them, so the
-    old widgets and the card don't hold each other through C."""
-    todo = [widget]
-    while todo:
-        x = todo.pop()
-        c = x.get_first_child()
-        while c is not None:
-            todo.append(c)
-            c = c.get_next_sibling()
-        for ctl in list(x.observe_controllers()):
-            GObject.signal_handlers_destroy(ctl)
-        GObject.signal_handlers_destroy(x)
-

@@ -4,39 +4,28 @@ changed in place."""
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from . import address, plate  # noqa: E402
 from .bookmarks import HOME, from_html, is_folder  # noqa: E402
-from .pages import Listed  # noqa: E402
-from .web import bare, pin_letter  # noqa: E402
 
 FILE_MOST = 64 << 20
 LISTED = 500  # rows at once; the search finds the rest
 
 
-class BookmarksPage(Listed):
+class BookmarksPage(plate.Listed):
     def __init__(self, tab):
         ends = (plate.pill("New Folder", self._new_folder), plate.pill("Import…", lambda: choose_file(self)),
                 plate.pill("Export…", self._export))
         self.marks = tab.profile.bookmarks
         super().__init__(tab, "Bookmarks", "Search your bookmarks", *ends)
-        self.marks.watchers.append(self._changed)
-
-    def gone(self):
-        if self._changed in self.marks.watchers:
-            self.marks.watchers.remove(self._changed)
-        super().gone()
-
-    def _changed(self):
-        if self.get_mapped():
-            self.fill()
+        self.watch(self.marks)
 
     def fill(self):
-        at = self.scroller.get_vadjustment().get_value()
-        marks = self.marks
-        words = self.find.get_text().lower().split()
-        self.empty()
+        self.refill(self._list)
+
+    def _list(self):
+        marks, words = self.marks, self.words()
         left = LISTED
         groups = [(None, (), marks.tree)] + [(f, path, f["children"]) for f, path in marks.folders()]
         any_shown = False
@@ -59,23 +48,11 @@ class BookmarksPage(Listed):
         if not any_shown:
             self.nothing("Nothing matches" if words else
                          "Ctrl+Shift+D keeps the page you're on here. A folder named Home fills the new tab's grid.")
-        GLib.idle_add(lambda: self.scroller.get_vadjustment().set_value(at) and False)
 
     def _row(self, n):
-        letter = Gtk.Label(label=pin_letter(n["url"], n["title"]) or "·", valign=Gtk.Align.CENTER)
-        letter.add_css_class("plate-letter")
-        content = plate.line(n["title"] or bare(n["url"]), bare(n["url"]), (), letter)
-        content.detail.set_wrap(False)
-        content.detail.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        open_it = Gtk.Button(child=content, hexpand=True)
-        open_it.add_css_class("plate-row")
-        open_it.connect("clicked", lambda _b: self.window.open_tab(n["url"], after=self.tab))
-        aside = Gtk.GestureClick(button=2)
-        aside.connect("released", lambda *_: self.window.open_tab(n["url"], after=self.tab, select=False))
-        open_it.add_controller(aside)
         row = Gtk.Box()
         row.node = n
-        row.append(open_it)
+        row.append(self.link(n["url"], n["title"], start=plate.letter(n["url"], n["title"])))
         row.append(self._edit(n))
         x = plate.door("window-close-symbolic", "Delete", lambda: self.marks.remove(n))
         x.set_margin_end(8)
@@ -139,7 +116,7 @@ class BookmarksPage(Listed):
         if not n:
             self.marks.remove(f)
             return
-        plate.ask(self.window, f"Delete “{f['title']}”?", f"The {n} bookmark{'s' if n > 1 else ''} in it go too. "
+        plate.sure(self.window, f"Delete “{f['title']}”?", f"The {n} bookmark{'s' if n > 1 else ''} in it go too. "
                   "This can't be undone.", "Delete", lambda: self.marks.remove(f))
 
     def _export(self):
@@ -179,13 +156,9 @@ def choose_file(page, done=None):
         except GLib.Error:
             return
         new, had = bring_html(page.tab.profile.bookmarks, bytes(data).decode("utf-8", "replace"))
-        said = result(new, had, "bookmark")
+        said = plate.came(new, had, "bookmark")
         window.toast(said if new or had else "There are no bookmarks in that file")
         if done:
             done(said)
 
     Gtk.FileDialog(title="Bookmarks file (HTML)").open(window, None, chosen)
-
-
-def result(new, had, what):
-    return f"{new:,} new {what}{'' if new == 1 else 's'}" + (f", {had:,} already here" if had else "")

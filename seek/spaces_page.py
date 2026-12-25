@@ -8,7 +8,6 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from . import plate  # noqa: E402
-from .pages import Listed  # noqa: E402
 from .spaces import COLOURS, ICONS  # noqa: E402
 
 
@@ -111,22 +110,13 @@ def delete(window, space):
     text = f"Its {tabs} tab{'' if tabs == 1 else 's'} close{'s' if tabs == 1 else ''}. " if tabs else ""
     text += ("Its sign-ins, history and bookmarks are erased, as no other space uses them. This can't be undone." if alone
              else "Its sign-ins, history and bookmarks stay.")
-    plate.ask(window, f"Delete “{space.name}”?", text, "Delete", lambda: app.delete_space(space))
+    plate.sure(window, f"Delete “{space.name}”?", text, "Delete", lambda: app.delete_space(space))
 
 
-class SpacesPage(Listed):
+class SpacesPage(plate.Listed):
     def __init__(self, tab):
         super().__init__(tab, "Spaces", "Search your spaces", plate.pill("New Space…", lambda: edit(self.window)))
-        self.app.spaces.watchers.append(self._changed)
-
-    def gone(self):
-        if self._changed in self.app.spaces.watchers:
-            self.app.spaces.watchers.remove(self._changed)
-        super().gone()
-
-    def _changed(self):
-        if self.get_mapped():
-            self.fill()
+        self.watch(self.app.spaces)
 
     def fill(self):
         spaces = self.app.spaces

@@ -8,9 +8,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Graphene, Gtk, Pango  # noqa: E402
 
-from . import motion  # noqa: E402
 from .names import display  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .tab import Tab  # noqa: E402
@@ -25,23 +24,12 @@ class Peek(Gtk.Box):
     Its Tab is a real Tab that is not in window.tabs, so the column never
     shows it and the window's callbacks ignore it."""
 
-    # The settle spring overshoots 1.0, which opacity refuses: fade clamps.
-    @GObject.Property(type=float, default=1.0)
-    def fade(self):
-        return self._fade
-
-    @fade.setter
-    def fade(self, value):
-        self._fade = value
-        self.set_opacity(max(0.0, min(1.0, value)))
-
     @property
     def window(self):
         return self._window()
 
     def __init__(self, window):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self._fade = 1.0
         self._window = weakref.ref(window)  # the window owns this widget: a strong ref is a cycle through C
         self.tab = None
         self.origin = None
@@ -77,7 +65,7 @@ class Peek(Gtk.Box):
         bar.append(x)
         self.panel.append(bar)
 
-        self._bin = ScaleBin(self.panel)
+        self._bin = ScaleBin(self.panel, backdrop=True)
         for side in ("top", "bottom", "start", "end"):
             getattr(self._bin, f"set_margin_{side}")(INSET)
         self._bin.set_hexpand(True)
@@ -106,7 +94,8 @@ class Peek(Gtk.Box):
         self.tab = tab
         self.panel.append(tab.page)
         self.update()
-        self._enter()
+        self.set_visible(True)
+        self._bin.come_in()
         w.app.shield.when_ready(lambda: self.tab is tab and tab.view is None and self._load(tab, uri))
 
     def _load(self, tab, uri):
@@ -123,18 +112,6 @@ class Peek(Gtk.Box):
             self.lock.set_from_icon_name("channel-insecure-symbolic")
             self.lock.set_visible(url.startswith(("http://", "https://")) and not self.tab.safe)
 
-    def _enter(self):
-        if motion.reduced():
-            self.fade = 1.0
-            self._bin.set_property("scale", 1.0)
-            self.set_visible(True)
-            return
-        self.fade = 0.0
-        self._bin.set_property("scale", 0.96)
-        self.set_visible(True)
-        motion.animate(self, motion.prop(self, "fade"), 1.0, "settle", start=0.0)
-        motion.animate(self._bin, motion.prop(self._bin, "scale"), 1.0, "settle", start=0.96)
-
     def _discard(self):
         """Release the tab and destroy its view."""
         tab, self.tab, self.origin = self.tab, None, None
@@ -149,12 +126,10 @@ class Peek(Gtk.Box):
         if self.tab is None:
             return
         self._discard()
-        motion.cancel(self, "fade")
-        motion.cancel(self._bin, "scale")
+        self._bin.settle()
         self.set_visible(False)
         w = self.window
-        if w.find_bar.get_visible():
-            w.find(w.find_entry.get_text())  # the find bar goes on with the page under it
+        w.find_bar.again()  # it goes on with the page under it
         if animate:
             active = self.window.active
             if active is not None and active.view is not None and not self.window.field.get_visible():
@@ -168,8 +143,7 @@ class Peek(Gtk.Box):
             return None
         self.tab = self.origin = None
         self.panel.remove(tab.page)
-        motion.cancel(self, "fade")
-        motion.cancel(self._bin, "scale")
+        self._bin.settle()
         self.set_visible(False)
         w = self.window
         w.adopt_tab(tab, after=origin)

@@ -7,10 +7,11 @@ import weakref
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gtk, Pango  # noqa: E402
 
 from . import pictures  # noqa: E402
 from .web import bare, host_of  # noqa: E402
+from .timer import Timer  # noqa: E402
 
 REST_MS = 600
 NEXT_MS = 80   # from one pin to the next, with a card up
@@ -37,7 +38,7 @@ class Preview(Gtk.Box):
         self.add_css_class("preview")
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.tab = None
-        self._timer = None
+        self._timer = Timer()
         self.framed, self.picture = pictures.frame(WIDTH, HEIGHT)
         self.append(self.framed)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -54,30 +55,17 @@ class Preview(Gtk.Box):
 
     def over(self, tab):
         """The pointer is on this tab's pin (None: it left)."""
-        self._stop()
+        self._timer.stop()
         if tab is None:
             if self.get_visible():
-                self._timer = GLib.timeout_add(GRACE_MS, self._later, None)
+                self._timer.start(GRACE_MS, self.hide)
         else:
-            self._timer = GLib.timeout_add(NEXT_MS if self.get_visible() else REST_MS, self._later, tab)
+            self._timer.start(NEXT_MS if self.get_visible() else REST_MS, self._show, tab)
 
     def hide(self):
-        self._stop()
+        self._timer.stop()
         self.set_visible(False)
         self.tab = None
-
-    def _stop(self):
-        if self._timer is not None:
-            GLib.source_remove(self._timer)
-            self._timer = None
-
-    def _later(self, tab):
-        self._timer = None
-        if tab is None:
-            self.hide()
-        else:
-            self._show(tab)
-        return False
 
     def _show(self, tab):
         w = self._window()

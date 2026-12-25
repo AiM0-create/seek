@@ -9,7 +9,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from .ask import ask  # noqa: E402
 from .scalebin import cut  # noqa: E402
+from .web import bare, pin_letter  # noqa: E402
 
 FIND_MS = 120  # after typing stops
 _css = None
@@ -149,23 +151,9 @@ def hunt(hint, fn):
     return e
 
 
-def ask(window, title, text, action, fn):
+def sure(window, title, text, action, fn):
     """Before something that can't be undone."""
-    d = Adw.AlertDialog.new(title, text)
-    d.add_response("cancel", "Cancel")
-    d.add_response("go", action)
-    d.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)
-    d.set_default_response("cancel")
-    d.set_close_response("cancel")
-
-    def answered(dialog, res):
-        try:
-            if dialog.choose_finish(res) == "go":
-                fn()
-        except GLib.Error:
-            pass
-
-    d.choose(window, None, answered)
+    ask(window, title, text, "Cancel", action, lambda yes: yes and fn())
 
 
 class Page(Gtk.Box):
@@ -179,6 +167,7 @@ class Page(Gtk.Box):
         self.add_css_class("plate")
         self.tab = tab
         self.find = None  # the field Ctrl+F goes to
+        self._watched = []
 
     @property
     def window(self):
@@ -198,6 +187,94 @@ class Page(Gtk.Box):
             self.find.grab_focus()
             self.find.select_region(0, -1)
 
+    def watch(self, things):
+        """Fill the page again whenever `things` change."""
+        self._watched.append(things)
+        things.watchers.append(self._changed)
+
+    def _changed(self):
+        if self.get_mapped():
+            self.fill()
+
     def gone(self):
         """The tab closed or went elsewhere."""
+        for things in self._watched:
+            things.watchers.remove(self._changed)
+        self._watched.clear()
         cut(self)
+
+
+class Listed(Page):
+    """A heading with something at its end, a search field, and groups."""
+
+    def __init__(self, tab, title, hint, *ends):
+        super().__init__(tab)
+        self.body = vbox("plate-column", 18)
+        head = Gtk.Box(spacing=8)
+        head.append(label(title, "plate-heading", hexpand=True))
+        for e in ends:
+            head.append(e)
+        self.body.append(head)
+        self.find = hunt(hint, lambda _t: self.fill())
+        self.body.append(self.find)
+        self.groups = vbox(spacing=18)
+        self.body.append(self.groups)
+        self.scroller = self.column(self.body)
+        self.append(self.scroller)
+        self.connect("map", lambda *_: self.fill())
+
+    def empty(self):
+        while (child := self.groups.get_first_child()) is not None:
+            self.groups.remove(child)
+
+    def group(self, name, *ends):
+        box = vbox(spacing=6)
+        head = Gtk.Box()
+        head.append(label(name, "plate-group", hexpand=True))
+        for e in ends:
+            head.append(e)
+        card = vbox("plate-card")
+        card.set_overflow(Gtk.Overflow.HIDDEN)
+        box.append(head)
+        box.append(card)
+        self.groups.append(box)
+        return card
+
+    def nothing(self, text):
+        self.groups.append(label(text, "plate-nothing", halign=Gtk.Align.CENTER))
+
+    def words(self):
+        """What is looked for."""
+        return self.find.get_text().lower().split()
+
+    def refill(self, fill):
+        """fill() from nothing, and back to where it was scrolled."""
+        at = self.scroller.get_vadjustment().get_value()
+        self.empty()
+        fill()
+        GLib.idle_add(lambda: self.scroller.get_vadjustment().set_value(at) and False)
+
+    def link(self, url, title, end=(), start=None, fn=None, **props):
+        """An address in a card: a click opens it (or does fn), a middle click behind this page."""
+        content = line(title or bare(url), bare(url), end, start)
+        content.detail.set_wrap(False)
+        content.detail.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        b = Gtk.Button(child=content, hexpand=True, **props)
+        b.add_css_class("plate-row")
+        b.connect("clicked", lambda _b: fn() if fn else self.window.open_tab(url, after=self.tab))
+        if fn is None:
+            aside = Gtk.GestureClick(button=2)
+            aside.connect("released", lambda *_: self.window.open_tab(url, after=self.tab, select=False))
+            b.add_controller(aside)
+        return b
+
+
+def letter(url, title):
+    w = Gtk.Label(label=pin_letter(url, title) or "·", valign=Gtk.Align.CENTER)
+    w.add_css_class("plate-letter")
+    return w
+
+
+def came(new, had, what):
+    """What an import says it brought."""
+    return f"{new:,} new {what}{'' if new == 1 else 's'}" + (f", {had:,} already here" if had else "")

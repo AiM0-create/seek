@@ -7,17 +7,16 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from . import address, plate  # noqa: E402
-from .bookmarks_page import result  # noqa: E402
-from .pages import Listed  # noqa: E402
 from .passwords import FILE_MOST, from_csv, place  # noqa: E402
-from .web import base_domain, pin_letter  # noqa: E402
+from .web import base_domain  # noqa: E402
+from .timer import Timer  # noqa: E402
 
 SHOWN_S = 15
 DOTS = "•" * 10  # always ten: its length is nobody's business
 LISTED = 300  # rows at once; the search finds the rest
 
 
-class PasswordsPage(Listed):
+class PasswordsPage(plate.Listed):
     def __init__(self, tab):
         self.store = tab.window.app.passwords.store
         self.shown = {}  # row's label -> timer
@@ -30,17 +29,11 @@ class PasswordsPage(Listed):
         ends = (add, plate.pill("Import…", self._choose_file)) if self.store.available else ()
         super().__init__(tab, "Passwords", "Search your passwords", *ends)
         self.rows = None
-        self.store.watchers.append(self._changed)
+        self.watch(self.store)
 
     def gone(self):
-        if self._changed in self.store.watchers:
-            self.store.watchers.remove(self._changed)
         self._hide_all()
         super().gone()
-
-    def _changed(self):
-        if self.get_mapped():
-            self.fill()
 
     def fill(self):
         self.store.list(self._listed)
@@ -48,11 +41,11 @@ class PasswordsPage(Listed):
     def _listed(self, rows):
         if self.tab is None or self.tab.native is not self:
             return
-        at = self.scroller.get_vadjustment().get_value()
         self._hide_all()
-        self.empty()
         self.rows = rows
-        words = self.find.get_text().lower().split()
+        self.refill(lambda: self._list(rows, self.words()))
+
+    def _list(self, rows, words):
         fit = sorted((r for r in rows if all(w in f"{r.host} {r.user}".lower() for w in words)),
                      key=lambda r: (base_domain(r.host), r.host, r.user.lower()))
         if self.store.locked:
@@ -80,11 +73,9 @@ class PasswordsPage(Listed):
             for host in never:
                 card.append(plate.line(host, "", (plate.door("window-close-symbolic", "Ask again",
                                                              lambda h=host: self._ask_again(h)),)))
-        GLib.idle_add(lambda: self.scroller.get_vadjustment().set_value(at) and False)
 
     def _row(self, r):
-        letter = Gtk.Label(label=pin_letter(f"https://{r.host}/", r.host) or "·", valign=Gtk.Align.CENTER)
-        letter.add_css_class("plate-letter")
+        letter = plate.letter(f"https://{r.host}/", r.host)
         secret = plate.label(DOTS, "plate-secret", max_width_chars=28)
         show = plate.door("view-reveal-symbolic", f"Show for {SHOWN_S} seconds", lambda: self._show(r, secret, show))
         where = r.host + (" · not encrypted (http)" if r.scheme == "http" else "")
@@ -115,21 +106,21 @@ class PasswordsPage(Listed):
                 return
             secret.set_label(password)
             show.set_icon_name("view-conceal-symbolic")
-            self.shown[secret] = GLib.timeout_add_seconds(SHOWN_S, lambda: self._hide(secret, show, timer=False))
+            self.shown[secret] = timer = Timer()
+            timer.start(SHOWN_S * 1000, self._hide, secret, show)
 
         self._read(r, got)
 
-    def _hide(self, secret, show, timer=True):
-        source = self.shown.pop(secret, None)
-        if timer and source:
-            GLib.source_remove(source)
+    def _hide(self, secret, show):
+        timer = self.shown.pop(secret, None)
+        if timer is not None:
+            timer.stop()
         secret.set_label(DOTS)
         show.set_icon_name("view-reveal-symbolic")
-        return False
 
     def _hide_all(self):
-        for secret, source in self.shown.items():
-            GLib.source_remove(source)
+        for secret, timer in self.shown.items():
+            timer.stop()
             secret.set_label(DOTS)
         self.shown.clear()
 
@@ -141,7 +132,7 @@ class PasswordsPage(Listed):
         self._read(r, got)
 
     def _delete(self, r):
-        plate.ask(self.window, "Delete this password?", f"{r.user or 'The account'} on {r.host}. This can't be undone.",
+        plate.sure(self.window, "Delete this password?", f"{r.user or 'The account'} on {r.host}. This can't be undone.",
                   "Delete", lambda: self.store.forget(r))
 
     def _ask_again(self, host):
@@ -203,7 +194,7 @@ class PasswordsPage(Listed):
             return
 
         def done(new, updated, had, refused):
-            window.toast(result(new, had, "password") + (f", {updated:,} updated" if updated else "")
+            window.toast(plate.came(new, had, "password") + (f", {updated:,} updated" if updated else "")
                          + (f", {refused:,} refused" if refused else "") + ". Delete the file: it isn't protected")
 
         self.store.save_many(found[0], done)

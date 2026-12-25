@@ -9,9 +9,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import address, motion  # noqa: E402
+from . import address  # noqa: E402
 from .pages import kind_of  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
 from .web import address_for, bare, host_of, pin_letter  # noqa: E402
@@ -33,16 +33,6 @@ SWITCHER = 6       # tabs listed by Ctrl+K before anything is typed
 
 
 class Field(Gtk.Box):
-    # The settle spring overshoots 1.0, which opacity refuses: fade clamps.
-    @GObject.Property(type=float, default=1.0)
-    def fade(self):
-        return self._fade
-
-    @fade.setter
-    def fade(self, value):
-        self._fade = value
-        self.set_opacity(max(0.0, min(1.0, value)))
-
     @property
     def window(self):
         return self._window()
@@ -51,7 +41,6 @@ class Field(Gtk.Box):
         # Field is the overlay child: placed 48 from the top, centred, and
         # faded in. Inside it a ScaleBin scales the visible box.
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self._fade = 1.0
         self._window = weakref.ref(window)  # the window owns this widget: a strong ref is a cycle through C
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
@@ -111,7 +100,8 @@ class Field(Gtk.Box):
         self._last_typed = ""
         self._place()
         if not self.get_visible():
-            self._enter()
+            self.set_visible(True)
+            self._bin.come_in()
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
         self._fill("")
@@ -153,24 +143,10 @@ class Field(Gtk.Box):
             return None
         return address.site_for(self._typed(), self.window.profile.history.visits)
 
-    def _enter(self):
-        # Fade and scale in; a re-open while shown never comes through here.
-        if motion.reduced():
-            self.fade = 1.0
-            self._bin.set_property("scale", 1.0)
-            self.set_visible(True)
-            return
-        self.fade = 0.0
-        self._bin.set_property("scale", 0.96)
-        self.set_visible(True)
-        motion.animate(self, motion.prop(self, "fade"), 1.0, "settle", start=0.0)
-        motion.animate(self._bin, motion.prop(self._bin, "scale"), 1.0, "settle", start=0.96)
-
     def close(self):
         if not self.get_visible():
             return
-        motion.cancel(self, "fade")
-        motion.cancel(self._bin, "scale")
+        self._bin.settle()
         self.set_visible(False)
         peek = self.window.peek_panel
         tab = peek.tab if peek.is_open() else self.window.active

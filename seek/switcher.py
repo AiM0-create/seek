@@ -7,9 +7,10 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 from . import pictures  # noqa: E402
+from .timer import Timer  # noqa: E402
 
 MOST = 10
 ACROSS = 5
@@ -34,7 +35,7 @@ class Switcher(Gtk.Box):
         self._window = weakref.ref(window)
         self.add_css_class("switcher")
         self.tabs, self.cards, self.at = [], [], 0
-        self._timer = self._asking = None
+        self._timer, self._asking = Timer(), Timer()
         self.grid = Gtk.Grid(column_spacing=8, row_spacing=8, hexpand=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.grid.add_css_class("switcher-cards")
         self.append(self.grid)
@@ -53,7 +54,7 @@ class Switcher(Gtk.Box):
             if len(tabs) < 2:
                 return
             self.tabs, self.at = tabs, by % len(tabs)
-            self._timer = GLib.timeout_add(SHOW_MS, self._time_up)
+            self._timer.start(SHOW_MS, self._show)
             return
         self.at = (self.at + by) % len(self.tabs)
         if self.get_visible():
@@ -70,10 +71,8 @@ class Switcher(Gtk.Box):
             w.select(tab)
 
     def stop(self):
-        for timer in (self._timer, self._asking):
-            if timer is not None:
-                GLib.source_remove(timer)
-        self._timer = self._asking = None
+        self._timer.stop()
+        self._asking.stop()
         self.tabs, self.cards = [], []
         self.set_visible(False)
         while (child := self.grid.get_first_child()) is not None:
@@ -98,15 +97,8 @@ class Switcher(Gtk.Box):
 
     # -- the cards ------------------------------------------------------------------
 
-    def _time_up(self):
-        self._timer = None
-        self._show()
-        return False
-
     def _show(self):
-        if self._timer is not None:
-            GLib.source_remove(self._timer)
-            self._timer = None
+        self._timer.stop()
         w = self._window()
         across = min(ACROSS, len(self.tabs))
         width = max(96, min(CARD_W, (w.get_width() - 48) // across - 8))
@@ -118,15 +110,13 @@ class Switcher(Gtk.Box):
         self.set_visible(True)
         missing = [t for t in self.tabs if t.picture is None and t.view is not None]
         if missing:
-            self._asking = GLib.timeout_add(ASK_MS, self._ask, missing)
+            self._asking.start(ASK_MS, self._ask, missing)
 
     def _ask(self, missing):
         tab = missing.pop(0)
         pictures.take(tab, lambda: self._picture(tab))
         if missing:
-            return True
-        self._asking = None
-        return False
+            self._asking.start(ASK_MS, self._ask, missing)
 
     def _picture(self, tab):
         if tab in self.tabs and self.cards:

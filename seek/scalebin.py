@@ -3,7 +3,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gsk", "4.0")
-from gi.repository import GObject, Graphene, Gsk, Gtk
+from gi.repository import GObject, Graphene, Gsk, Gtk  # noqa: E402
+
+from . import motion  # noqa: E402
 
 
 class ScaleBin(Gtk.Widget):
@@ -17,9 +19,21 @@ class ScaleBin(Gtk.Widget):
 
     scale = GObject.Property(type=float, default=1.0, minimum=0.5, maximum=1.5)
 
-    def __init__(self, child=None, **kwargs):
+    # The settle spring overshoots 1.0, which opacity refuses: it's clamped.
+    @GObject.Property(type=float, default=1.0)
+    def fade(self):
+        return self._fade
+
+    @fade.setter
+    def fade(self, value):
+        self._fade = value
+        (self.get_parent() if self._backdrop else self).set_opacity(max(0.0, min(1.0, value)))
+
+    def __init__(self, child=None, backdrop=False, **kwargs):
         super().__init__(**kwargs)
         self._child = None
+        self._fade = 1.0
+        self._backdrop = backdrop  # what it stands in fades with it
         self.connect("notify::scale", lambda *_: self.queue_allocate())
         # PyGObject does not reliably call do_dispose; "destroy" runs in dispose.
         self.connect("destroy", ScaleBin._release)
@@ -35,6 +49,20 @@ class ScaleBin(Gtk.Widget):
         self._child = child
         if child is not None:
             child.set_parent(self)
+
+    def come_in(self):
+        """Fade and scale in, for a panel just shown."""
+        self.settle()
+        if not motion.reduced():
+            for name, start in (("fade", 0.0), ("scale", 0.96)):
+                self.set_property(name, start)
+                motion.animate(self, motion.prop(self, name), 1.0, "settle", start=start)
+
+    def settle(self):
+        """Fully there at once, whatever was moving."""
+        for name in ("fade", "scale"):
+            motion.cancel(self, name)
+            self.set_property(name, 1.0)
 
     @staticmethod
     def _release(widget):
