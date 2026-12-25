@@ -1,6 +1,6 @@
 """How boards look: columns of cards, pictures that know their shape before
-they are read, and a board's folder. The folder is after 21st.dev's 3D Folder
-Card, the cards after its Masonry Grid and Masonry Lightbox, in Seek's colours."""
+they are read, and a board's folder. The folder is after 21st.dev's
+Glassmorphism Folder Cards, the cards after its Masonry Grid and Masonry Lightbox, in Seek's colours."""
 
 import gi
 
@@ -102,33 +102,65 @@ class Shape(Gtk.Widget):
         self.picture.size_allocate(r, -1)
 
 
+def _outline(x, y, w, h, step, r, left):
+    """A folder's side: its tab on the left or the right, `step` high."""
+    b = Gsk.PathBuilder.new()
+
+    def at(px, py):
+        return (x + (px if left else w - px), y + py)
+
+    def corner(px, py, qx, qy):
+        b.conic_to(*at(px, py), *at(qx, qy), 0.7071)
+
+    a, z = w * 0.36, w * 0.48  # where the tab starts down, and is down
+    b.move_to(*at(0, r))
+    corner(0, 0, r, 0)
+    b.line_to(*at(a, 0))
+    b.cubic_to(*at((a + z) / 2, 0), *at((a + z) / 2, step), *at(z, step))
+    b.line_to(*at(w - r, step))
+    corner(w, step, w, step + r)
+    b.line_to(*at(w, h - r))
+    corner(w, h, w - r, h)
+    b.line_to(*at(r, h))
+    corner(0, h, 0, h - r)
+    b.close()
+    return b.to_path()
+
+
+def _faded(colour, alpha):
+    c = colour.copy()
+    c.alpha *= alpha
+    return c
+
+
 class Folder(Gtk.Widget):
-    """Up to three pictures in a folder. They look out of it, and fan out
-    above it as `open` goes from 0 to 1."""
+    """A board's folder, its name on the front. The first picture lines it;
+    two more are inside and come up a little as `open` goes from 0 to 1.
+    With Glass on, what is inside shows softly through the front."""
 
     __gtype_name__ = "SeekFolder"
     frees_its_own = True  # scalebin.cut()
 
-    WIDE, TALL = 78, 104        # a picture
-    BODY, FRONT = 148, 80       # the folder
-    HEIGHT = 196
-    ROUND, SOFT = 11, 7         # the front's corners (plate.css), and how soft what is behind its glass
+    BODY, HEIGHT = 216, 172     # the folder
+    FRONT, STEP, ROUND = 126, 21, 16
+    WIDE, TALL = 112, 84        # a picture inside
+    SOFT = 14                   # how soft it is behind the glass
+    ROOM = 16                   # round it, for the shadow and the turned pictures
 
     open = GObject.Property(type=float, default=0.0)
 
-    def __init__(self, shapes, glass=lambda: False):
+    def __init__(self, shapes, words, glass=lambda: 0.0):
+        """glass() is how strong the glass is, 0 to 1, asked as it's drawn."""
         super().__init__()
-        self.glass = glass  # whether the front is frosted glass (glass.py), asked as it's drawn
-        self.back, self.front = Gtk.Box(), Gtk.Box()
-        self.tab = Gtk.Box()
-        for w, css in ((self.back, "folder-back"), (self.tab, "folder-back"), (self.front, "folder-front")):
-            w.add_css_class(css)
-        self.shapes = shapes
-        # The first is in the middle, in front of the other two.
-        for w in (self.tab, self.back, *shapes[1:], *shapes[:1], self.front):
-            w.set_parent(self)
-        for s in shapes:
+        self.glass, self.words = glass, words
+        self.lining, self.inside = (shapes[0] if shapes else None), shapes[1:3]
+        self.back, self.front = Gtk.Box(), Gtk.Box()  # never drawn: they carry the colours (plate.css)
+        self.back.add_css_class("folder-back")
+        self.front.add_css_class("folder-front")
+        for s in self.inside:
             s.add_css_class("folder-picture")
+        for w in (self.back, self.front, *shapes[:3], words):
+            w.set_parent(self)
         self.connect("notify::open", lambda *_: self.queue_allocate())
         self.connect("destroy", Folder._release)
 
@@ -141,43 +173,80 @@ class Folder(Gtk.Widget):
         motion.animate(self, motion.prop(self, "open"), 1.0 if on else 0.0, "glide")
 
     def do_measure(self, orientation, _for_size):
-        n = 220 if orientation == Gtk.Orientation.HORIZONTAL else self.HEIGHT
-        return n, n, -1, -1
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, self.BODY, -1, -1
+        return self.HEIGHT + 2 * self.ROOM, self.HEIGHT + 2 * self.ROOM, -1, -1
+
+    def _box(self):
+        """Where the folder is: x, y, and how wide."""
+        wide = min(self.BODY, self.get_width())
+        return (self.get_width() - wide) / 2, self.ROOM, wide
+
+    def do_size_allocate(self, _width, _height, _baseline):
+        x, y, wide = self._box()
+        point = Graphene.Point().init
+        for w in (self.back, self.front):
+            w.measure(Gtk.Orientation.HORIZONTAL, -1)
+            w.allocate(0, 0, -1, None)
+        if self.lining is not None:
+            self.lining.allocate(round(wide), self.HEIGHT, -1, Gsk.Transform.new().translate(point(x, y)))
+        top = y + self.HEIGHT - self.FRONT + self.STEP
+        for i, s in enumerate(self.inside):
+            side = -1 if i else 1
+            at = Gsk.Transform.new().translate(point(x + wide / 2 + side * wide * 0.17, top + self.TALL / 2 + 6 - (30 + 6 * i) * self.open))
+            s.allocate(self.WIDE, self.TALL, -1, at.rotate(side * (2 + 3 * self.open)).translate(point(-self.WIDE / 2, -self.TALL / 2)))
+        tall = self.words.measure(Gtk.Orientation.VERTICAL, round(wide) - 28)[1]
+        self.words.allocate(round(wide) - 28, tall, -1, Gsk.Transform.new().translate(point(x + 14, y + self.HEIGHT - 11 - tall)))
+
+    def _contents(self, snapshot):
+        for s in reversed(self.inside):
+            self.snapshot_child(s, snapshot)
 
     def do_snapshot(self, snapshot):
-        behind = (self.tab, self.back, *self.shapes[1:], *self.shapes[:1])
-        for w in behind:
-            self.snapshot_child(w, snapshot)
-        if self.glass():
-            _ok, at = self.front.compute_bounds(self)
-            pane = Gsk.RoundedRect()
-            pane.init_from_rect(at, self.ROUND)
-            snapshot.push_rounded_clip(pane)
+        x, y, wide = self._box()
+        rect, point, rule = Graphene.Rect().init, Graphene.Point().init, Gsk.FillRule.WINDING
+        glass, ground, behind = self.glass(), self.front.get_color(), self.back.get_color()
+        all_of_it = rect(x, y, wide, self.HEIGHT)
+        top = y + self.HEIGHT - self.FRONT
+
+        body = Gsk.RoundedRect()
+        body.init_from_rect(rect(x, y + self.STEP, wide, self.HEIGHT - self.STEP), self.ROUND)
+        shade = Gdk.RGBA(0, 0, 0, 0.16)
+        snapshot.append_outset_shadow(body, shade, 0, 5, -3, 13)
+
+        snapshot.push_fill(_outline(x, y, wide, self.HEIGHT, self.STEP + 1, self.ROUND, False), rule)
+        snapshot.append_color(behind, all_of_it)
+        if self.lining is not None:
+            self.snapshot_child(self.lining, snapshot)
+        snapshot.pop()
+        self._contents(snapshot)
+
+        front = _outline(x, top, wide, self.FRONT, self.STEP, self.ROUND, True)
+        snapshot.push_fill(front, rule)
+        if glass:
+            # Drawn a little larger under the blur, so its edge isn't the picture's.
+            snapshot.append_color(_faded(ground, 1), all_of_it)
             snapshot.push_blur(self.SOFT)
-            for w in behind:
-                self.snapshot_child(w, snapshot)
+            snapshot.save()
+            snapshot.translate(point(x + wide / 2, y + self.HEIGHT / 2))
+            snapshot.scale(1.35, 1.35)
+            snapshot.translate(point(-x - wide / 2, -y - self.HEIGHT / 2))
+            snapshot.append_color(behind, all_of_it)
+            if self.lining is not None:
+                self.snapshot_child(self.lining, snapshot)
+            snapshot.restore()
+            self._contents(snapshot)
             snapshot.pop()
-            snapshot.pop()
-        self.snapshot_child(self.front, snapshot)
-
-    def do_size_allocate(self, width, height, _baseline):
-        mid, foot, t = width / 2, height - 14, self.open
-        rise = 8 if self.glass() else 32  # behind glass they stay in it, to be seen through it
-
-        def put(w, wide, tall, x, y, turn=0.0):
-            """Its middle at x, y."""
-            at = Gsk.Transform.new().translate(Graphene.Point().init(x, y))
-            if turn:
-                at = at.rotate(turn)
-            w.allocate(wide, tall, -1, at.translate(Graphene.Point().init(-wide / 2, -tall / 2)))
-
-        back = self.FRONT + 6
-        put(self.tab, 56, 30, mid - self.BODY / 2 + 28, foot - back + 7)
-        put(self.back, self.BODY, back, mid, foot - back / 2)
-        for i, s in enumerate(self.shapes):
-            side = (0, -1, 1)[i]
-            put(s, self.WIDE, self.TALL, mid + side * (30 + 28 * t), foot - self.TALL / 2 - 26 - rise * t + abs(side) * 8, side * (5 + 7 * t))
-        put(self.front, self.BODY, self.FRONT - round(10 * max(0.0, t)), mid, foot - (self.FRONT - round(10 * max(0.0, t))) / 2)
+        stops = []
+        for offset, tint in ((0, 0.6 - 0.55 * glass), (0.42, 0.86 - 0.3 * glass), (0.7, 0.95 - 0.12 * glass), (1, 0.97 - 0.1 * glass)):
+            stop = Gsk.ColorStop()
+            stop.offset, stop.color = offset, _faded(ground, tint if glass else 1)
+            stops.append(stop)
+        snapshot.append_linear_gradient(rect(x, top, wide, self.FRONT), point(x, top), point(x, top + self.FRONT), stops)
+        snapshot.pop()
+        edge = Gdk.RGBA(1, 1, 1, 0.8 if ground.red > 0.5 else 0.2)
+        snapshot.append_stroke(front, Gsk.Stroke.new(1), edge)
+        self.snapshot_child(self.words, snapshot)
 
 
 def thumb(name, ask=None, path=None):

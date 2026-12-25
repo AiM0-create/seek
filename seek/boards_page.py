@@ -152,12 +152,14 @@ class BoardsPage(plate.Page):
     def _tile(self, board):
         """A board among the others: a folder its pictures come up from."""
         shapes = [self._shape(i, Folder.TALL / Folder.WIDE) for i in board["items"] if i["pic"]][:3]
-        folder = Folder(shapes, lambda: self.window.app.settings["glass"])
         n = len(board["items"])
-        box = plate.vbox("board-tile", 2)
+        words = plate.vbox("folder-words", 1)
+        words.append(plate.label(board["title"], "plate-title", ellipsize=Pango.EllipsizeMode.END))
+        words.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail"))
+        chosen = self.window.app.settings
+        folder = Folder(shapes, words, lambda: chosen["glass_strength"] / 100 if chosen["glass"] else 0.0)
+        box = plate.vbox("board-tile")
         box.append(folder)
-        box.append(plate.label(board["title"], "plate-title", halign=Gtk.Align.CENTER))
-        box.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail", halign=Gtk.Align.CENTER))
         b = Gtk.Button(child=box, tooltip_text=board["title"])
         b.add_css_class("board-button")
         b.connect("clicked", lambda _b: self.go(board["id"]))

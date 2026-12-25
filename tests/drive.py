@@ -4178,6 +4178,8 @@ def boards_phase(app):
     app.settings["glass"] = True
     app.show_glass()
     yield ("until", lambda: app._glass._css is not None, 5)
+    yield ("wait", 300)
+    picture(w.root, "96-boards-glass-closed.png")
     from seek.board_looks import Folder
     folders = [f for f in walk(bt.native) if isinstance(f, Folder)]
     for f in folders:

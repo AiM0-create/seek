@@ -116,11 +116,11 @@ popover .plate { background: none; }
 
 /* -- boards (boards_page.py, board_looks.py, pin.py) */
 .plate button.board-button { padding: 0; border-radius: 14px; background: none; }
-.board-tile { padding: 4px 0 14px 0; border-radius: 14px; transition: background-color 200ms ease-out; }
-.board-button:hover .board-tile { background: var(--wash); }
-.folder-back { background: color-mix(in srgb, var(--faint) 55%, var(--ground)); border-radius: 11px; }
-.folder-front { background: color-mix(in srgb, var(--faint) 32%, var(--ground)); border-radius: 11px; border-top: 1px solid color-mix(in srgb, white 14%, transparent);
-  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.16); }
+.board-tile { padding: 0; border-radius: 14px; transition: background-color 200ms ease-out; }
+/* a folder draws itself, in these */
+.folder-back { color: color-mix(in srgb, var(--faint) 60%, var(--ground)); }
+.folder-front { color: color-mix(in srgb, var(--faint) 16%, var(--ground)); }
+.plate .folder-words .plate-detail { color: color-mix(in srgb, var(--ink) 68%, var(--ground)); }
 .folder-picture { border-radius: 9px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28); }
 .board-image { border: 1px solid var(--hairline); border-radius: 14px; background: var(--wash); }
 .board-picture { background: var(--wash); }

@@ -108,12 +108,19 @@ def sheet(light, dark, strength):
             f"{{ color: {soft['muted']}; }}",
             f"{c} .tab-row.new-tab, {c} .tab-row.new-tab label {{ color: {soft['faint']}; }}",
             f"{win} .field, {win} popover.site-card > contents, {win} .find-bar {{ {under(ground, panel)} border-color: {edge}; }}",
-            # A board's folder: its pictures show through the front (board_looks.Folder).
-            f"{win} .folder-front {{ background: linear-gradient(to bottom, alpha({ground}, {0.62 - 0.5 * s:.3f}), "
-            f"alpha({ground}, {0.86 - 0.42 * s:.3f})); border-top: 1px solid {edge}; "
-            f"box-shadow: inset 0 0 0 1px alpha({ink}, 0.07), 0 3px 10px rgba(0, 0, 0, 0.12); }}",
         ]
     return "\n".join(css)
+
+
+def _draw_folders(widget):
+    """Boards' folders draw their own glass (board_looks.py): anew, now."""
+    if widget.__gtype__.name == "SeekFolder":
+        widget.queue_draw()
+        return
+    child = widget.get_first_child()
+    while child is not None:
+        _draw_folders(child)
+        child = child.get_next_sibling()
 
 
 class Glass:
@@ -174,3 +181,5 @@ class Glass:
             self._css = Gtk.CssProvider()
             self._css.load_from_string(css)
             Gtk.StyleContext.add_provider_for_display(display, self._css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        for w in Gtk.Window.get_toplevels():
+            _draw_folders(w)
