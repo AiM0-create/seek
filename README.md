@@ -30,7 +30,6 @@ desktops have it already, so Seek itself takes about 4 MB.
 | Tabs down the side | ✅ any side | Optional | Optional | Optional | Optional | ✅ |
 | Named spaces for tabs | ✅ | Tab groups | Tab groups | Tab groups | ✅ | ✅ |
 | Two pages side by side | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Boards for links, pictures and notes | ✅ | ❌ | ❌ | ❌ | Notes | ❌ |
 | Sends no usage reports, as it comes | ✅ | – | ❌ | ❌ | ❌ | ✅ |
 | Extensions | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Sync | Bookmarks, history, settings | ✅ | ✅ | ✅ | ✅ | ✅ |
