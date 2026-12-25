@@ -14,6 +14,9 @@
 - **Video calls open in your other browser.** Seek can't make them yet, so a Meet, Zoom or Teams link is offered to the browser
   that can; after the first yes it goes there by itself. Settings, General has the choice.
 - **Sites can ask for the camera,** once Settings, Privacy lets them. Each one still asks before it opens.
+- **Easier the first time.** A page that didn't come says why, with Try Again, and never with a green lock. An empty window
+  has a button to search or enter an address. New Tab, Find on the Page and Float the Video are in the menu. Private windows
+  say what they do, and have a violet edge.
 - **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
   colours and five patterns. A folder no longer shows its first picture as its background.
 - **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),

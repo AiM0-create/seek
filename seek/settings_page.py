@@ -190,7 +190,7 @@ SECTIONS = [
             Row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 toggle("restore_session"), "restore session startup reopen windows"),
             Row("Video calls", "Seek can't make them yet. Meet, Zoom, Teams and others can open in your other browser", choice(
-                plate.segmented, "calls", [("ask", "Ask"), ("away", "Other browser"), ("here", "Stay here")]),
+                plate.dropdown, "calls", [("ask", "Ask"), ("away", "In the other browser"), ("here", "Stay in Seek")]),
                 "google meet zoom teams webex camera microphone webrtc"),
             Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
         ]),

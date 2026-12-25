@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import time
+from html import escape
 import weakref
 from urllib.parse import urlparse
 
@@ -39,6 +40,24 @@ def _notice(title, words):
     return f"""<!doctype html><meta name="color-scheme" content="light dark"><title>{title}</title>
 <body style="font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center">
 <h1 style="font-size:22px;margin:0 0 .4em">{title}</h1><p style="margin:0;opacity:.7">{words}</p>"""
+
+
+def _failed(uri, error):
+    """What to say when a page didn't come: the reason in plain words, and a way on."""
+    host = escape(host_of(uri) or uri)
+    monitor = Gio.NetworkMonitor.get_default()
+    if not monitor.get_network_available() and not is_local(host_of(uri) or ""):
+        title, words = "You're offline", "Check your Wi-Fi or cable, then try again."
+    elif error.matches(Gio.resolver_error_quark(), Gio.ResolverError.NOT_FOUND) or "resolving" in error.message:
+        title, words = "Can't find this site", f"There's nothing at <b>{host}</b>. Check the address for a typing mistake."
+    else:
+        title, words = "This site didn't answer", f"<b>{host}</b> may be down, or busy. Try again in a moment."
+    style = ("display:inline-block;margin-top:1.4em;padding:.5em 1.2em;border-radius:99px;text-decoration:none;"
+             "background:light-dark(#1c1c1c,#f0f0f0);color:light-dark(#fff,#1c1c1c)")
+    small = f'<p style="margin:2em 0 0;opacity:.45;font-size:12px">{escape(error.message)}</p>'
+    body = "background:light-dark(#fff,#1c1c1c)"
+    return _notice(title, words).replace('<body style="', f'<body style="{body};', 1) + (
+        f'<p style="margin:0"><a href="{escape(uri)}" style="{style}">Try Again</a></p>{small}')
 
 
 STOPPED = _notice("This page keeps stopping", "Seek has stopped loading it. Press Ctrl+R to try again.")
@@ -101,6 +120,7 @@ class Tab:
         self.halted = False  # paused from the column's player
         self.hushed = False  # muted by it, its sound being out of reach
         self.floating = False
+        self.failed = self._failing = False  # what shows says that the page didn't come
         self.loading = False
         self.progress = 0.0
         self.reading = False
@@ -149,7 +169,7 @@ class Tab:
     @property
     def safe(self):
         """Whether its page came over a connection nobody else can read."""
-        if not self.url.startswith("https://"):
+        if not self.url.startswith("https://") or self.failed:
             return False
         if self.view is None:
             return True
@@ -596,6 +616,7 @@ class Tab:
 
     def _on_load_changed(self, v, event):
         if event == WebKit.LoadEvent.STARTED:
+            self.failed, self._failing = self._failing, False  # the first to start after a failure is what says so
             if self._other_way(v, v.get_uri() or ""):
                 return
             self._on_its_way(v.get_uri() or "")
@@ -722,6 +743,12 @@ class Tab:
             self._asked = None
             self.url = self.here = uri  # WebKit's page saying so takes its place
             self.window.tab_changed(self)
+            if uri.startswith(("http://", "https://")):
+                self.failed = self._failing = True
+                v.load_alternate_html(_failed(uri, error), uri, None)
+                self.window.page_came(self)
+                self.release()
+                return True
         self.window.page_came(self)
         self.release()
         return False

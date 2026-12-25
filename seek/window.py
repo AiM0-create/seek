@@ -208,8 +208,15 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self._set_card_gap(GAP)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
-        self.empty = Gtk.Label(label="Ctrl+T to open a page")
-        self.empty.add_css_class("placeholder")
+        self.empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER)
+        if self.profile.private:
+            self.empty.append(Gtk.Label(label="Private window", css_classes=["empty-title"]))
+            self.empty.append(Gtk.Label(label="History, cookies and sign-ins from here are gone once you close it.\n"
+                                        "Downloads and bookmarks stay, and sites can still see you.",
+                                        css_classes=["empty-words"], justify=Gtk.Justification.CENTER, wrap=True))
+        go = Gtk.Button(label="Search or enter address", halign=Gtk.Align.CENTER, tooltip_text="New Tab (Ctrl+T)", css_classes=["empty-go"])
+        go.connect("clicked", lambda _b: self.field.open("new"))
+        self.empty.append(go)
         self.stack.add_named(self.empty, "empty")
         self.stack.set_vexpand(True)
         # Over a tab that is waking: its page as it was (covers.py).
@@ -999,6 +1006,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
     def _fill_main_menu(self):
         menu = self.main_pop
         menu.empty()
+        menu.item("New Tab", lambda: self.field.open("new"), "Ctrl+T")
         menu.item("New Window", lambda: self.app.new_window(), "Ctrl+N")
         menu.item("New Private Window", lambda: self.app.new_window(private=True), "Ctrl+Shift+N")
         if self.space is not None:
@@ -1014,6 +1022,11 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.item("Boards", lambda: self.open_page("boards"), "Ctrl+Shift+E")
         menu.item("Passwords", lambda: self.open_page("passwords"))
         menu.item("Tab Memory", lambda: self.open_page("memory"))
+        menu.line()
+        menu.item("Find on the Page", self.open_find, "Ctrl+F")
+        if self.app.floating_tab is not None or self.active is not None and self.active.view is not None and (
+                self.active.view.is_playing_audio() or "youtube.com/watch" in self.active.url):
+            menu.item("Float the Video" if self.app.floating_tab is None else "Bring the Video Back", self.app.toggle_float, "Ctrl+Shift+P")
         menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         menu.item("Bookmark All Tabs…", self.bookmark_all)
         menu.item("Save to a Board…", self.save_to_board, "Ctrl+Shift+S")

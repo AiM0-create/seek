@@ -102,7 +102,7 @@ class WelcomePage(plate.Page):
 
     def _what(self):
         box = self._step("Seek", "A small, quiet browser. Your tabs are in a column at the side, ads and trackers are "
-                         "blocked with the lists Brave uses, and your history stays on this computer.")
+                         "blocked with the lists Brave uses, and your history stays on this computer.\n\nTo search or go to a site, click New tab, or press Ctrl+L and type.")
         logo = Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(LOGO))), pixel_size=88, halign=Gtk.Align.START)
         box.prepend(logo)
         return box
