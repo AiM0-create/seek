@@ -134,7 +134,7 @@ class BoardsPage(plate.Page):
             for b in self.boards.list:
                 self.grid.add(self._tile(b))
             self.none.set_label("" if self.boards.list else "A board keeps links, videos, pictures and notes for a project. "
-                                "Make one here, or press Ctrl+Shift+S on any page to save it to one.")
+                                "Make one here, or choose Save to a Board in a page's ⋮ menu (Ctrl+Shift+S).")
         elif self.board is None:
             self.none.set_label("This board isn't here any more.")
         else:
@@ -145,7 +145,7 @@ class BoardsPage(plate.Page):
             for i in items:
                 self.grid.add(self._card(i))
             self.none.set_label("" if items else "Nothing matches" if words else
-                                "Paste a link or write a note above, drop pictures here, or press Ctrl+Shift+S on any page.")
+                                "Paste a link or write a note above, drop pictures here, or choose Save to a Board in a page's ⋮ menu (Ctrl+Shift+S).")
         self.none.set_visible(bool(self.none.get_label()))
         self.look()
 

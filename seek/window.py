@@ -55,7 +55,8 @@ def unplug(window):
     through C, where the garbage collector cannot see: window -> child ->
     handler -> window. The window would never be freed. Once it is closed
     nothing needs them."""
-    window.column.menu_button.set_create_popup_func(None)  # a callback kept in C
+    for button in (window.column.menu_button, window.bar.more):
+        button.set_create_popup_func(None)  # a callback kept in C
     todo = [window.get_child()]
     card, window._site_card = window._site_card, None
     if card is not None:
@@ -128,7 +129,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         press.connect("pressed", self._on_window_press)
         self.add_controller(press)
-        self.connect("notify::is-active", lambda *_: self.is_active() or (self._left(), self._lower()))
+        self._active_handler = self.connect("notify::is-active", lambda *_: self.is_active() or (self._left(), self._lower()))
         self.connect("close-request", self._on_close_request)
 
     # -- building --------------------------------------------------------------
@@ -214,7 +215,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             self.empty.append(Gtk.Label(label="History, cookies and sign-ins from here are gone once you close it.\n"
                                         "Downloads and bookmarks stay, and sites can still see you.",
                                         css_classes=["empty-words"], justify=Gtk.Justification.CENTER, wrap=True))
-        go = Gtk.Button(label="Search or enter address", halign=Gtk.Align.CENTER, tooltip_text="New Tab (Ctrl+T)", css_classes=["empty-go"])
+        self.empty_go = go = Gtk.Button(label="Search or enter address", halign=Gtk.Align.CENTER, tooltip_text="New Tab (Ctrl+T)", css_classes=["empty-go"])
         go.connect("clicked", lambda _b: self.field.open("new"))
         self.empty.append(go)
         self.stack.add_named(self.empty, "empty")
@@ -300,6 +301,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         """The row above the page, unless it's switched off (Settings, Appearance).
         With the tabs at the bottom it is there for the window's own buttons."""
         self.bar.set_visible(self.app.settings["show_address"] or self.column.side == "bottom")
+        self.empty_go.set_visible(not self.bar.get_visible())  # the row has the same
         self.bar.show(self.active)
 
     def _set_card_gap(self, gap):
@@ -1020,7 +1022,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             menu.item("New Space…", self.new_space)
         menu.item("Collapse Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
         if not self.bar.get_visible():
-            menu.item("Show the Address Bar", lambda: self.app.settings.__setitem__("show_address", True))
+            menu.item("Show the Address Bar", lambda: self.app.set_address_bar(True))
         menu.item("Group Tabs by Site", self.group_by_site, "Ctrl+Alt+S")
         if any(not g.pinned for g in groups.of(self.tabs)):
             menu.item("Ungroup All Tabs", self.ungroup_all)
@@ -1150,6 +1152,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if self._dark_handler:
             Adw.StyleManager.get_default().disconnect(self._dark_handler)
             self._dark_handler = None
+            self.disconnect(self._active_handler)
+            self.column.left_with_tab = lambda: False
         # The app saves the session first, while every tab still has its view
         # and history; then the tabs give back their load slots for good.
         self.app.window_closing(self)

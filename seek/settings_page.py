@@ -203,7 +203,7 @@ SECTIONS = [
                 "synchronise account google drive dropbox nextcloud syncthing devices profile cloud"),
         ]),
         ("Language models", [
-            Row("Ask about a page", "Connect Ollama, Claude, OpenAI, Gemini or another model of your own. Ctrl+Shift+A asks it",
+            Row("Ask about a page", "Connect Ollama, Claude, OpenAI, Gemini or another model of your own. A page's ⋮ menu asks it (Ctrl+Shift+A)",
                 button("Open", lambda page: page.window.open_page("models")),
                 "ai llm chatgpt gpt claude gemini ollama assistant summarise api key subscription"),
         ]),
@@ -229,12 +229,11 @@ SECTIONS = [
             Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
                 "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
                 "dark mode night dusk black websites"),
-            Row("Where the tabs are", "In a column at a side, or in a row. Ctrl+S collapses them; move the pointer to that edge "
-                "to see them", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
+            Row("Tab position", "At a side, or in a row. Ctrl+S hides them until the pointer is at that edge", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
                                                                         ("bottom", "Bottom")], _set_side),
-                "tab bar sidebar column position side left right top bottom strip vertical horizontal fold hide collapse"),
+                "where the tabs are bar sidebar column move side left right top bottom strip vertical horizontal fold hide collapse"),
             Row("Address bar above the page", "Back, forward, reload, the address and the page's menu. Off, Ctrl+L or Ctrl+T "
-                "brings the address, and the main menu brings the bar back", toggle("show_address"),
+                "brings the address, and the main menu brings the bar back", toggle("show_address", lambda page, on: page.app.set_address_bar(on)),
                 "search bar toolbar url navigation back forward reload refresh buttons top"),
             Row("Bookmarks bar above the page", "The bookmarks in no folder, and the folders. Ctrl+Shift+B",
                 toggle("bookmarks_bar", lambda page, on: page.app.set_marks_bar(on)), "favourites favorites toolbar"),

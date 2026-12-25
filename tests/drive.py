@@ -2820,13 +2820,13 @@ def field_phase(app):
     w.page_fullscreen(False)
     yield ("wait", 400)
     check("it goes in a page's full screen, and comes back", hidden and bar.get_visible())
-    app.settings["show_address"] = False
+    app.set_address_bar(False)
     key(w, Gdk.KEY_l, C)
     yield ("wait", 300)
     check("switched off, it's away and the field is in the middle", not bar.get_visible() and not w.field.has_css_class("in-bar"))
     w.field.close()
     w._fill_main_menu()
-    app.settings["show_address"] = True
+    app.set_address_bar(True)
     check("and it comes back", bar.get_visible())
     w.field.close()
 

@@ -108,14 +108,14 @@ class WelcomePage(plate.Page):
         return box
 
     def _bring(self):
-        box = self._step("Bring things over", "Your bookmarks and history, from the browser you use now.")
+        box = self._step("Bring things over", "Your bookmarks, history and passwords, from the browser you use now.")
         self.panel = ImportPanel(self)
         box.append(self.panel)
         return box
 
     def _look(self):
         box = self._step("How it looks", "All of this is in Settings, whenever you change your mind.")
-        self._rows(box, "Theme", "Where the tabs are")
+        self._rows(box, "Theme", "Tab position")
         return box
 
     def _links(self):

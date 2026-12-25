@@ -43,7 +43,8 @@ class AddressBar(Gtk.WindowHandle):
         self.menu = Menu()
         self.more = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER, tooltip_text="This Page",
                                    popover=self.menu)
-        self.more.set_create_popup_func(lambda _b: self._fill())
+        me = weakref.ref(self)  # held by C, where a strong one would keep a closed window
+        self.more.set_create_popup_func(lambda _b: me()._fill())
         self.row = row
         for w in (self.tabs, self.back, self.forward, self.reload, self.address, self.site, self.more):
             row.append(w)
@@ -98,24 +99,24 @@ class AddressBar(Gtk.WindowHandle):
 
     def _fill(self):
         """What can be done with the page, for the mouse: the keys do the same."""
-        w, menu = self._window(), self.menu
+        win, menu = self._window, self.menu  # the window by its weak reference: the menu outlives it otherwise
         menu.empty()
-        menu.item("Bookmark This Page", w.bookmark, "Ctrl+Shift+D")
-        menu.item("Save to a Board…", w.save_to_board, "Ctrl+Shift+S")
-        menu.item("Copy Address", w.copy_url, "Ctrl+Shift+C")
-        menu.item("Copy Address Without Trackers", w.copy_clean, "Ctrl+Alt+C")
+        menu.item("Bookmark This Page", lambda: win().bookmark(), "Ctrl+Shift+D")
+        menu.item("Save to a Board…", lambda: win().save_to_board(), "Ctrl+Shift+S")
+        menu.item("Copy Address", lambda: win().copy_url(), "Ctrl+Shift+C")
+        menu.item("Copy Address Without Trackers", lambda: win().copy_clean(), "Ctrl+Alt+C")
         menu.line()
-        menu.item("Find on the Page", w.open_find, "Ctrl+F")
-        menu.item("Zoom In", lambda: w.zoom(0.1), "Ctrl++")
-        menu.item("Zoom Out", lambda: w.zoom(-0.1), "Ctrl+−")
-        menu.item("Actual Size", lambda: w.zoom(0), "Ctrl+0")
-        menu.item("Reading Mode", w.toggle_reader, "Ctrl+Shift+R")
-        menu.item("Darken This Site, or Not", w.toggle_dusk, "Ctrl+Shift+L")
-        menu.item("Hide Elements…", w.start_hiding, "Ctrl+Shift+H")
-        menu.item("Float the Video" if w.app.floating_tab is None else "Bring the Video Back", w.app.toggle_float, "Ctrl+Shift+P")
+        menu.item("Find on the Page", lambda: win().open_find(), "Ctrl+F")
+        menu.item("Zoom In", lambda: win().zoom(0.1), "Ctrl++")
+        menu.item("Zoom Out", lambda: win().zoom(-0.1), "Ctrl+−")
+        menu.item("Actual Size", lambda: win().zoom(0), "Ctrl+0")
+        menu.item("Reading Mode", lambda: win().toggle_reader(), "Ctrl+Shift+R")
+        menu.item("Darken This Site, or Not", lambda: win().toggle_dusk(), "Ctrl+Shift+L")
+        menu.item("Hide Elements…", lambda: win().start_hiding(), "Ctrl+Shift+H")
+        menu.item("Float the Video" if win().app.floating_tab is None else "Bring the Video Back", lambda: win().app.toggle_float(), "Ctrl+Shift+P")
         menu.line()
-        menu.item("Ask About This Page", w.show_aside, "Ctrl+Shift+A")
-        menu.item("Print…", w.print_page, "Ctrl+P")
+        menu.item("Ask About This Page", lambda: win().show_aside(), "Ctrl+Shift+A")
+        menu.item("Print…", lambda: win().print_page(), "Ctrl+P")
 
     def address_spot(self):
         """(x, y, width) of the address in the card, or None when hidden."""

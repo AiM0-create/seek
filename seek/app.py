@@ -190,6 +190,13 @@ class SeekApp(Adw.Application):
             self._models = Models(self)
         return self._models
 
+    def set_address_bar(self, on):
+        if self.settings["show_address"] != on:
+            self.settings["show_address"] = on
+        for w in self.windows:
+            if not w.card.has_css_class("bare"):  # a page in full screen gets it back afterwards
+                w.show_bar()
+
     def set_marks_bar(self, on):
         self.settings["bookmarks_bar"] = on
         for w in self.windows:
@@ -213,8 +220,7 @@ class SeekApp(Adw.Application):
             for w in self.windows:
                 w.set_column_side(self.settings[key])
         elif key == "show_address":
-            for w in self.windows:
-                w.show_bar()
+            self.set_address_bar(self.settings[key])
 
     def _tell_news(self):
         mains = self.main_windows()

@@ -85,7 +85,7 @@ class _Slot(Gtk.Widget):
 
     __gtype_name__ = "SeekColumnSlot"
 
-    room = GObject.Property(type=float, default=float(PITCH), minimum=0.0, maximum=200.0)
+    room = GObject.Property(type=float, default=float(PITCH), minimum=-1e4, maximum=1e4)  # a spring goes past its ends
 
     def __init__(self, child=None, room=PITCH, across=False):
         super().__init__()
@@ -729,17 +729,21 @@ class Column(Gtk.Box):
         adj = self.scroller.get_hadjustment() if self.across else self.scroller.get_vadjustment()
         top, room = (0, self.pitch) if self.across else (TOP, PITCH)
         page = adj.get_page_size()
-        if page <= 0:
-            # Not laid out yet: scroll once it is.
+        if page <= 0 or y + room > adj.get_upper() + 1:
+            # Not laid out yet, or a new tab's place is still growing: scroll once it is there.
             if getattr(self, "_pending_scroll", None) is None:
                 self._pending_handler = adj.connect("changed", self._scroll_later)
             self._pending_scroll = y
-            return
+            if page <= 0:
+                return
         value = adj.get_value()
         if y - top < value:
             adj.set_value(max(0, y - top))
         elif y + room > value + page:
             adj.set_value(y + room - page)
+        if adj.get_value() != value:
+            # Set while the viewport is being laid out, it is kept but not shown.
+            GLib.idle_add(lambda: self.scroller.get_child().queue_allocate())
 
     def _scroll_later(self, adj):
         if adj.get_page_size() <= 0:

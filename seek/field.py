@@ -109,7 +109,8 @@ class Field(Gtk.Box):
     def _place(self):
         """In the middle, near the top; or over the bar's own address, when
         that is what is being edited."""
-        spot = self.window.bar.address_spot() if self.mode == "go" else None
+        on_nothing = self.mode == "new" and self.window.active is None  # no page behind it: no second box
+        spot = self.window.bar.address_spot() if self.mode == "go" or on_nothing else None
         if spot is None:
             self.remove_css_class("in-bar")
             self.set_halign(Gtk.Align.CENTER)

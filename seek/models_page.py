@@ -31,7 +31,7 @@ class ModelsPage(plate.Page):
         head.append(plate.pill("Ask About a Page", lambda: self.window.show_aside(True)))
         self.body.append(head)
         self.body.append(plate.label(
-            "Connect a language model of your own, then press Ctrl+Shift+A on any page to ask about it. Nothing is sent "
+            "Connect a language model of your own, then choose Ask About This Page in a page's ⋮ menu (Ctrl+Shift+A). Nothing is sent "
             "until you ask. Then your question and the page's text go to the model in use, and nowhere else.",
             "plate-detail", wrap=True))
         on = self.models.services

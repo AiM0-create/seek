@@ -51,7 +51,7 @@ class BookmarksPage(plate.Listed):
                 break
         if not any_shown:
             self.nothing("Nothing matches" if words else
-                         "Ctrl+Shift+D keeps the page you're on here. A folder named Home fills the new tab's grid.")
+                         "Bookmark This Page, in a page's ⋮ menu (Ctrl+Shift+D), keeps it here. A folder named Home fills the new tab's grid.")
 
     def _row(self, n):
         row = Gtk.Box()
