@@ -12,6 +12,12 @@ under WebKit's limit of 150,000. They are separate because an exception in
 WebKit undoes everything before it in its list, and one that lets a request
 through must not bring back what is hidden (see adblock-compiler).
 
+Some ads no rule can stop: the site's own scripts put them there. For those
+the lists name small scripts to run on that site alone ("scriptlets"). Seek has
+its own of these (scriptlets.js); seek-adblock writes down which site gets which
+in PAGES, and the helper in the page's process (page-helper) runs them before
+the page's first script. A site no list names gets nothing.
+
 Compiling them takes WebKit several seconds and hundreds of megabytes, so it is
 done in a process of its own (compile.py) and only when a list has changed; at
 launch the compiled copy is loaded from disk in a few milliseconds.
@@ -50,13 +56,14 @@ LISTS = {
 GROUPS = ("ads", "hides")  # what seek-adblock writes: rules-<group>.json
 OLD_FILTERS = ("seek-shield-cookies",)  # from a Seek that split the lists another way
 # Raised when the same lists would give other rules.
-FORMAT = 2
+FORMAT = 3
 
 ROOT = storage.DATA / "adblock"
 LIST_DIR = ROOT / "lists"
 STORE_DIR = ROOT / "compiled"
 STAMP = ROOT / "updated"
 ALLOW_FILE = ROOT / "allowed-sites.json"
+PAGES = ROOT / "pages"  # the one folder in here that pages' processes can read
 MOST_BYTES = 32 << 20  # in one list; the biggest is about 2 MB
 QUIET_POLL_MS = 250  # how often new rules look for a moment between animations
 
@@ -154,6 +161,8 @@ class Shield:
         self.status = "Loading"
         self.allowed = set(storage.read_json(ALLOW_FILE, []))
         self.on_status = None
+        self._tell_pages()
+        settings.watchers.append(lambda key: self._tell_pages() if key == "block_ads" else None)
 
     @property
     def filter(self):
@@ -172,6 +181,12 @@ class Shield:
             return
         (self.allowed.add if allowed else self.allowed.discard)(host)
         storage.write_json(ALLOW_FILE, sorted(self.allowed))
+        self._tell_pages()
+
+    def _tell_pages(self):
+        """Where the lists' scripts don't run, for the helper in each page."""
+        PAGES.mkdir(parents=True, exist_ok=True)
+        keep(PAGES / "off", "\n".join(sorted(self.allowed) if self.settings["block_ads"] else ["*"]).encode())
 
     # -- loading and refreshing ---------------------------------------------
 
@@ -225,7 +240,7 @@ class Shield:
         else:
             self._set_status("Downloading filter lists…")
         self._set_ready()
-        if self._stale() or len(self.filters) < len(GROUPS):
+        if self._stale() or len(self.filters) < len(GROUPS) or not (PAGES / "pages.bin").exists():
             self.refresh()
 
     def rule_count(self):
@@ -275,7 +290,7 @@ class Shield:
             GLib.idle_add(self._fail, "Off: couldn't download filter lists")
             return
         mark, stamp = fingerprint(compiler), read_stamp()
-        if stamp and stamp[2] == mark and len(self.filters) == len(GROUPS):
+        if stamp and stamp[2] == mark and len(self.filters) == len(GROUPS) and (PAGES / "pages.bin").exists():
             STAMP.write_text(f"{time.time()} {stamp[1]} {mark}")
             GLib.idle_add(self._unchanged)
             return

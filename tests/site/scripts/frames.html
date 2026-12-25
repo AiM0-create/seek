@@ -1,0 +1,5 @@
+<!doctype html><title>Frames</title><script>
+addEventListener('message', e => { (window.got = window.got || {})[e.data[0]] = e.data[1]; });
+const at = h => `http://${h}.outer.localhost:${location.port}/scripts/inner.html`;
+for (const h of ['frame', 'other']) document.write(`<iframe src="${at(h)}?${h}"></iframe>`);
+</script><iframe srcdoc="<script>parent.postMessage(['srcdoc', [typeof inFrame, typeof underOuter]], '*')</script>"></iframe>

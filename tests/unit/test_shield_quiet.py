@@ -68,6 +68,21 @@ class QuietHandOff(unittest.TestCase):
         self.assertEqual(self.sh.store.removed, list(shield.OLD_FILTERS))
 
 
+class WhereScriptsRun(unittest.TestCase):
+    def test_pages_are_told_where_blocking_is_off(self):
+        from seek import storage
+        settings = storage.Settings()
+        sh, off = shield.Shield(settings), shield.PAGES / "off"
+        self.assertEqual(off.read_bytes(), b"")
+        sh.set_allowed("www.shop.com", True)
+        self.assertEqual(off.read_bytes(), b"shop.com")
+        settings["block_ads"] = False
+        self.assertEqual(off.read_bytes(), b"*")
+        settings["block_ads"] = True
+        sh.set_allowed("shop.com", False)
+        self.assertEqual(off.read_bytes(), b"")
+
+
 class Fingerprint(unittest.TestCase):
     def test_changes_with_the_rules_not_the_comments(self):
         compiler = Path(tempfile.mkdtemp()) / "seek-adblock"

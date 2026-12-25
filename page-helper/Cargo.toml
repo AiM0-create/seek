@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 opt-level = "s"
 panic = "abort"
 strip = true
+lto = true
+codegen-units = 1
 
 [profile.dev]
 panic = "abort"

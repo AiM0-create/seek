@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>Scripts</title>
+<body class="no-scroll wide"><a id="a" href="#x" onclick="window.popped = 1">a</a>
+<script>
+window.got = {};
+// "stopped" when the page's own code is stopped there, else what it came to.
+const tried = (name, f) => { try { got[name] = f(); } catch (e) { got[name] = 'stopped'; } };
+ads = { show: true, other: 5 };
+noAds = () => false;
+tried('set', () => [ads.show, ads.other, noAds()]);
+tried('aopr', () => { window.adsReader = 1; return window.adsReader; });
+tried('aopw', () => { window.adsWriter = 1; return window.adsWriter; });
+function detectBlocker() { return Math.cbrt(8); }
+tried('aost', detectBlocker);
+tried('aost other', () => Math.round(Math.cbrt(27)));
+const realOpen = window.open;
+tried('nowoif', () => window.open.name);
+tried('native', () => [setTimeout + '', eval + '', fetch.name]);
+tried('tooFar', () => typeof tooFar);
+let ran = [];
+setTimeout(function adTimer() { ran.push('adTimer'); }, 20);
+setTimeout(function goodTimer() { ran.push('goodTimer'); }, 20);
+const every = [setInterval(function adEvery() { ran.push('adEvery'); }, 30), setInterval(function goodEvery() { ran.push('goodEvery'); clearInterval(every[1]); }, 30)];
+setTimeout(function waitFor() { ran.push('waited'); }, 3000);
+const a = document.getElementById('a');
+let clicks = [];
+a.addEventListener('click', function popUnder() { clicks.push('popUnder'); });
+a.addEventListener('click', function menu() { clicks.push('menu'); });
+tried('eval', () => [eval('1 + 1; /* adCode */'), eval('1 + 1')]);
+tried('json', () => JSON.stringify(JSON.parse('{"player":{"ads":[1],"id":2},"list":[{"isAd":1},{"id":3}]}')));
+tried('rtc', () => { try { return !!new RTCPeerConnection().localDescription === false && RTCPeerConnection.prototype + ''; } catch (e) { return 'none'; } });
+</script>
+<script>/* badScript */ document.title; got.acs = 'ran';</script>
+<script>document.title; got['acs other'] = 'ran';</script>
+<script>/* removeMe */ got.rmnt = 'ran';</script>
+<script>var countdown = 30; got.rpnt = countdown;</script>
+<script>
+const ask = url => new Promise(done => { const x = new XMLHttpRequest(); x.open('GET', url); x.onload = () => done([x.status, x.responseText.trim()]); x.send(); });
+(async () => {
+  const text = async url => (await (await fetch(url)).text()).trim();
+  got.fetch = await text('ads.json'); got['fetch pruned'] = await text('fetched.json');
+  got.xhr = await ask('ads.json'); got['xhr pruned'] = await ask('sent.json');
+  got.popup = realOpen.call(window, '#ads', '_self') === null;
+  a.click(); got.click = clicks; got.onclick = window.popped || 0;
+  got.body = document.body.className;
+  setTimeout(() => { got.timers = ran.slice().sort(); got.done = true; }, 900);
+})();
+</script>
+<iframe id="f"></iframe>

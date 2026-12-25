@@ -9,6 +9,8 @@ import gi
 gi.require_version("WebKit", "6.0")
 from gi.repository import Gio, GLib, WebKit  # noqa: E402
 
+from .shield import PAGES  # noqa: E402
+
 FOLDER = Path(__file__).resolve().parent.parent / "page-helper" / "target" / "release"
 NAME = "seek-memory"
 WAIT_MS = 1500  # a page that hangs doesn't answer
@@ -19,10 +21,19 @@ def there():
 
 
 def prepare(context):
-    """Every page's process made from now on gets the helper."""
-    if there():
-        context.add_path_to_sandbox(str(FOLDER), True)
-        context.connect("initialize-web-process-extensions", lambda c: c.set_web_process_extensions_directory(str(FOLDER)))
+    """Every page's process made from now on gets the helper, which also runs
+    the ad blocker's scripts (shield.py)."""
+    if not there():
+        return
+    PAGES.mkdir(parents=True, exist_ok=True)
+    for folder in (FOLDER, PAGES):
+        context.add_path_to_sandbox(str(folder), True)
+
+    def give(c):
+        c.set_web_process_extensions_directory(str(FOLDER))
+        c.set_web_process_extensions_initialization_user_data(GLib.Variant("s", str(PAGES)))
+
+    context.connect("initialize-web-process-extensions", give)
 
 
 def ask(tabs, done):

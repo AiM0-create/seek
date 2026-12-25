@@ -19,7 +19,8 @@ second copy of Chromium.
   Brave's own lists and EasyList Cookie. Brave's engine,
   [adblock-rust](https://github.com/brave/adblock-rust), turns them into about
   175,000 WebKit rules. WebKit applies them before a request is even sent, so
-  there's nothing for JavaScript to do. The lists refresh every 4 days in the
+  there's nothing for JavaScript to do. On the sites the lists name, small
+  scripts take out the ads a site serves itself. The lists refresh every 4 days in the
   background. You can turn blocking off for one site from the site menu
   (click the site at the foot of the tab column).
 - **Privacy by default.** Third-party cookies are blocked, and WebKit's
@@ -228,7 +229,9 @@ this, so they never touch your real browser.
 | `seek/early.py` | What Seek does first: sets up GTK and libadwaita and starts loading the icon theme on a thread; opens only the desktop GPU's drivers |
 | `seek/page.js` | Seek's page script, in its own isolated world the page can't see: element picker, reading mode, floating video, scroll memory |
 | `seek/style.css` | The look: Search's greys, sizes and corners |
-| `adblock-compiler/` | `seek-adblock`: Rust tool using Brave's `adblock` crate to turn filter lists into WebKit content-blocker JSON |
+| `seek/scriptlets.js` | The lists' scripts by name (`set`, `json-prune`…), written for Seek; only the sites a list names get them |
+| `page-helper/` | Loaded into each page's process: weighs it, and runs the lists' scripts before the page's own |
+| `adblock-compiler/` | `seek-adblock`: Rust tool using Brave's `adblock` crate to turn filter lists into WebKit content-blocker JSON, and a table of which site gets which script |
 
 ## Tests
 
@@ -272,8 +275,8 @@ exit cleanly.
 - WebKitGTK has no picture-in-picture. The floating window asks to stay on
   top, but GNOME on Wayland only honours that if you right-click its title
   bar and choose *Always on Top*.
-- Brave's scriptlet injections (the uBlock `##+js(...)` rules that fight
-  YouTube's in-video ads, for example) can't be expressed as WebKit rules and
-  aren't applied. Network and element blocking are.
+- Of the lists' scriptlets (the uBlock `##+js(...)` rules), Seek runs the 24
+  commonest kinds. It leaves out the rarer ones, those of the cookie lists
+  (some press "accept" for you) and rules whose site is written as a pattern.
 - No extensions. Tabs, pins and spaces don't sync. Saved passwords aren't filled inside a frame from
   another site.

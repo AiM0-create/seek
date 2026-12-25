@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Stronger ad blocking.** On the sites the lists name, small scripts now go after the ads a site serves itself,
+  such as sponsored posts on Facebook, Instagram and X, and its checks for a blocker. Other sites get nothing and load as
+  fast as before. Turning blocking off for a site turns these off too. Run `install.sh` again to build them.
 - **See what each tab uses.** Rest the pointer on a tab and its name gives way to its memory. Tab Memory, in the menu, lists
   every open page, the heaviest first, to put to sleep or close. Run `install.sh` again to build the part that weighs them.
 - **Glass, if you like it.** The frame round the page as frosted glass over your wallpaper, and see-through board folders.

@@ -1,10 +1,14 @@
-//! Loaded by WebKit into each page's process: says, when Seek asks, how much
-//! memory that process holds. WebKit doesn't tell which process is whose, so
-//! only the page itself can answer. A page's own scripts can't reach this.
+//! Loaded by WebKit into each page's process. Two things need to be in there:
+//! - How much memory the process holds, said when Seek asks. WebKit doesn't
+//!   tell which process is whose, so only the page itself can answer.
+//! - The filter lists' scripts for this site, run before its own (scripts.rs).
+//! A page's own scripts can't reach this.
 //!
 //! No std: it is in every page's process, and is 5 KB this way. What it calls
 //! is WebKit's and GLib's, both already there.
 #![no_std]
+
+mod scripts;
 
 use core::ffi::{c_char, c_int, c_ulong, c_void};
 use core::ptr::null_mut;
@@ -77,9 +81,11 @@ extern "C" fn page_made(_extension: Ptr, page: Ptr, _data: Ptr) {
 }
 
 /// # Safety
-/// WebKit calls it, once, with its extension object.
+/// WebKit calls it, once, with its extension object and the folder the ad
+/// blocker keeps its scripts in.
 #[no_mangle]
-pub unsafe extern "C" fn webkit_web_process_extension_initialize(extension: Ptr) {
+pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(extension: Ptr, folder: Ptr) {
     WHICH.store((g_random_int() as u64) << 32 | g_random_int() as u64, Relaxed);
     g_signal_connect_data(extension, c"page-created".as_ptr(), page_made as *const c_void, null_mut(), null_mut(), 0);
+    scripts::start(folder);
 }

@@ -9,6 +9,7 @@
 //!   `ignore-previous-rules` undoes every kind of rule before it in the same
 //!   list, and a request exception must not bring back what is hidden.
 //!   Hides for every site come first, then `$generichide`, then one site's.
+//! - pages/pages.bin: scripts to run on one site (scripts.rs).
 //!
 //! `site#@#selector` ("don't hide this here") is taken out of the hiding
 //! rule it is about. adblock-rust would turn it into "hide this everywhere
@@ -16,6 +17,8 @@
 //!
 //! Usage: seek-adblock OUTDIR LIST.txt [LIST.txt ...]
 //! `!#include X` in lists/NAME.txt is read from lists/NAME--X.
+
+mod scripts;
 
 use adblock::content_blocking::{
     ignore_previous_fp_documents, CbResourceType, CbRule, CbRuleEquivalent, CbType,
@@ -32,7 +35,7 @@ const WEBKIT_MAX_RULES: usize = 150_000;
 const SEPARATOR: &str = "[^a-z0-9_.%-]";
 
 /// The `!#if` names that hold here: like uBlock Origin Lite on Safari, a
-/// WebKit engine with rules but no scripts.
+/// WebKit engine with rules and scripts, but no way to change a page's HTML.
 fn holds(token: &str) -> bool {
     matches!(token, "env_safari" | "env_mv3" | "ext_ubol" | "cap_user_stylesheet" | "true")
 }
@@ -347,6 +350,16 @@ fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>) {
     (blocks, every)
 }
 
+/// All of it, or what was there before.
+fn write(out: &str, bytes: &[u8]) {
+    let tmp = format!("{out}.tmp");
+    let made = Path::new(out).parent().map_or(Ok(()), fs::create_dir_all);
+    if let Err(e) = made.and_then(|_| fs::write(&tmp, bytes)).and_then(|_| fs::rename(&tmp, out)) {
+        eprintln!("seek-adblock: cannot write {out}: {e}");
+        process::exit(1);
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.len() < 2 {
@@ -354,20 +367,24 @@ fn main() {
         process::exit(2);
     }
     let mut lines = vec![];
+    let mut scripts = scripts::Scripts::default();
     for path in &args[1..] {
+        let from = lines.len();
         lines_of(Path::new(path), 0, &mut lines);
-    }
-    let (ads, hides) = convert(&lines);
-    for (name, rules) in [("ads", &ads), ("hides", &hides)] {
-        let out = format!("{}/rules-{name}.json", args[0]);
-        let tmp = format!("{out}.tmp");
-        let text = serde_json::to_string(rules).expect("serialize");
-        if let Err(e) = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, &out)) {
-            eprintln!("seek-adblock: cannot write {out}: {e}");
-            process::exit(1);
+        let name = Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
+        // The cookie lists' scripts answer a site's question for you, some with yes.
+        if !name.contains("cookie") {
+            let trusted = name.starts_with("ublock-") || name.starts_with("brave-");
+            lines[from..].iter().for_each(|l| scripts.add(l, trusted));
         }
     }
-    println!("{} {}", ads.len(), hides.len());
+    let count = scripts.count();
+    write(&format!("{}/pages/pages.bin", args[0]), &scripts.bytes());
+    let (ads, hides) = convert(&lines);
+    for (name, rules) in [("ads", &ads), ("hides", &hides)] {
+        write(&format!("{}/rules-{name}.json", args[0]), serde_json::to_string(rules).expect("serialize").as_bytes());
+    }
+    println!("{} {} {count}", ads.len(), hides.len());
 }
 
 #[cfg(test)]

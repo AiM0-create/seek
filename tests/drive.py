@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import traceback
 import warnings
 import weakref
@@ -4327,6 +4328,88 @@ def glass_phase(app):
     check("off again, the look is as it was", app._glass._css is None)
 
 
+def scripts_phase(app):
+    """The filter lists' scripts (scriptlets.js): each does its work on the
+    site a list names, leaves the rest of that page alone, and doesn't run on
+    any other site, nor where blocking is off."""
+    import subprocess
+    from seek import shield
+    w = app.windows[0]
+    w.field.close()
+    made = os.path.join(os.environ["SEEK_PROFILE"], "made")
+    os.makedirs(made)
+    lines = os.path.join(made, "ublock-test.txt")
+    shutil.copy(os.path.join(HERE, "site", "scripts", "list.txt"), lines)
+    subprocess.run([shield.compiler_path(), made, lines], check=True, capture_output=True)
+    shutil.copy(os.path.join(made, "pages", "pages.bin"), shield.PAGES / "pages.bin")
+    port = BASE.rsplit(":", 1)[1]
+
+    def site(host, page="page"):
+        return f"http://{host}.localhost:{port}/scripts/{page}.html"
+
+    def got(url, ready="got.done"):
+        tab, out = w.open_tab(url, select=True), []
+
+        def asked(tab, what, out):
+            out.clear()
+            tab.view.evaluate_javascript(f"JSON.stringify({what})", -1, None, None, None,
+                                         lambda v, r: out.append(json.loads(v.evaluate_javascript_finish(r).to_string())))
+            return lambda: out
+
+        yield ("until", loaded(tab), 10)
+        for _ in range(40):
+            yield ("until", asked(tab, f"!!(window.got && {ready})", out), 5)
+            if out == [True]:
+                break
+            yield ("wait", 200)
+        yield ("until", asked(tab, "got", out), 5)
+        return tab, (out[0] if out else {})
+
+    native = "function {}() {{\n    [native code]\n}}"
+    plain = {
+        "set": [True, 5, False], "aopr": 1, "aopw": 1, "aost": 2, "aost other": 3, "nowoif": "open",
+        "native": [native.format("setTimeout"), native.format("eval"), "fetch"], "tooFar": "undefined",
+        "eval": [2, 2], "json": '{"player":{"ads":[1],"id":2},"list":[{"isAd":1},{"id":3}]}',
+        "acs": "ran", "acs other": "ran", "rmnt": "ran", "rpnt": 30,
+        "fetch": '{"ads": 1, "title": "real"}', "fetch pruned": '{"ads": 1, "title": "real"}',
+        "xhr": [200, '{"ads": 1, "title": "real"}'], "xhr pruned": [200, '{"ads": 1, "title": "real"}'],
+        "click": ["popUnder", "menu"], "onclick": 1, "popup": False, "body": "no-scroll wide",
+        "timers": ["adEvery", "adTimer", "goodEvery", "goodTimer"]}
+    changed = {
+        "set": [False, 5, True], "aopr": "stopped", "aopw": "stopped", "aost": "stopped",
+        "popup": True, "eval": [None, 2], "json": '{"player":{"id":2},"list":[{"id":3}]}',
+        "acs": None, "rmnt": None, "rpnt": 0, "fetch": "", "fetch pruned": '{"title":"real"}',
+        "xhr": [200, "{}"], "xhr pruned": [200, '{"title":"real"}'],
+        "click": ["menu"], "onclick": 0, "body": "wide", "timers": ["goodEvery", "goodTimer", "waited"]}
+
+    def same(name, found, wanted):
+        for k, v in wanted.items():
+            now = found.get(k)
+            if k == "timers" and v is plain["timers"] and now:
+                now = sorted(set(now))
+            check(f"{name}: {k}", now == v, str(now))
+
+    _t, found = yield from got(site("shop"))
+    same("asked for", found, {**plain, **changed})
+    _t, found = yield from got(site("other"))
+    check("another site is left alone", {k: v for k, v in found.items() if k not in ("timers", "rtc", "done")}
+          == {k: v for k, v in plain.items() if k != "timers"}, str(found))
+    tab, found = yield from got(site("outer", "frames"), "got && got.frame && got.other && got.srcdoc")
+    check("a frame gets its own site's", found.get("frame") == ["boolean", "boolean"] and found.get("other") == ["undefined", "boolean"], str(found))
+    check("one written by the page gets the page's", found.get("srcdoc") == ["undefined", "boolean"], str(found))
+
+    app.shield.set_allowed("shop.localhost", True)
+    _t, found = yield from got(site("shop"))
+    check("not where blocking is off", found.get("set") == plain["set"] and found.get("rmnt") == "ran", str(found.get("set")))
+    app.shield.set_allowed("shop.localhost", False)
+    app.settings["block_ads"] = False
+    _t, found = yield from got(site("shop"))
+    check("nor with the blocker off", found.get("set") == plain["set"], str(found.get("set")))
+    app.settings["block_ads"] = True
+    _t, found = yield from got(site("shop"))
+    check("and on again", found.get("set") == changed["set"], str(found.get("set")))
+
+
 def weigh_phase(app):
     """What each tab holds: right, by the tab, and on a page of its own."""
     from seek import weigh
@@ -4369,7 +4452,9 @@ def weigh_phase(app):
     page = None
     yield ("until", lambda: mt.native is not None and len(mt.native._rows) == 4, 8)
     page = mt.native
-    yield ("wait", 300)
+    page._pointer = SimpleNamespace(contains_pointer=lambda: False)  # rows hold still under the real mouse
+    page.fill()
+    yield ("wait", 600)
     figures = [int(f.get_label().split()[0]) for f in page._rows.values()]
     check("the page lists them, heaviest first", figures == sorted(figures, reverse=True) and next(iter(page._rows)) is heavy, str(figures))
     tabs[0].run("window.held = new Uint8Array(420 << 20).fill(7); 0")
@@ -5008,7 +5093,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "glass": glass_phase, "weigh": weigh_phase, "folders": folders_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "glass": glass_phase, "weigh": weigh_phase, "scripts": scripts_phase, "folders": folders_phase}[PHASE](self))
 
 
 app = Test()
