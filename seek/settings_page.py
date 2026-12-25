@@ -9,7 +9,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from . import __version__, memory, motion, news, plate, storage  # noqa: E402
+from . import __version__, folders, folders_card, memory, motion, news, plate, storage  # noqa: E402
+from .names import display  # noqa: E402
 from .settings_index import matches, text_of  # noqa: E402
 
 ROW = 30       # a section in the rail
@@ -140,24 +141,19 @@ def _make_default(page):
 
 
 def _choose_folder(page):
-    dialog = Gtk.FileDialog(title="Save downloads in", initial_folder=Gio.File.new_for_path(str(page.app.downloads.folder())))
+    def chosen(path):
+        page.settings["downloads_folder"] = path
+        page.refresh()
 
-    def chosen(d, res):
-        try:
-            folder = d.select_folder_finish(res)
-        except GLib.Error:
-            return  # put away without choosing
-        if folder is not None and folder.get_path():
-            page.settings["downloads_folder"] = folder.get_path()
-            page.refresh()
-
-    dialog.select_folder(page.window, None, chosen)
+    folders_card.choose(page.window, "Save downloads in", page.app.downloads.folder(), chosen)
 
 
-def _folder(page):
-    folder = str(page.app.downloads.folder())
-    home = str(Path.home())
-    return "~" + folder[len(home):] if folder.startswith(home + "/") else folder
+def _site_folders(page):
+    of = folders.rules(page.settings)
+    if not of:
+        return "Always save what comes from a site in a folder you choose"
+    shown = [f"{display(host)} in {folders.short(folder)}" for host, folder in list(of.items())[:2]]
+    return ", ".join(shown) + (f", and {len(of) - 2} more" if len(of) > 2 else "")
 
 
 def _clear_history(page):
@@ -200,7 +196,12 @@ SECTIONS = [
                 "ai llm chatgpt gpt claude gemini ollama assistant summarise api key subscription"),
         ]),
         ("Files", [
-            Row("Save downloads in", _folder, button("Choose…", _choose_folder), "folder location directory"),
+            Row("Save downloads in", lambda page: folders.short(page.app.downloads.folder()), button("Choose…", _choose_folder),
+                "folder location directory"),
+            Row("Sort them by type", "Into Pictures, Videos, Music, Documents, Archives and Apps, inside that folder",
+                toggle("downloads_by_kind"), "group kind smart organise images files downloads"),
+            Row("Folders for sites", _site_folders, button("Manage…", lambda page: folders_card.manage(page.window)),
+                "downloads per site website default folder smart group organise"),
         ]),
     ]),
     ("Appearance", "applications-graphics-symbolic", [

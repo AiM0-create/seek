@@ -117,3 +117,4 @@ popover .plate { background: none; }
 .plate button.board-choice:hover, .plate button.board-choice:focus-visible { background: var(--hover); }
 .board-note-edit { border: 1px solid var(--hairline); border-radius: 9px; }
 .board-note-edit textview { padding: 7px 9px; font-size: 9.75pt; }
+.folders-card { padding: 20px; }

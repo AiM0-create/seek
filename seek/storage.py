@@ -142,6 +142,10 @@ DEFAULT_SETTINGS = {
     "block_ads": True,
     # "" is the desktop's own Downloads folder.
     "downloads_folder": "",
+    # What comes from a site goes in its folder, {host: folder}; the rest is
+    # sorted into Pictures, Videos... inside the Downloads folder, if wanted.
+    "downloads_sites": {},
+    "downloads_by_kind": False,
     # Passwords are in the desktop's keyring; the hosts never asked about.
     "fill_passwords": True,
     "save_passwords": True,

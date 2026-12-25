@@ -25,6 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from . import folders  # noqa: E402
 from .scalebin import ScaleBin, cut  # noqa: E402
 from .names import display  # noqa: E402
 from .web import host_of  # noqa: E402
@@ -338,7 +339,7 @@ class SiteCard(Gtk.Popover):
         for name, row in (
             ("head", self._head(url)), ("connection", self._connection(url)), ("address", self._address(url)),
             ("zoom", self._zoom_row()), ("blocking", self._blocking(site)), ("dusk", self._dusk(site)),
-            ("awake", self._awake(site)),
+            ("awake", self._awake(site)), ("folder", self._folder(site)),
             ("permissions", self._permissions(host)), ("hidden", self._hidden(host)), ("actions", self._actions()),
         ):
             if row is not None:
@@ -454,6 +455,35 @@ class SiteCard(Gtk.Popover):
         self.awake.connect("notify::active", lambda s, _p: tab.keep_awake(s.get_active()))
         row.append(self.awake)
         return row
+
+    def _folder(self, site):
+        """Where its downloads go. Not from a private window: a site with a
+        folder is written down."""
+        host = host_of(self.tab.url or "")
+        if not site or self.tab.profile.private:
+            return None
+        settings = self.window.app.settings
+        of = folders.site_for(settings, host)
+        row = _row("card-folder")
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
+        words.append(_label("Save downloads in", "card-text", ellipsize=Pango.EllipsizeMode.END))
+        now = folders.rules(settings)[of] if of else folders.general(settings)
+        self.folder_label = _label(folders.short(now), "card-dim", ellipsize=Pango.EllipsizeMode.MIDDLE)
+        words.append(self.folder_label)
+        row.append(words)
+        if of:
+            self.folder_reset = _button("Reset", f"Save downloads from {display(of)} as usual again", "card-pill")
+            self.folder_reset.connect("clicked", lambda *_: (folders.set_site(settings, of, None), self.rebuild()))
+            row.append(self.folder_reset)
+        choose = _button("Choose…", None, "card-pill")
+        choose.connect("clicked", lambda *_: self._choose_folder(host))
+        row.append(choose)
+        return row
+
+    def _choose_folder(self, host):
+        from .folders_card import choose_for
+        window = self.window
+        self.act(lambda: choose_for(window, host))
 
     def _permissions(self, host):
         """What the site was allowed or refused this session."""

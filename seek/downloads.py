@@ -10,9 +10,10 @@ from pathlib import Path
 import gi
 
 gi.require_version("WebKit", "6.0")
-from gi.repository import GLib, WebKit  # noqa: E402
+from gi.repository import WebKit  # noqa: E402
 
-from . import storage  # noqa: E402
+from . import folders, storage  # noqa: E402
+from .web import host_of  # noqa: E402
 
 FILE = storage.DATA / "downloads.json"
 KEEP = 50
@@ -29,11 +30,12 @@ def size_text(n):
 
 
 class Item:
-    def __init__(self, url, name="", path="", state=UNDERWAY, size=0, when=None, private=False, profile=""):
+    def __init__(self, url, name="", path="", state=UNDERWAY, size=0, when=None, private=False, profile="", site=""):
         self.url, self.name, self.path = url, name, path
         self.state, self.size, self.when = state, size, when or time.time()
         self.private = private  # never written down
         self.profile = profile  # whose sign-ins it was fetched with (spaces.py)
+        self.site = site  # the page's it was started from: files often come from elsewhere
         self.why = ""
         self.total = 0  # 0 while the server hasn't said
         self.last_bytes = time.monotonic()
@@ -60,7 +62,7 @@ class Item:
         return size_text(self.size)
 
     def record(self):
-        return {k: getattr(self, k) for k in ("url", "name", "path", "state", "size", "when", "profile")}
+        return {k: getattr(self, k) for k in ("url", "name", "path", "state", "size", "when", "profile", "site")}
 
 
 def parse(stored):
@@ -76,7 +78,8 @@ def parse(stored):
                         state if state in (DONE, FAILED, STOPPED) else STOPPED,
                         size if isinstance(size, (int, float)) else 0,
                         when if isinstance(when, (int, float)) else 1,
-                        profile=r["profile"] if isinstance(r.get("profile"), str) else ""))
+                        profile=r["profile"] if isinstance(r.get("profile"), str) else "",
+                        site=r["site"] if isinstance(r.get("site"), str) else ""))
     return out[:KEEP]
 
 
@@ -86,6 +89,7 @@ class Downloads:
         self.path = path
         self.items = parse(storage.read_json(path, []))  # latest first
         self.watchers = []  # called after any change
+        self._again = {}  # address: the site it was first started from
 
     def changed(self, save=True):
         if save:
@@ -94,19 +98,26 @@ class Downloads:
             fn()
 
     def folder(self):
-        chosen = self.app.settings["downloads_folder"]
-        if chosen and Path(chosen).is_dir():
-            return Path(chosen)
-        return Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or Path.home() / "Downloads")
+        return folders.general(self.app.settings)
 
     def start(self, download, profile):
         """A download WebKit has just begun."""
         request = download.get_request()
         item = Item(request.get_uri() if request else "", private=profile.private, profile=profile.key)
         item.download = download
+        view = download.get_web_view()
+        headers = request.get_http_headers() if request else None
+        # A link that opened a tab of its own only says where it was in its Referer.
+        hosts = [self._again.pop(item.url, ""), host_of(view.get_uri() or "") if view else "",
+                 host_of(headers.get_one("Referer") or "") if headers else "", host_of(item.url)]
+        hosts = [h for h in hosts if h]
+        item.site = hosts[0] if hosts else ""
 
         def destination(dl, suggested):
-            folder = self.folder()
+            response = dl.get_response()
+            folder, missing = folders.place(self.app.settings, hosts, suggested or "", (response.get_mime_type() or "") if response else "")
+            if missing:
+                self.app._toast(f"The folder for {missing} isn't there: saving in {folder.name}")
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as e:
@@ -119,7 +130,6 @@ class Downloads:
             path = storage.download_path(folder, suggested)
             dl.set_destination(str(path))
             item.path, item.name = str(path), path.name
-            response = dl.get_response()
             item.total = response.get_content_length() if response else 0
             self.items.insert(0, item)
             self.app._toast(f"Downloading {path.name}…")
@@ -169,6 +179,7 @@ class Downloads:
         if profile is None or not item.url:
             return
         self.items.remove(item)
+        self._again[item.url] = item.site
         profile.session.download_uri(item.url)
         self.changed()
 

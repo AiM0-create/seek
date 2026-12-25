@@ -49,6 +49,8 @@ second copy of Chromium.
   - What plays out of sight has a row at the foot of the column.
   - Old tabs can close themselves (off by default).
 - **Bookmarks, history and downloads** each have a page you can search.
+- **Downloads sort themselves**, if you like: a folder for each site you choose, and the rest by type
+  (Pictures, Videos, Music, Documents, Archives, Apps).
   Settings, General brings them over from Brave, Chrome, Edge or Chromium.
   `Ctrl+Shift+D` keeps a page and shows where. Drag bookmarks into order, open
   a folder as a group, keep all tabs in one (the menu), or show a bar of them
@@ -202,6 +204,7 @@ this, so they never touch your real browser.
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
 | `seek/downloads.py` | What was downloaded and what is on its way |
+| `seek/folders.py`, `seek/folders_card.py` | Which folder a download goes in, by site and by type, and the dialog to choose them |
 | `seek/boards.py`, `seek/grab.py`, `seek/boards_page.py`, `seek/pin.py` | Boards: what is kept, titles and pictures fetched for links, `seek://boards`, and the card that saves to one |
 | `seek/llm.py`, `seek/aside.py`, `seek/models_page.py` | Language models people connect: what each kind of service is sent, the panel beside the page, and `seek://models` |
 | `seek/syncing.py`, `seek/sync.py`, `seek/sync_page.py` | What wins between two computers, the encrypted files in the shared folder, and `seek://sync` |

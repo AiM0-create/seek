@@ -4180,6 +4180,82 @@ def boards_phase(app):
     check("it is all there after a restart", Boards().list == boards.list)
 
 
+def folders_phase(app):
+    """Downloads in a folder of their site's, or their kind's."""
+    from seek import downloads as D
+    from seek import folders as F
+    from seek import folders_card
+    w = app.windows[0]
+    w.field.close()
+    home, code = tempfile.mkdtemp(), tempfile.mkdtemp()
+    s = app.settings
+    s["downloads_folder"] = home
+    away = f"http://localhost:{PORT}"  # the page's site; the files are on 127.0.0.1
+
+    def came(n):
+        return lambda: len(app.downloads.items) == n and app.downloads.items[0].state == D.DONE
+
+    def where():
+        return os.path.relpath(app.downloads.items[0].path, "/tmp")
+
+    t = w.open_tab(f"{away}/article.html", select=True)
+    yield ("until", lambda: loaded(t)() and t.title, 10)
+    t.run(f"location.href = '{BASE}/files.zip'")
+    yield ("until", came(1), 10)
+    check("nothing chosen: in Downloads", app.downloads.items[0].path == os.path.join(home, "files.zip"), where())
+    s["downloads_by_kind"] = True
+    t.run(f"location.href = '{BASE}/files.zip'")
+    yield ("until", came(2), 10)
+    check("sorted by type", app.downloads.items[0].path == os.path.join(home, "Archives", "files.zip"), where())
+    F.set_site(s, "localhost", code)
+    t.run(f"location.href = '{BASE}/files.zip'")
+    yield ("until", came(3), 10)
+    check("the page's site has a folder, wherever the file is", app.downloads.items[0].path == os.path.join(code, "files.zip"), where())
+    n = len(w.tabs)
+    t.run(f"const a = document.createElement('a'); a.href = '{BASE}/files.zip'; a.target = '_blank'; document.body.append(a); a.click()")
+    yield ("until", came(4), 10)
+    yield ("wait", 500)
+    check("so has a link that opens a tab", app.downloads.items[0].path == os.path.join(code, "files (2).zip"), where())
+    check("and leaves no empty tab", len(w.tabs) == n and w.active is t, f"{n} {len(w.tabs)}")
+    os.remove(app.downloads.items[0].path)
+    app.downloads.retry(app.downloads.items[0])
+    yield ("until", came(4), 10)
+    check("Retry goes to the same folder", app.downloads.items[0].path == os.path.join(code, "files (2).zip"), where())
+    w.select(t)
+    w.open_site_card(t)
+    yield ("wait", 400)
+    card = w.site_card
+    check("the site card says where", card.is_open() and card.folder_label.get_label() == F.short(code), str(texts(card)))
+    render(card.get_child()).save_to_png(os.path.join(SHOTS, "97-card.png"))
+    w.close_site_card()
+    d = folders_card.manage(w)
+    yield ("wait", 600)
+    check("and the dialog", "localhost" in texts(d) and F.short(code) in texts(d), str(texts(d)))
+    render(d.get_child()).save_to_png(os.path.join(SHOTS, "98-folders.png"))
+    d.close()
+    yield ("wait", 400)
+    shutil.rmtree(code)
+    t.run(f"location.href = '{BASE}/files.zip'")
+    yield ("until", came(5), 10)
+    check("a folder that is gone isn't made anew", os.path.dirname(app.downloads.items[0].path) == os.path.join(home, "Archives")
+          and not os.path.exists(code), where())
+    w.open_site_card(t)
+    yield ("wait", 300)
+    w.site_card.folder_reset.emit("clicked")
+    yield ("wait", 300)
+    check("Reset, from the card", F.rules(s) == {} and w.site_card.folder_label.get_label() == F.short(home))
+    w.close_site_card()
+    yield ("wait", 300)
+    w.open_page("settings")
+    yield ("wait", 500)
+    w.active.native.find.set_text("folder")
+    yield ("wait", 400)
+    seen = texts(w.active.native)
+    check("settings has both", "Sort them by type" in seen and "Folders for sites" in seen, str(seen))
+    shot(w, "99-folder-settings")
+    shutil.rmtree(home)
+
+
 def models_phase(app):
     """Connecting a model, and the panel that asks it about the page. The service is the test's own."""
     import threading
@@ -4780,7 +4856,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "folders": folders_phase}[PHASE](self))
 
 
 app = Test()

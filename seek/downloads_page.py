@@ -21,7 +21,7 @@ class DownloadsPage(plate.Listed):
         self._timer = Timer()
         self.clear = plate.pill("Clear List", lambda: self.app.downloads.forget_all())
         folder = plate.pill("Open Folder", self._open_folder)
-        super().__init__(tab, "Downloads", "Search your downloads", self.clear, folder)
+        super().__init__(tab, "Downloads", "Search your downloads", self.clear, plate.pill("Folders…", self._folders), folder)
         self.watch(self.app.downloads)
         self.connect("unmap", lambda *_: self._timer.stop())
 
@@ -112,6 +112,10 @@ class DownloadsPage(plate.Listed):
                 window.toast("Couldn't open the folder" if folder else f"No app opens {item.name}")
 
         (launcher.open_containing_folder if folder else launcher.launch)(window, None, done)
+
+    def _folders(self):
+        from .folders_card import manage
+        return manage(self.window)
 
     def _open_folder(self):
         folder = self.app.downloads.folder()

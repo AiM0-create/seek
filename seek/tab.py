@@ -78,6 +78,7 @@ class Tab:
         self.native = None  # one of Seek's own pages, in place of a view
         self.here = None  # the address of the page that is there; url may be one on its way
         self._asked = None  # the address you chose, until its page comes
+        self._opened_by = None  # the tab (weak) whose link opened this one; a tab that only brought a file closes
         self._apps = None  # another app being asked about; False: refused, for this page
         self._stuck = None  # the question about a page that doesn't answer
         self._crashes = []  # when its page last stopped
@@ -764,6 +765,8 @@ class Tab:
         if kind == T.RESPONSE:
             if not decision.is_mime_type_supported() and decision.get_response().get_uri().startswith("http"):
                 decision.download()
+                if self._opened_by is not None and self.here == "about:blank":
+                    GLib.idle_add(self._only_a_download)
                 return True
             return False
         if kind not in (T.NAVIGATION_ACTION, T.NEW_WINDOW_ACTION):
@@ -853,6 +856,8 @@ class Tab:
         view = tab.make_view(related=v, url_for_shield=uri)
         # Blank until its page comes: until then the opener can write in it.
         tab.url = tab.here = "about:blank"
+        if uri and uri != "about:blank":
+            tab._opened_by = weakref.ref(self)
         # The opener's process is the popup's too.
         group = self.kin if self.kin is not None else set()
         group.update((self, tab))
@@ -863,6 +868,16 @@ class Tab:
             GLib.idle_add(lambda: (peek.tab is put_away and peek.close(), False)[1],
                           priority=GLib.PRIORITY_HIGH_IDLE)
         return view
+
+    def _only_a_download(self):
+        """The link that opened this tab was a file: back to where it was."""
+        opener = self._opened_by() if self._opened_by is not None else None
+        w = self.window
+        if self.alive and self.here == "about:blank":
+            if opener in w.tabs and w.active is self:
+                w.select(opener)
+            w.close_tab(self, really=True, remember=False)
+        return False
 
     def _on_close(self, v):
         # The page closed itself (window.close()). Only this tab's current
