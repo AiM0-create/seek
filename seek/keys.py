@@ -79,6 +79,8 @@ KEYS = {
         Gdk.KEY_l: lambda w: w.toggle_dusk(),
         Gdk.KEY_p: lambda w: w.app.toggle_float(),
         Gdk.KEY_a: lambda w: w.show_aside(),
+        Gdk.KEY_s: lambda w: w.save_to_board(),
+        Gdk.KEY_e: lambda w: w.open_page("boards"),
         Gdk.KEY_c: lambda w: w.copy_url(),
         Gdk.KEY_d: lambda w: w.bookmark(),
         Gdk.KEY_o: lambda w: w.open_page("bookmarks"),

@@ -1284,9 +1284,11 @@ class BrowserWindow(Adw.ApplicationWindow):
         menu.item("History", lambda: self.open_page("history"), "Ctrl+H")
         menu.item("Downloads", lambda: self.open_page("downloads"), "Ctrl+J")
         menu.item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
+        menu.item("Boards", lambda: self.open_page("boards"), "Ctrl+Shift+E")
         menu.item("Passwords", lambda: self.open_page("passwords"))
         menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         menu.item("Bookmark All Tabs…", self.bookmark_all)
+        menu.item("Save to a Board…", self.save_to_board, "Ctrl+Shift+S")
         menu.item("Ask About This Page", self.show_aside, "Ctrl+Shift+A")
         menu.item("Settings", lambda: self.open_page("settings"), "Ctrl+,")
         menu.line()
@@ -1337,6 +1339,15 @@ class BrowserWindow(Adw.ApplicationWindow):
         if card is not None:
             card.connect("closed", lambda _p: setattr(self, "_mark_card", None))
         return card
+
+    def save_to_board(self, tab=None, picture="", link=""):
+        """The page, or a picture or link of it, on a board (pin.py)."""
+        tab = tab or self.page_tab()
+        if tab is None:
+            return None
+        from .pin import save_card
+        self.close_site_card()
+        return save_card(self, tab, picture, link)
 
     def bookmark_all(self):
         from .marks import save_tabs

@@ -4065,6 +4065,121 @@ def sync_phase(app):
     yield ("wait", 500)
 
 
+def boards_phase(app):
+    """Boards: saving a page, a picture and a link, notes, moving, playing, and memory."""
+    from gi.repository import GdkPixbuf
+    w = app.windows[0]
+    w.field.close()
+    t = w.open_tab(f"{BASE}/article.html", select=True)
+    yield ("until", lambda: loaded(t)() and t.title, 10)
+    yield ("wait", 300)
+    key(w, Gdk.KEY_e, C | S)
+    yield ("until", lambda: w.active.native is not None and w.active.native.get_mapped(), 5)
+    bt = w.active
+    check("Ctrl+Shift+E opens the boards, empty, saying how", any("Ctrl+Shift+S" in x for x in texts(bt.native)) and bt.title == "Boards")
+    w.select(t)
+    pop = w.save_to_board()
+    yield ("wait", 300)
+    check("Ctrl+Shift+S asks for a first board", "Save Page to a Board" in texts(pop), str(texts(pop)))
+    pop.new.set_text("Shoes")
+    pop.note.set_text("Nice type")
+    pop.new.emit("activate")
+    yield ("wait", 500)
+    boards = app.boards
+    shoes = boards.list[0]
+    one = shoes["items"][0]
+    check("the page is on it, with its note", (one["kind"], one["title"], one["note"]) == ("link", "The Quiet Article", "Nice type"), str(one))
+    key(w, Gdk.KEY_s, C | S)
+    yield ("wait", 300)
+    w.save_to_board().save(shoes)
+    yield ("wait", 300)
+    check("the same page isn't there twice", len(shoes["items"]) == 1)
+
+    def png(wide, tall, colour):
+        p = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, wide, tall)
+        p.fill(colour)
+        return bytes(p.save_to_bufferv("png", [], [])[1])
+
+    data = "data:image/png;base64," + base64.b64encode(png(600, 400, 0xCC5544FF)).decode()
+    w.save_to_board(t, picture=data).save(shoes)
+    yield ("until", lambda: len(shoes["items"]) == 2, 8)
+    pic = shoes["items"][0]
+    check("a picture of a page, with where it came from", (pic["kind"], pic["url"], pic["w"]) == ("picture", t.url, 480), str(pic))
+    w.select(bt)
+    yield ("wait", 500)
+    check("a tile for the board", "2 items" in texts(bt.native), str(texts(bt.native)))
+    press(bt.native, "Shoes")
+    yield ("until", lambda: bt.url.endswith(shoes["id"]) and bt.native.get_mapped(), 5)
+    yield ("wait", 300)
+    page = bt.native
+    check("it opens in the same tab, by its name", bt.title == "Shoes" and w.active is bt)
+    page.entry.set_text("Soles in cork, not rubber")
+    page.entry.emit("activate")
+    page.entry.set_text(f"{BASE}/video.html")
+    page.entry.emit("activate")
+    yield ("until", lambda: shoes["items"][0]["title"], 8)
+    check("a note and a link typed on the board", [i["kind"] for i in shoes["items"]] == ["link", "note", "picture", "link"]
+          and page.entry.get_text() == "", str(shoes["items"][0]))
+    video = boards.add(shoes, "video", "https://www.youtube.com/watch?v=aaaaaaaaaaa", "A made-up film", pic="", size=(0, 0))
+    for i in range(40):
+        page.put_picture(png(300, 200 + i * 9, 0x224466FF + (i * 5 << 24)), f"P{i}")
+    yield ("until", lambda: len(shoes["items"]) == 45, 20)
+    yield ("wait", 800)
+    on = [s for s in page._shapes if s.picture.get_paintable() is not None]
+    check("only the pictures in sight are in memory", 0 < len(on) < 30 and len(page._shapes) == 41, f"{len(on)} of {len(page._shapes)}")
+    first = on[0]
+    a = page.scroller.get_vadjustment()
+    a.set_value(a.get_upper())
+    yield ("wait", 500)
+    check("and they change with scrolling", first.picture.get_paintable() is None and page._shapes[-1].picture.get_paintable() is not None)
+    at = [bounds(c, page.grid) for c in page.grid.children()]
+    hits = [(x, y) for i, x in enumerate(at) for y in at[i + 1:] if x[0] < y[0] + y[2] and y[0] < x[0] + x[2] and x[1] < y[1] + y[3] and y[1] < x[1] + x[3]]
+    check("no card lies over another", not hits and len({round(x[0]) for x in at}) >= 3, f"{len(hits)}, {sorted({round(x[0]) for x in at})}")
+    page.find.set_text("cork")
+    yield ("until", lambda: len(list(page.grid.children())) == 1, 5)
+    note = next(iter(page.grid.children())).item
+    check("finding on the board", note["note"].startswith("Soles"))
+    pop = page.edit(note, next(iter(page.grid.children())))
+    yield ("wait", 300)
+    pop.card.note.get_buffer().set_text("Soles in cork")
+    pop.card.save()
+    yield ("wait", 300)
+    check("a note is edited in place", note["note"] == "Soles in cork" and "Soles in cork" in texts(page))
+    page.find.set_text("")
+    for i in [i for i in shoes["items"] if i["title"].startswith("P")][:34]:
+        boards.take_out(i)
+    boards.move(note, shoes, None)
+    boards.move(video, shoes, None)
+    yield ("wait", 600)
+    a.set_value(0)
+    yield ("wait", 400)
+    render(w.root).save_to_png(os.path.join(SHOTS, "95-board.png"))
+    n = len(w.tabs)
+    boards.edit(video, url=f"{BASE}/video.html?2")
+    page.use(video)
+    yield ("until", lambda: w.peek_panel.is_open() and w.peek_panel.tab.view is not None, 8)
+    check("a video plays over the board", len(w.tabs) == n and w.active is bt)
+    w.peek_panel.close()
+    other = boards.new("Lamps")
+    boards.move(video, other)
+    boards.move(pic, other)
+    page.go()
+    yield ("until", lambda: bt.native is not None and bt.native.get_mapped() and bt.native.open == "", 5)
+    yield ("wait", 500)
+    render(w.root).save_to_png(os.path.join(SHOTS, "96-boards.png"))
+    check("moved to another board", [len(b["items"]) for b in boards.list][0] == 2 and "Lamps" in texts(bt.native))
+    pop = w.save_to_board(t)
+    yield ("wait", 300)
+    check("the board used last is offered first", texts(pop).index("Lamps") < texts(pop).index("Shoes"), str(texts(pop)))
+    pop.popdown()
+    yield ("wait", 200)
+    files = {f.name for f in boards.folder.iterdir()}
+    kept = {i["pic"] for b in boards.list for i in b["items"] if i["pic"]}
+    check("no picture is left behind", files == kept | {k + ".small" for k in kept}, f"{len(files)} {len(kept)}")
+    from seek.boards import Boards
+    check("it is all there after a restart", Boards().list == boards.list)
+
+
 def models_phase(app):
     """Connecting a model, and the panel that asks it about the page. The service is the test's own."""
     import threading
@@ -4665,7 +4780,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase}[PHASE](self))
 
 
 app = Test()

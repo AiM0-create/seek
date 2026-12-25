@@ -101,3 +101,19 @@ popover .plate { background: none; }
 .aside-entry { border: 1px solid var(--hairline); border-radius: 11px; }
 .aside-entry textview, .aside-entry textview text { background: none; color: var(--ink); font-size: 9.75pt; }
 .aside-entry textview { padding: 8px 10px; }
+
+/* -- boards (boards_page.py) */
+.plate button.board-button { padding: 0; border-radius: 11px; background: none; }
+.board-card { border: 1px solid var(--hairline); border-radius: 11px; background: var(--ground); transition: background-color 140ms ease-out; }
+.board-button:hover .board-card { background: var(--hover); }
+.board-picture { background: var(--wash); }
+.board-words { padding: 9px 12px 11px 12px; }
+.board-note { font-size: 9.75pt; color: var(--ink); }
+.board-play { background: rgba(0, 0, 0, 0.55); color: white; border-radius: 22px; min-width: 44px; min-height: 44px; }
+.board-more { margin: 7px; opacity: 0; transition: opacity 140ms ease-out; }
+.board-pin:hover .board-more, .board-more:focus-within { opacity: 1; }
+.board-more > button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 8px; background: var(--ground); color: var(--ink); }
+.plate button.board-choice { padding: 5px 8px; border-radius: 8px; background: none; }
+.plate button.board-choice:hover, .plate button.board-choice:focus-visible { background: var(--hover); }
+.board-note-edit { border: 1px solid var(--hairline); border-radius: 9px; }
+.board-note-edit textview { padding: 7px 9px; font-size: 9.75pt; }

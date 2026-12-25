@@ -55,6 +55,9 @@ second copy of Chromium.
   above the page (`Ctrl+Shift+B`).
 - **Passwords** are kept in the desktop's keyring and offered in sign-in forms.
   A sign-up form is offered a new strong one.
+- **Boards** (`Ctrl+Shift+E`): links, YouTube videos, pictures and notes for a project, side by side.
+  `Ctrl+Shift+S` saves the page you're on; a right click saves a picture or a link. A video plays over
+  the board. Everything stays on this computer.
 - **Ask a model about the page** (`Ctrl+Shift+A`): connect your own at `seek://models`: Ollama on this
   computer, Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, or any address that speaks OpenAI's
   language. Nothing is sent until you ask. Subscriptions (ChatGPT Plus, Claude Pro) work on their own
@@ -199,6 +202,7 @@ this, so they never touch your real browser.
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
 | `seek/downloads.py` | What was downloaded and what is on its way |
+| `seek/boards.py`, `seek/grab.py`, `seek/boards_page.py`, `seek/pin.py` | Boards: what is kept, titles and pictures fetched for links, `seek://boards`, and the card that saves to one |
 | `seek/llm.py`, `seek/aside.py`, `seek/models_page.py` | Language models people connect: what each kind of service is sent, the panel beside the page, and `seek://models` |
 | `seek/syncing.py`, `seek/sync.py`, `seek/sync_page.py` | What wins between two computers, the encrypted files in the shared folder, and `seek://sync` |
 | `seek/pages.py` | Which `seek://` addresses there are, and the file each page is in |

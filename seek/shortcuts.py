@@ -25,7 +25,7 @@ SHORTCUTS = (
     (
         ("Getting around", [
             ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
-            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D")]),
+            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D"), ("Save it to a board", "Ctrl Shift S")]),
         ("On the page", [
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"),
             ("Ask a model about it", "Ctrl Shift A"),
@@ -34,7 +34,7 @@ SHORTCUTS = (
             ("Site information", "Ctrl I"), ("Print", "Ctrl P"), ("Web inspector", "F12")]),
         ("Spaces", [("Go to space 1 … 9", "Ctrl Alt 1…9"), ("Next / previous", "Ctrl Alt K / Ctrl Alt J")]),
         ("Seek", [
-            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"), ("Bookmarks bar", "Ctrl Shift B"),
+            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"), ("Bookmarks bar", "Ctrl Shift B"), ("Boards", "Ctrl Shift E"),
             ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
     ),
 )

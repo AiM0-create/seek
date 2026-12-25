@@ -946,4 +946,16 @@ class Tab:
                 A.OPEN_FRAME_IN_NEW_WINDOW,
             ):
                 menu.remove(item)
+        # Only what is the web's: not a file of yours a page points at.
+        src = hit.get_image_uri() if hit.context_is_image() else ""
+        link = hit.get_link_uri() if hit.context_is_link() else ""
+        src = src if src.startswith(("http://", "https://", "data:image/")) else ""
+        link = link if link.lower().startswith(("http://", "https://")) else ""
+        if src or link:
+            menu.append(WebKit.ContextMenuItem.new_separator())
+        for name, what in (("Picture", {"picture": src}), ("Link", {"link": link})):
+            if any(what.values()):
+                action = Gio.SimpleAction.new(f"board-{name.lower()}", None)
+                action.connect("activate", lambda *_, what=what: self.window.save_to_board(self, **what))
+                menu.append(WebKit.ContextMenuItem.new_from_gaction(action, f"Save {name} to a Board…", None))
         return False

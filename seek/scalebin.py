@@ -16,6 +16,7 @@ class ScaleBin(Gtk.Widget):
     motion.animate(bin, motion.prop(bin, "scale"), 0.97, "press")."""
 
     __gtype_name__ = "SeekScaleBin"
+    frees_its_own = True  # see cut()
 
     scale = GObject.Property(type=float, default=1.0, minimum=0.5, maximum=1.5)
 
@@ -118,5 +119,5 @@ def cut(root):
             GObject.signal_handlers_destroy(c)
             if not isinstance(widget, Gtk.TextView):  # it asks its own one more thing as it goes
                 widget.remove_controller(c)
-        if not isinstance(widget, ScaleBin):  # its handlers free its child; none point at the window
+        if not getattr(widget, "frees_its_own", False):  # its handlers let go of its children; none point at the window
             GObject.signal_handlers_destroy(widget)

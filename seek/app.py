@@ -99,6 +99,7 @@ class SeekApp(Adw.Application):
         self.dusk = dusk.Dusk(self)
         self.passwords = passwords.Passwords(self)
         self._models = None  # llm.py, once somebody asks
+        self._boards = None  # boards.py, once one is looked at
         self.content.apply_hidden(self.hidden)
         self.shield.start()
         self.spaces = Spaces()
@@ -150,6 +151,13 @@ class SeekApp(Adw.Application):
         for profile in (*self.profiles.values(), self.private_profile):
             if profile is not None:
                 profile.apply_cookies()
+
+    @property
+    def boards(self):
+        if self._boards is None:
+            from .boards import Boards
+            self._boards = Boards()
+        return self._boards
 
     @property
     def models(self):
