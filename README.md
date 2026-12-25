@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="Seek in 37 seconds: someone opens it on a laptop, then the field, tabs, ad blocking, boards, dark mode and memory"></a><br>
-  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4">Download it with sound</a> (37 seconds, 7.4 MB)<br>
-  <sub>The laptop scene at the start is an AI-generated video, with Seek placed on its screen. The ad-blocking scene is a drawing.</sub>
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="Seek in 47 seconds: someone opens it on a laptop, then the field, tabs, ad blocking, boards, dark mode, the rest of its features, memory and size"></a><br>
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4">Download it with sound</a> (47 seconds, 7.9 MB)<br>
+  <sub>The laptop scene at the start is an AI-generated video, with Seek placed on its screen, and the music is AI-generated too. The ad-blocking scene is a drawing.</sub>
 </p>
 
 Seek blocks ads with the filter lists Brave uses, and puts tabs you aren't
@@ -143,7 +143,7 @@ did in it is in `~/.local/share/seek`, `~/.config/seek` and `~/.cache/seek`.
 - No extensions.
 - Tabs, pins, spaces and boards don't sync.
 - No package or automatic updates: you update it yourself.
-- Linux only.
+- Linux only for now. Windows is next, then Mac and Android.
 
 [More on the ad blocker's limits](docs/developing.md#limits)
 
