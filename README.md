@@ -155,7 +155,10 @@ blocker is built on Brave's [adblock-rust](https://github.com/brave/adblock-rust
 Their licences are in [THIRD_PARTY.md](THIRD_PARTY.md). The pictures show
 Wikipedia articles (text CC BY-SA 4.0) and paintings in the public domain.
 
-Seek is free to use, change and share under the [MIT licence](LICENSE). The logo
-isn't part of it: who drew it isn't known, and it comes down if they ask.
+Copyright (c) 2026 AiM0-create. Seek is free software: use it, change it and
+share it under the [GNU General Public License](LICENSE), version 3 or later. If
+you share a version of your own, its code has to stay open under the same
+licence. Seek comes with no warranty. The logo isn't part of it: who drew it
+isn't known, and it comes down if they ask.
 
 [Working on Seek](docs/developing.md): how it is built, and its tests.

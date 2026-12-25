@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Seek is now under the GPL,** version 3 or later, instead of MIT: anyone who shares their own version keeps its code
+  open too. The parts from Search stay under MIT, as THIRD_PARTY.md says.
 - **Stronger ad blocking.** On the sites the lists name, small scripts now go after the ads a site serves itself,
   such as sponsored posts on Facebook, Instagram and X, and its checks for a blocker. Other sites get nothing and load as
   fast as before. Turning blocking off for a site turns these off too. Run `install.sh` again to build them.
