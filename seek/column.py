@@ -937,8 +937,10 @@ class Column(Gtk.Box):
         self._resting.stop()
         was = self._rested and self._rested()
         self._rested = tab and weakref.ref(tab)
-        if was is not None:
-            self.update(was)  # its title again
+        if was is not None and was in self._slots:
+            # Its title again, and nothing else: GTK is still using what was
+            # under the pointer, and crashes if that is taken out here.
+            self._slots[was].row.title.set_label(was.display_title)
         if tab is not None:
             self._resting.start(REST_MS, self.emit, "tab-rest", tab)
 

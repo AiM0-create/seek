@@ -74,6 +74,9 @@ RAN=$(grep -oE '^Ran [0-9]+ tests' "$LOG/unit.txt")
 if [ $UNIT -eq 0 ]; then echo "PASS unit tests  [$RAN, OK]"; else
   tail -30 "$LOG/unit.txt"; echo "FAIL unit tests  [$RAN]"; fi | tee "$LOG/unit.out"
 
+if command -v gtk4-broadwayd >/dev/null; then
+  python3 "$HERE/pointer.py" 2> "$LOG/pointer.err" | tee "$LOG/pointer.out"; fi
+
 # first: a fresh profile (filter lists from the cache, or downloaded: up to 240 s)
 new_profile
 phase first 900 x11
