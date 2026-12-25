@@ -4327,6 +4327,80 @@ def glass_phase(app):
     check("off again, the look is as it was", app._glass._css is None)
 
 
+def weigh_phase(app):
+    """What each tab holds: right, by the tab, and on a page of its own."""
+    from seek import weigh
+    w = app.windows[0]
+    w.field.close()
+    check("the helper is built", weigh.there())
+    tabs = [w.open_tab(f"{BASE}/article.html?{n}", select=True) for n in (0, 60, 200)]
+    yield ("until", lambda: all(loaded(t)() for t in tabs), 15)
+    for t, n in zip(tabs, (0, 60, 200)):
+        t.run(f"window.held = new Uint8Array({n} << 20).fill(7); 0")
+    yield ("wait", 1500)
+    got = []
+    began = time.monotonic()
+    weigh.ask(tabs, got.append)
+    yield ("until", lambda: got, 5)
+    took = 1000 * (time.monotonic() - began)
+    mb = [got[0].get(t, (0, 0))[1] for t in tabs]
+    check("each says what it holds", len(got[0]) == 3 and abs(mb[1] - mb[0] - 60) < 25 and abs(mb[2] - mb[0] - 200) < 35,
+          f"{[round(x) for x in mb]} MB in {took:.0f} ms")
+    check("and they are different processes", len({p for p, _mb in got[0].values()}) == 3)
+    col, heavy = w.column, tabs[2]
+    row = col._slots[heavy].row
+    col._over(heavy)
+    yield ("until", lambda: row.title.get_label().endswith(" MB"), 4)
+    check("resting on a tab shows it", row.title.get_label().endswith(" MB") and abs(int(row.title.get_label().split()[0]) - mb[2]) < 40, row.title.get_label())
+    picture(w.root, "98-tab.png")
+    col._over(None)
+    check("leaving brings the title back", row.title.get_label() == heavy.display_title)
+    app.settings["tab_memory"] = False
+    col._over(heavy)
+    yield ("wait", 1500)
+    check("not with the setting off", row.title.get_label() == heavy.display_title)
+    col._over(None)
+    app.settings["tab_memory"] = True
+    private = app.new_window(private=True)
+    hidden = private.open_tab(f"{BASE}/video.html", select=True)
+    yield ("until", lambda: loaded(hidden)(), 10)
+    w.present()
+    mt = w.open_page("memory")
+    page = None
+    yield ("until", lambda: mt.native is not None and len(mt.native._rows) == 4, 8)
+    page = mt.native
+    yield ("wait", 300)
+    figures = [int(f.get_label().split()[0]) for f in page._rows.values()]
+    check("the page lists them, heaviest first", figures == sorted(figures, reverse=True) and next(iter(page._rows)) is heavy, str(figures))
+    tabs[0].run("window.held = new Uint8Array(420 << 20).fill(7); 0")
+    yield ("until", lambda: next(iter(page._rows)) is tabs[0], 9)
+    check("one that grows goes up", next(iter(page._rows)) is tabs[0])
+    said = texts(page)
+    check("a private tab isn't named", "A private tab" in said and not any("Video" in s or "video.html" in s for s in said), str(said))
+    picture(w.root, "98-memory.png")
+    held = []
+    page._weighed = lambda got, was=page._weighed: (held.append(1), was(got))
+    yield ("until", lambda: held, 6)
+    check("the figures renew", all(f.get_label() for f in page._rows.values()))
+    page._sleep(heavy)
+    yield ("until", lambda: heavy not in page._rows, 8)
+    check("put to sleep from there", heavy.view is None and any("1 tab asleep" in s for s in texts(page)), str(texts(page)[:4]))
+    page._close(tabs[1])
+    yield ("until", lambda: tabs[1] not in page._rows, 8)
+    check("and closed", tabs[1] not in w.tabs)
+    page._go(tabs[0])
+    check("a click goes to it", w.active is tabs[0])
+    yield ("wait", 300)
+    check("it stops weighing out of sight", not page._timer.running)
+    tabs[0].run("const end = Date.now() + 4000; while (Date.now() < end);")
+    yield ("wait", 200)
+    late = []
+    began = time.monotonic()
+    weigh.ask([tabs[0]], late.append)
+    yield ("until", lambda: late, 4)
+    check("a page that hangs holds nothing up", late == [{}] and time.monotonic() - began < 2, str(late))
+
+
 def models_phase(app):
     """Connecting a model, and the panel that asks it about the page. The service is the test's own."""
     import threading
@@ -4927,7 +5001,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "glass": glass_phase, "folders": folders_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "glass": glass_phase, "weigh": weigh_phase, "folders": folders_phase}[PHASE](self))
 
 
 app = Test()

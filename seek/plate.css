@@ -155,3 +155,7 @@ popover .plate { background: none; }
 
 /* -- the download folders (folders_card.py) */
 .folders-card { padding: 20px; }
+
+/* -- what each tab holds (memory_page.py) */
+.memory-shares { color: var(--ink); }
+.memory-figure { font-size: 9.75pt; color: var(--ink); font-feature-settings: "tnum"; margin-right: 6px; }

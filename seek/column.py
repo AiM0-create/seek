@@ -8,6 +8,7 @@ tabs) goes out as a signal for the window to act on."""
 
 import difflib
 import math
+import weakref
 
 import gi
 
@@ -18,6 +19,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gsk, Gtk, Pango  # noqa:
 
 from . import groups, motion  # noqa: E402
 from .scalebin import ScaleBin  # noqa: E402
+from .timer import Timer  # noqa: E402
 from .pages import icon_of  # noqa: E402
 from .names import display  # noqa: E402
 from .web import bare, host_of, pin_letter  # noqa: E402
@@ -41,6 +43,7 @@ SLIDE = 0.35      # how much of the column's width a space's row comes from
 
 _ORDER_START = ("close", "minimize", "maximize")
 _ORDER_END = ("minimize", "maximize", "close")
+REST_MS = 1000  # on a tab, before it says what it holds
 
 
 def clamp_width(w):
@@ -171,6 +174,7 @@ class Column(Gtk.Box):
         # Dropped outside every window.
         "tab-out": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # The pointer is on this tab's pin (None: it left).
+        "tab-rest": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "pin-hover": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # The player's button, for a tab playing out of sight.
         # The buttons of the spaces, a swipe or a wheel's notch over them.
@@ -196,6 +200,7 @@ class Column(Gtk.Box):
         self._menu_tab = None
         self._menu_group = None
         self.dragging = None  # the tab being dragged from here
+        self._resting, self._rested = Timer(), None  # the tab the pointer is on, weakly
         self._playing = []
         self.width = clamp_width(settings["sidebar_width"])
 
@@ -912,6 +917,11 @@ class Column(Gtk.Box):
         bin_ = ScaleBin(row)
         self._add_clicks(bin_, tab, primary=True)
 
+        over = Gtk.EventControllerMotion()
+        over.connect("enter", lambda *_: self._over(tab))
+        over.connect("leave", lambda *_: self._over(None))
+        bin_.add_controller(over)
+
         src = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
         src.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(str(id(tab))))
         src.connect("drag-begin", self._on_drag_begin, tab)
@@ -921,6 +931,21 @@ class Column(Gtk.Box):
         bin_.add_controller(self._drop_target(tab))
 
         return self._new(tab, bin_, row, room)
+
+    def _over(self, tab):
+        """The pointer came to this tab's row (None: it left)."""
+        self._resting.stop()
+        was = self._rested and self._rested()
+        self._rested = tab and weakref.ref(tab)
+        if was is not None:
+            self.update(was)  # its title again
+        if tab is not None:
+            self._resting.start(REST_MS, self.emit, "tab-rest", tab)
+
+    def say(self, tab, text):
+        """In place of its title, for as long as the pointer stays."""
+        if self._rested is not None and self._rested() is tab and tab in self._slots:
+            self._slots[tab].row.title.set_label(text)
 
     def _make_new_row(self):
         row = Gtk.Box(spacing=8)

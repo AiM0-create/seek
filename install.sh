@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs Seek for you alone: no sudo, nothing outside your home folder.
 #   - builds the ad blocker's list compiler (needs Rust: cargo)
+#   - builds the small helper that says what each tab holds in memory
 #   - puts `seek` in ~/.local/bin
 #   - adds Seek and its icon to your app grid (~/.local/share/applications, icons)
 # Run ./install.sh --default to also make it your default browser.
@@ -11,6 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 echo "Building the ad blocker (Brave's adblock-rust)…"
 (cd "$HERE/adblock-compiler" && cargo build --release --quiet)
+(cd "$HERE/page-helper" && cargo build --release --quiet)
 
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
 ln -sf "$HERE/seek-browser" "$HOME/.local/bin/seek"

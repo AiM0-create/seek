@@ -13,7 +13,7 @@ gi.require_version("JavaScriptCore", "6.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import GLib, Soup, WebKit  # noqa: E402
 
-from . import address, bookmarks, jar, spaces, storage  # noqa: E402
+from . import address, bookmarks, jar, spaces, storage, weigh  # noqa: E402
 from .bookmarks import Bookmarks  # noqa: E402
 from .history import History  # noqa: E402
 from .names import ascii_of, display  # noqa: E402
@@ -140,6 +140,7 @@ def web_context():
         limits = WebKit.MemoryPressureSettings.new()
         limits.set_memory_limit(PAGE_MEMORY_MB)
         _context = WebKit.WebContext(memory_pressure_settings=limits)
+        weigh.prepare(_context)
         _context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
         _context.set_spell_checking_enabled(True)
         langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]

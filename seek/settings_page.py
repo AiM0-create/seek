@@ -242,6 +242,10 @@ SECTIONS = [
             Row("Memory open pages may use", "Past it, the tabs unused longest sleep early, until the rest fit. A tab used in "
                 "the last 5 minutes stays, and so does any the row above keeps awake",
                 stepper("pages_memory_percent", SHARE, share), "limit ram cap gigabytes"),
+            Row("Show a tab's memory", "Rest the pointer on a tab, and its name gives way to what its page holds",
+                toggle("tab_memory"), "ram usage hover megabytes"),
+            Row("What each tab uses", "Every open page, the heaviest first, to put to sleep or close",
+                button("Open", lambda page: page.window.open_page("memory")), "ram usage task manager heavy"),
         ]),
         ("Spaces", [
             Row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways "

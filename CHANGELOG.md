@@ -2,6 +2,8 @@
 
 ## Next
 
+- **See what each tab uses.** Rest the pointer on a tab and its name gives way to its memory. Tab Memory, in the menu, lists
+  every open page, the heaviest first, to put to sleep or close. Run `install.sh` again to build the part that weighs them.
 - **Glass, if you like it.** The frame round the page as frosted glass over your wallpaper, and see-through board folders.
   Settings, Appearance turns it on and sets how strong it is; it's off at first.
 - **Open pages are kept to a share of your memory.** Past a quarter of it, the tabs unused longest sleep early, until the

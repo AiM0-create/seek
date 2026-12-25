@@ -1,4 +1,5 @@
 adblock-compiler/target/
+page-helper/target/
 __pycache__/
 tests/shots/
 .dev-typelibs/

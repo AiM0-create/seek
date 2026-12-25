@@ -238,6 +238,7 @@ DEFAULT_SETTINGS = {
     # The bookmarks above the page.
     "bookmarks_bar": False,
     # A link opened behind its page goes in a group with it.
+    "tab_memory": True,  # shown in a tab's row while the pointer rests on it
     "group_links": False,
     # The language models connected (llm.py); their keys are in the keyring.
     "models": {},

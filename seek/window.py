@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import covers, groups, keys, motion, pages, pictures, shortcuts  # noqa: E402
+from . import covers, groups, keys, motion, pages, pictures, shortcuts, weigh  # noqa: E402
 from .signin import SignIn  # noqa: E402
 from .dusk import site as dusk_site  # noqa: E402
 from .bar import AddressBar  # noqa: E402
@@ -174,6 +174,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         heard("tab-to-space", lambda _c, t, s: self.move_to_space(t, s))
         heard("new-tab", lambda _c: self.field.open("new"))
         heard("tab-out", lambda _c, t: self.tear_off(t))
+        heard("tab-rest", lambda _c, t: self._weigh(t))
         heard("pin-hover", lambda _c, t: self.preview.over(t))
         heard("play-pause", lambda _c, t: self.play_pause(t))
         heard("tab-action", lambda _c, t, a: self._tab_action(t, a))
@@ -394,6 +395,11 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.tabs = groups.arranged(groups.together(self.tabs))
         self.column.set_tabs(self.tabs, self.active, animate=animate)
         self.app.save_soon()
+
+    def _weigh(self, tab):
+        """The pointer rests on a tab: what its page holds, in its row (from Search, MIT)."""
+        if self.app.settings["tab_memory"] and tab.view is not None:
+            weigh.ask([tab], lambda got: tab in got and self.column.say(tab, weigh.text(got[tab][1])))
 
     def update_row(self, tab):
         if tab not in self.tabs:
@@ -927,6 +933,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.item("Bookmarks", lambda: self.open_page("bookmarks"), "Ctrl+Shift+O")
         menu.item("Boards", lambda: self.open_page("boards"), "Ctrl+Shift+E")
         menu.item("Passwords", lambda: self.open_page("passwords"))
+        menu.item("Tab Memory", lambda: self.open_page("memory"))
         menu.item("Bookmark This Page", self.bookmark, "Ctrl+Shift+D")
         menu.item("Bookmark All Tabs…", self.bookmark_all)
         menu.item("Save to a Board…", self.save_to_board, "Ctrl+Shift+S")
