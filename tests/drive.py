@@ -4175,6 +4175,25 @@ def boards_phase(app):
     yield ("wait", 500)
     picture(w.root, "96-boards.png")
     check("moved to another board", [len(b["items"]) for b in boards.list][0] == 2 and "Lamps" in texts(bt.native))
+    app.settings["glass"] = True
+    app.show_glass()
+    yield ("until", lambda: app._glass._css is not None, 5)
+    from seek.board_looks import Folder
+    folders = [f for f in walk(bt.native) if isinstance(f, Folder)]
+    for f in folders:
+        f.fan(True)
+    yield ("wait", 900)
+    check("with Glass on, the folders are see-through", len(folders) == 2 and all(f.glass() for f in folders))
+    for theme in ("light", "dark"):
+        app.settings["theme"] = theme
+        app.apply_theme()
+        yield ("wait", 400)
+        picture(w.root, f"96-boards-glass-{theme}.png")
+    app.settings["theme"] = "system"
+    app.apply_theme()
+    app.settings["glass"] = False
+    for f in folders:
+        f.fan(False)
     pop = w.save_to_board(t)
     yield ("wait", 300)
     check("the board used last is offered first", texts(pop).index("Lamps") < texts(pop).index("Shoes"), str(texts(pop)))

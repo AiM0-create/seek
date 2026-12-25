@@ -112,11 +112,13 @@ class Folder(Gtk.Widget):
     WIDE, TALL = 78, 104        # a picture
     BODY, FRONT = 148, 80       # the folder
     HEIGHT = 196
+    ROUND, SOFT = 11, 7         # the front's corners (plate.css), and how soft what is behind its glass
 
     open = GObject.Property(type=float, default=0.0)
 
-    def __init__(self, shapes):
+    def __init__(self, shapes, glass=lambda: False):
         super().__init__()
+        self.glass = glass  # whether the front is frosted glass (glass.py), asked as it's drawn
         self.back, self.front = Gtk.Box(), Gtk.Box()
         self.tab = Gtk.Box()
         for w, css in ((self.back, "folder-back"), (self.tab, "folder-back"), (self.front, "folder-front")):
@@ -142,8 +144,25 @@ class Folder(Gtk.Widget):
         n = 220 if orientation == Gtk.Orientation.HORIZONTAL else self.HEIGHT
         return n, n, -1, -1
 
+    def do_snapshot(self, snapshot):
+        behind = (self.tab, self.back, *self.shapes[1:], *self.shapes[:1])
+        for w in behind:
+            self.snapshot_child(w, snapshot)
+        if self.glass():
+            _ok, at = self.front.compute_bounds(self)
+            pane = Gsk.RoundedRect()
+            pane.init_from_rect(at, self.ROUND)
+            snapshot.push_rounded_clip(pane)
+            snapshot.push_blur(self.SOFT)
+            for w in behind:
+                self.snapshot_child(w, snapshot)
+            snapshot.pop()
+            snapshot.pop()
+        self.snapshot_child(self.front, snapshot)
+
     def do_size_allocate(self, width, height, _baseline):
         mid, foot, t = width / 2, height - 14, self.open
+        rise = 8 if self.glass() else 32  # behind glass they stay in it, to be seen through it
 
         def put(w, wide, tall, x, y, turn=0.0):
             """Its middle at x, y."""
@@ -157,7 +176,7 @@ class Folder(Gtk.Widget):
         put(self.back, self.BODY, back, mid, foot - back / 2)
         for i, s in enumerate(self.shapes):
             side = (0, -1, 1)[i]
-            put(s, self.WIDE, self.TALL, mid + side * (30 + 28 * t), foot - self.TALL / 2 - 26 - 32 * t + abs(side) * 8, side * (5 + 7 * t))
+            put(s, self.WIDE, self.TALL, mid + side * (30 + 28 * t), foot - self.TALL / 2 - 26 - rise * t + abs(side) * 8, side * (5 + 7 * t))
         put(self.front, self.BODY, self.FRONT - round(10 * max(0.0, t)), mid, foot - (self.FRONT - round(10 * max(0.0, t))) / 2)
 
 

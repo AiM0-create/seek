@@ -48,7 +48,7 @@ def blurred(data, w, h, reach=BLUR, passes=PASSES):
 def calmed(px, dark):
     """Richer in colour, as light through glass is, and kept away from the
     ink's own brightness, so words on it can be read on any wallpaper."""
-    low, high, least, most = (10, 76, 0, 90) if dark else (178, 250, 140, 255)
+    low, high, least, most = (10, 76, 0, 80) if dark else (178, 250, 140, 255)
     out = bytearray()
     for i in range(0, len(px), 3):
         r, g, b = px[i:i + 3]
@@ -108,6 +108,10 @@ def sheet(light, dark, strength):
             f"{{ color: {soft['muted']}; }}",
             f"{c} .tab-row.new-tab, {c} .tab-row.new-tab label {{ color: {soft['faint']}; }}",
             f"{win} .field, {win} popover.site-card > contents, {win} .find-bar {{ {under(ground, panel)} border-color: {edge}; }}",
+            # A board's folder: its pictures show through the front (board_looks.Folder).
+            f"{win} .folder-front {{ background: linear-gradient(to bottom, alpha({ground}, {0.62 - 0.5 * s:.3f}), "
+            f"alpha({ground}, {0.86 - 0.42 * s:.3f})); border-top: 1px solid {edge}; "
+            f"box-shadow: inset 0 0 0 1px alpha({ink}, 0.07), 0 3px 10px rgba(0, 0, 0, 0.12); }}",
         ]
     return "\n".join(css)
 

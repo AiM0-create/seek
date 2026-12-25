@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Glass, if you like it.** The frame round the page as frosted glass over your wallpaper, and see-through board folders.
+  Settings, Appearance turns it on and sets how strong it is; it's off at first.
 - **Open pages are kept to a share of your memory.** Past a quarter of it, the tabs unused longest sleep early, until the
   rest fit. Settings, Tabs changes the share or turns it off.
 - **Many tabs cost about what a few do.** Only the page in front and the last ones you used stay ready; while pages hold

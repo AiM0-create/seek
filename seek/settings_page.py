@@ -208,7 +208,7 @@ SECTIONS = [
             Row("Theme", "Light or dark, or whichever the desktop uses", choice(
                 plate.segmented, "theme", [("system", "Auto"), ("light", "Light"), ("dark", "Dark")],
                 lambda page, _v: page.app.apply_theme()), "colour color night mode system"),
-            Row("Glass", "The frame round the page is frosted glass, with your wallpaper soft behind it",
+            Row("Glass", "The frame round the page is frosted glass, with your wallpaper soft behind it, and board folders are see-through",
                 toggle("glass", lambda page, _on: page.app.show_glass()), "liquid frosted transparent translucent blur mica"),
             Row("Glass strength", "How much of the wallpaper comes through", stepper(
                 "glass_strength", list(range(10, 101, 10)), "{}%".format), "liquid frosted transparent translucent blur opacity",

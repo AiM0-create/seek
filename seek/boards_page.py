@@ -152,7 +152,7 @@ class BoardsPage(plate.Page):
     def _tile(self, board):
         """A board among the others: a folder its pictures come up from."""
         shapes = [self._shape(i, Folder.TALL / Folder.WIDE) for i in board["items"] if i["pic"]][:3]
-        folder = Folder(shapes)
+        folder = Folder(shapes, lambda: self.window.app.settings["glass"])
         n = len(board["items"])
         box = plate.vbox("board-tile", 2)
         box.append(folder)
