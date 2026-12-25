@@ -205,6 +205,9 @@ DEFAULT_SETTINGS = {
     "restore_session": True,
     # "system", "light" or "dark"
     "theme": "system",
+    # The frame as frosted glass over the wallpaper (glass.py), and how much of it, in percent.
+    "glass": False,
+    "glass_strength": 60,
     # Light pages are darkened while Seek is dark; the sites switched by hand
     # against what they measured, {host: darkened}.
     "darken_pages": False,

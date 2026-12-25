@@ -120,11 +120,19 @@ class SeekApp(Adw.Application):
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._css = css
         self.sleeper = Sleeper(self)
+        self._glass = None
+        self.show_glass()
 
     def apply_theme(self):
         S = Adw.ColorScheme
         Adw.StyleManager.get_default().set_color_scheme(
             {"light": S.FORCE_LIGHT, "dark": S.FORCE_DARK}.get(self.settings["theme"], S.DEFAULT))
+
+    def show_glass(self):
+        """The frosted look: its part is loaded the first time it's on."""
+        if self._glass is None and self.settings["glass"]:
+            from .glass import Glass
+            self._glass = Glass(self.settings)
 
     def profile_named(self, key):
         """The profile of that name, made the first time; None if it's gone."""

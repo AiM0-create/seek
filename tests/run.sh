@@ -115,6 +115,7 @@ new_profile
 phase boards 90 x11
 new_profile
 phase folders 90 x11
+phase glass 60 x11
 phase reader 90 x11
 new_profile
 phase guard 90 x11

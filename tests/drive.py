@@ -4263,6 +4263,49 @@ def folders_phase(app):
     shutil.rmtree(home)
 
 
+def glass_phase(app):
+    """The frosted look: off until asked for, there at once, gone again."""
+    import sys as _s
+    from seek import memory
+    w = app.windows[0]
+    w.field.close()
+    t = w.open_tab(f"{BASE}/article.html", select=True)
+    for name in ("tall", "video"):
+        w.open_tab(f"{BASE}/{name}.html", select=False)
+    yield ("until", lambda: loaded(t)() and t.title, 10)
+    check("off, nothing of it is loaded", "seek.glass" not in _s.modules)
+    before = memory.pss_mb()
+    app.settings["glass"] = True
+    app.show_glass()
+    yield ("until", lambda: app._glass._css is not None, 5)
+    yield ("wait", 500)
+    from seek import glass as G
+    check("on, it is drawn and kept for next time", G.FILE.exists() and app._glass._css is not None)
+    grew = memory.pss_mb() - before
+    check("it costs next to nothing", grew < 12, f"{grew:.1f} MB")
+    for theme in ("light", "dark"):
+        app.settings["theme"] = theme
+        app.apply_theme()
+        for strength in (30, 60, 100):
+            app.settings["glass_strength"] = strength
+            yield ("wait", 500)
+            shot(w, f"93-glass-{theme}-{strength}")
+        w.field.open("new")
+        yield ("wait", 500)
+        shot(w, f"93-glass-{theme}-field")
+        w.field.close()
+        w.fold(True)
+        w._slide(True)
+        yield ("wait", 600)
+        shot(w, f"93-glass-{theme}-over")
+        w.fold(False)
+        yield ("wait", 400)
+    app.settings["theme"] = "system"
+    app.apply_theme()
+    app.settings["glass"] = False
+    check("off again, the look is as it was", app._glass._css is None)
+
+
 def models_phase(app):
     """Connecting a model, and the panel that asks it about the page. The service is the test's own."""
     import threading
@@ -4863,7 +4906,7 @@ class Test(A.SeekApp):
         if not getattr(self, "_driving", False):
             self._driving = True
             Runner(self, {"first": first, "restore": restore, "gtk3": gtk3, "frames": frames, "lifecycle": lifecycle,
-                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "folders": folders_phase}[PHASE](self))
+                          "sitecard": sitecard_phase, "memory": memory_phase, "pages": pages_phase, "field": field_phase, "tabs": tabs_phase, "touches": touches, "dark": dark_phase, "passwords": passwords_phase, "sync": sync_phase, "spaces": spaces_phase, "groups": groups_phase, "reader": reader_phase, "guard": guard_phase, "asleep": asleep_phase, "signins": signins_phase, "signins2": signins2_phase, "layout": layout_phase, "strip": strip_phase, "marks": marks_phase, "models": models_phase, "boards": boards_phase, "glass": glass_phase, "folders": folders_phase}[PHASE](self))
 
 
 app = Test()
