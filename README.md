@@ -110,9 +110,11 @@ Python 3, GTK 4, libadwaita, WebKitGTK 6.0 and Rust.
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 gir1.2-secret-1 python3-cryptography cargo
 ```
 
-Then, in a copy of this repository:
+Then:
 
 ```bash
+git clone https://github.com/AiM0-create/seek.git
+cd seek
 ./install.sh
 ```
 
@@ -139,7 +141,10 @@ did in it is in `~/.local/share/seek`, `~/.config/seek` and `~/.cache/seek`.
 Seek follows [Search](https://github.com/driceroland/Search) for the Mac, by
 Office Commun, in its look and its ideas, and carries some of its code. The ad
 blocker is built on Brave's [adblock-rust](https://github.com/brave/adblock-rust).
-The licences are in [THIRD_PARTY.md](THIRD_PARTY.md). The pictures show
+Their licences are in [THIRD_PARTY.md](THIRD_PARTY.md). The pictures show
 Wikipedia articles (text CC BY-SA 4.0) and paintings in the public domain.
+
+Seek is free to use, change and share under the [MIT licence](LICENSE). The logo
+isn't part of it: who drew it isn't known, and it comes down if they ask.
 
 [Working on Seek](docs/developing.md): how it is built, and its tests.
