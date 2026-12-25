@@ -10,7 +10,7 @@ Brave 1.101.68, Chrome 159, Firefox 162 · a fresh profile each run, every brows
 |---|---|---|---|---|
 | No site open | **103 MB** | 519 MB | 578 MB | 917 MB |
 | Five sites, a minute after opening them | 1,063 MB | **775 MB** | 877 MB | 1,454 MB |
-| The same five, four minutes after | **683 MB** | 733 MB | 819 MB | not measured |
+| The same five, four minutes after | **683 MB** | 733 MB | 819 MB | 1,390 MB (one run) |
 | Fifteen sites, two minutes after opening them | 2,614 MB | 1,582 MB | **1,475 MB** | not measured |
 | The same fifteen, five minutes after | **980 MB** | 1,559 MB | 1,428 MB | not measured |
 | Size on disk | 0.8 MB, and 3.3 MB for the filter compiler | 460 MB | 494 MB | 761 MB |
