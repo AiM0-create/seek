@@ -149,7 +149,14 @@ this, so they never touch your real browser.
 | File | What it does |
 |---|---|
 | `seek/app.py` | The application: windows, the session, the floating video, downloads, clearing what sites keep |
-| `seek/window.py` | A browser window: the tab column, the page on a rounded card, keys, menus; no title bar |
+| `seek/window.py` | A browser window: the tab column, the page on a rounded card; no title bar |
+| `seek/keys.py`, `seek/shortcuts.py` | What each key does, and the list of them (Ctrl+?) |
+| `seek/findbar.py` | Finding in the page |
+| `seek/permissions.py` | When a site asks for your place, camera, microphone or notifications |
+| `seek/sitecard.py` | The site card: its connection, zoom, blocking, permissions, what's hidden |
+| `seek/sleeper.py` | Which tabs left alone sleep or close, and when |
+| `seek/covers.py` | The picture over a tab that is waking |
+| `seek/ask.py`, `seek/menu.py`, `seek/timer.py` | The one question dialog, menu and one-shot timer everything uses |
 | `seek/column.py` | The tab column: window buttons, pins, tabs and the site at the foot, with the gliding highlight |
 | `seek/field.py` | The one field: an address, a search, or an open tab's name; completes only from history and open tabs |
 | `seek/peek.py` | Peek: a link opened in a panel over the page, which "Open as Tab" moves into the column |
@@ -164,7 +171,7 @@ this, so they never touch your real browser.
 | `seek/youtube.js`, `seek/youtube-mute.js` | YouTube's own ads, which no filter list can stop (from Search, MIT) |
 | `seek/reader.js` | Reading mode: finds the article and sets it (from Search, MIT) |
 | `seek/jar.py` | Session cookies, kept from one run to the next |
-| `seek/groups.py`, `seek/group_edit.py` | Tab groups and pin folders, and the dialog that names one |
+| `seek/groups.py`, `seek/group_edit.py` | Tab groups, pin folders and the order of tabs (pure Python), and the dialog that names one |
 | `seek/spaces.py`, `seek/spaces_page.py` | Spaces and the profile each uses, and `seek://spaces` |
 | `seek/dusk.py`, `seek/dusk.js` | Dark pages for sites that have none (the script is from Search, MIT) |
 | `seek/passwords.py`, `seek/forms.js` | Passwords in the desktop's keyring, and the script that finds sign-in forms (from Search, MIT) |
@@ -173,7 +180,8 @@ this, so they never touch your real browser.
 | `seek/storage.py` | Folders and settings; `SEEK_PROFILE` redirects all of it |
 | `seek/history.py` | Pages visited (SQLite), ranked for the address field |
 | `seek/downloads.py` | What was downloaded and what is on its way |
-| `seek/pages.py`, `seek/settings_page.py` | Seek's own pages: `seek://history`, `seek://downloads`, `seek://settings` |
+| `seek/pages.py` | Which `seek://` addresses there are, and the file each page is in |
+| `seek/history_page.py`, `seek/downloads_page.py`, `seek/settings_page.py` | `seek://history` and `seek://closed`, `seek://downloads`, `seek://settings` |
 | `seek/plate.py`, `seek/plate.css` | The parts those pages are built from |
 | `seek/address.py` | What was typed: an address, words for a site, slips of the finger (pure Python) |
 | `seek/bar.py` | The optional row above the page: back, forward, reload, the address |
