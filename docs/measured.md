@@ -40,3 +40,20 @@ first four behind it; the other ten load when you go to them. Before that rule (
 - Seek and Brave had their ad blockers on, as they come. Seek's filter lists were there already.
 
 To run it again: `python3 tests/compare.py out.json`.
+
+## Where the comparison in the README is from
+
+Memory and size are the measurements above; Vivaldi and Zen weren't measured. The rest was read in December 2026:
+
+- **Chrome:** [its ad blocker](https://support.google.com/chrome/answer/7632919) removes ads on sites that break the Better Ads
+  Standards; [side tabs](https://support.google.com/chrome/answer/2391819) and
+  [split view](https://support.google.com/chrome/answer/16971124). Whether usage reports are on in a new Linux install wasn't checked.
+- **Brave:** [side tabs and split view](https://brave.com/whats-new/); its [product analytics](https://support.brave.app/hc/en-us/articles/9140465918093-What-is-P3A-in-Brave)
+  can be turned off, and are on by default according to [Brave's own issue](https://github.com/brave/brave-browser/issues/21275) of 2022.
+- **Firefox:** [split view](https://support.mozilla.org/en-US/kb/split-view-firefox),
+  [usage data](https://support.mozilla.org/en-US/kb/technical-and-interaction-data), and
+  [tracking protection, which isn't an ad blocker](https://blog.mozilla.org/futurereleases/2018/10/23/the-path-to-enhanced-tracking-protection/).
+- **Vivaldi:** [its ad blocker starts on "light"](https://vivaldi.com/features/ad-blocker/);
+  [every installation reports an ID once a day](https://vivaldi.com/privacy/browser/), to count users.
+- **Zen:** [its features](https://zen-browser.app/), [no telemetry](https://zen-browser.app/privacy-policy/),
+  [no phone version](https://docs.zen-browser.app/faq), and [tracking protection](https://docs.zen-browser.app/security) as in Firefox.

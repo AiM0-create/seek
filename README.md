@@ -16,16 +16,38 @@ you type in its field leaves your computer until you press Enter.
 It runs on WebKitGTK, the Linux version of the engine inside Safari. Many
 desktops have it already, so Seek itself takes about 4 MB.
 
-[Install](#install) · [Everything it does](docs/features.md) · [What's new](CHANGELOG.md) · [Measurements](docs/measured.md)
+[Install](#install) · [Compare](#seek-beside-other-browsers) · [Everything it does](docs/features.md) · [What's new](CHANGELOG.md) · [Measurements](docs/measured.md)
+
+## Seek beside other browsers
+
+| | Seek | Chrome | Brave | Firefox | Vivaldi | Zen |
+|---|---|---|---|---|---|---|
+| Engine | WebKit | Chromium | Chromium | Gecko | Chromium | Gecko |
+| Memory, no site open | **103 MB** | 519 MB | 578 MB | 917 MB | – | – |
+| Memory, fifteen sites | **716 MB** | 1,559 MB | 1,428 MB | – | – | – |
+| Size on disk | **4 MB** and the system's WebKit | 460 MB | 494 MB | 761 MB | – | – |
+| Blocks ads from the start | ✅ | Only the worst | ✅ | Trackers only | Some (its light level) | Trackers only |
+| Tabs down the side | ✅ any side | Optional | Optional | Optional | Optional | ✅ |
+| Named spaces for tabs | ✅ | Tab groups | Tab groups | Tab groups | ✅ | ✅ |
+| Two pages side by side | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Boards for links, pictures and notes | ✅ | ❌ | ❌ | ❌ | Notes | ❌ |
+| Sends no usage reports, as it comes | ✅ | – | ❌ | ❌ | ❌ | ✅ |
+| Extensions | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Sync | Bookmarks, history, settings | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Windows and Mac | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Phone app | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
+
+– means not measured or not checked. December 2026, every browser as it
+comes; [how it was measured, and where the rest is from](docs/measured.md).
 
 ## Light on memory
 
-| | Seek | Chrome | Brave |
-|---|---|---|---|
-| No site open | **103 MB** | 519 MB | 578 MB |
-| Five sites, just opened | 1,063 MB | **775 MB** | 877 MB |
-| The same five, four minutes after opening | **683 MB** | 733 MB | 819 MB |
-| Fifteen sites, five minutes after opening | **716 MB** | 1,559 MB | 1,428 MB |
+| | Seek | Chrome | Brave | Firefox |
+|---|---|---|---|---|
+| No site open | **103 MB** | 519 MB | 578 MB | 917 MB |
+| Five sites, just opened | 1,063 MB | **775 MB** | 877 MB | 1,454 MB |
+| The same five, four minutes after opening | **683 MB** | 733 MB | 819 MB | 1,390 MB |
+| Fifteen sites, five minutes after opening | **716 MB** | 1,559 MB | 1,428 MB | – |
 
 A loaded page costs more in WebKit than in Chrome, as the second row shows.
 Seek makes up for it by keeping fewer pages loaded: the ones you use stay
