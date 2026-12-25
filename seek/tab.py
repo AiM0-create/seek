@@ -14,7 +14,7 @@ gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-from . import covers, pages, permissions  # noqa: E402
+from . import calls, covers, pages, permissions  # noqa: E402
 from .address import clean, is_local  # noqa: E402
 from .ask import ask  # noqa: E402
 from .web import WORLD, bare, host_of, origin, web_context  # noqa: E402
@@ -613,6 +613,7 @@ class Tab:
             self.apply_zoom(v)
             self.window.app.dusk.page_came(self)
             self.window.app.passwords.page_came(self)
+            GLib.idle_add(lambda: self.view is v and calls.came(self) and False)
             self.window.page_came(self, covers.AFTER_COMMIT_MS)
         if event == WebKit.LoadEvent.FINISHED:
             self.window.app.content.given(v)

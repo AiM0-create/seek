@@ -130,6 +130,7 @@ def web_settings(smooth=False):
 
 
 _context = None
+camera = False  # whether pages may ask for the camera (Settings, Privacy); as the app starts
 
 
 def web_context():
@@ -141,6 +142,10 @@ def web_context():
         limits.set_memory_limit(PAGE_MEMORY_MB)
         _context = WebKit.WebContext(memory_pressure_settings=limits)
         weigh.prepare(_context)
+        if camera:
+            # WebKit's sandbox hides every camera. PipeWire's door shows them,
+            # and each site still has to ask (permissions.py).
+            _context.add_path_to_sandbox(os.path.join(GLib.get_user_runtime_dir(), "pipewire-0"), False)
         _context.set_cache_model(WebKit.CacheModel.WEB_BROWSER)
         _context.set_spell_checking_enabled(True)
         langs = [l for l in GLib.get_language_names() if "." not in l and l != "C"][:2]

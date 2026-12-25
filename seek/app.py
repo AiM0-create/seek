@@ -34,6 +34,7 @@ from .sleeper import Sleeper  # noqa: E402
 from .jar import last_look  # noqa: E402
 from .spaces import Spaces  # noqa: E402
 from .timer import Timer  # noqa: E402
+from . import web  # noqa: E402
 from .web import Content, Profile, host_of, web_settings  # noqa: E402
 from .window import BrowserWindow  # noqa: E402
 
@@ -98,6 +99,7 @@ class SeekApp(Adw.Application):
         display = Gdk.Display.get_default()
         storage.on_trouble = self._cant_save
         self.settings = storage.Settings()
+        web.camera = bool(self.settings["camera"])
         # Logging out and shutting down are quitting, with everything kept.
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda: (self.quit_all(), False)[1])

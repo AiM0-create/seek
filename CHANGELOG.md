@@ -11,6 +11,9 @@
 - **Tabs step clear of a hiding dock.** With the tabs on the dock's edge, they move in above it when it comes out.
 - **Hidden tabs come out on the way.** At the top or the bottom, a quick move towards them is enough, even one that ends up on
   the desktop's own bar.
+- **Video calls open in your other browser.** Seek can't make them yet, so a Meet, Zoom or Teams link is offered to the browser
+  that can; after the first yes it goes there by itself. Settings, General has the choice.
+- **Sites can ask for the camera,** once Settings, Privacy lets them. Each one still asks before it opens.
 - **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
   colours and five patterns. A folder no longer shows its first picture as its background.
 - **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),

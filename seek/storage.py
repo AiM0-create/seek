@@ -246,6 +246,8 @@ DEFAULT_SETTINGS = {
     # A link opened behind its page goes in a group with it.
     "tab_memory": True,  # shown in a tab's row while the pointer rests on it
     "group_links": False,
+    "camera": False,  # pages may ask for it
+    "calls": "ask",  # a video call's link: "ask", "away" (another browser) or "here" (calls.py)
     # The language models connected (llm.py); their keys are in the keyring.
     "models": {},
     # A link from another app opens in a small window of its own, this big.

@@ -189,6 +189,9 @@ SECTIONS = [
         ("Starting", [
             Row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 toggle("restore_session"), "restore session startup reopen windows"),
+            Row("Video calls", "Seek can't make them yet. Meet, Zoom, Teams and others can open in your other browser", choice(
+                plate.segmented, "calls", [("ask", "Ask"), ("away", "Other browser"), ("here", "Stay here")]),
+                "google meet zoom teams webex camera microphone webrtc"),
             Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
         ]),
         ("Coming from another browser", [
@@ -297,6 +300,8 @@ SECTIONS = [
         ("Connections", [
             Row("Ask for https first", "The plain http page opens only when a site has no secure one",
                 toggle("https_first"), "encrypted secure tls ssl http"),
+            Row("Let sites ask for the camera", "Each site asks first, and nothing opens before you say yes. Off, no page can reach "
+                "it at all. From the next start of Seek", toggle("camera"), "webcam video permission microphone photo"),
             Row("Block third-party cookies", "Cookies from sites other than the one you're on",
                 toggle("block_third_party_cookies", lambda page, _on: page.app.apply_cookies()), "tracking"),
         ]),

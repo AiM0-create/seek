@@ -94,6 +94,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.closing = False  # set once close-request is under way
         self.closed = []  # (record, index, space, group) for Ctrl+Shift+T
         self.folded = False
+        self.touched = 0.0  # when the pointer was last pressed or a key was, here
         self._came_from_afar = False  # the pointer has been away from the tabs' edge since they were collapsed
         self.column_shown = False  # a folded column, slid out over the page
         self._grace, self._picture_timer, self._toast_timer, self._link_timer, self._near, self._dock = \
@@ -135,7 +136,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
     def _build(self):
         # root: an overlay over everything, where a folded column slides out.
         self.root = Lens()
-        self.box = Gtk.Box()
+        self.box = Gtk.Grid()
         self.root.set_child(self.box)
         self.root.connect("get-child-position", self._column_position)
 
@@ -307,13 +308,15 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
     def _place_column(self):
         """Put the column in the box, on its side of the card."""
         col = self.column
-        self.box.set_orientation(Gtk.Orientation.VERTICAL if col.across else Gtk.Orientation.HORIZONTAL)
         col.remove_css_class("over")
-        if col.get_parent() is None:
-            self.box.append(col)
+        # The card first, so the column is drawn over it when it steps clear of a dock.
         if self.card.get_parent() is None:
-            self.box.append(self.card)
-        self.box.reorder_child_after(col, None if col.side in ("left", "top") else self.card)
+            self.box.attach(self.card, 1, 1, 1, 1)
+        if col.get_parent() is None:
+            self.box.attach(col, 0, 1, 1, 1)
+        place = self.box.get_layout_manager().get_layout_child(col)
+        place.set_column({"left": 0, "right": 2}.get(col.side, 1))
+        place.set_row({"top": 0, "bottom": 2}.get(col.side, 1))
         if col.side == "bottom":
             self.bar.take_controls(col.controls, col.controls_end)
 
@@ -1063,6 +1066,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         return event is None or event.get_surface() is self.get_surface()
 
     def _on_window_press(self, gesture, _n, x, y):
+        self.touched = time.monotonic()
         card = self._site_card
         if card is None or not card.is_open():
             return
@@ -1101,6 +1105,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
     # -- keys ---------------------------------------------------------------------------
 
     def _on_key(self, _ctrl, keyval, _code, state):
+        self.touched = time.monotonic()
         return keys.pressed(self, keyval, state)
 
     def _on_key_released(self, _ctrl, keyval, _code, _state):
