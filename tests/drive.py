@@ -833,12 +833,14 @@ def layout_and_motion(app):
 
     # -- the load queue: 12 background tabs at once
     q = app.load_queue
+    kept, app.settings["pages_recent_mb"] = app.settings["pages_recent_mb"], 0  # or most would wait for room (asleep)
     bg = [w.open_tab(f"{BASE}/article.html?bg{i}", select=False) for i in range(12)]
     samples, done = yield ("sample", lambda: len(q.running), 50,
                            lambda: all(loaded(t)() and t.title for t in bg), 40)
     # At least two at once, or the cap was never in play.
     check("load_queue_caps_at_six", done and 2 <= max(samples) <= 6,
           f"{len(samples)} samples every 50 ms, most running at once {max(samples)}, all loaded {done}")
+    app.settings["pages_recent_mb"] = kept
 
     # -- Reduce animation: the highlight is where it's going at once
     w.select(b)
