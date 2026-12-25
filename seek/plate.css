@@ -121,6 +121,11 @@ popover .plate { background: none; }
 .folder-back { color: color-mix(in srgb, var(--faint) 60%, var(--ground)); }
 .folder-front { color: color-mix(in srgb, var(--faint) 16%, var(--ground)); }
 .plate .folder-words .plate-detail { color: color-mix(in srgb, var(--ink) 68%, var(--ground)); }
+.plate .folder-words.on-colour .plate-title { color: white; }
+.plate .folder-words.on-colour .plate-detail { color: alpha(white, 0.88); }
+.skin-picker { padding: 10px; }
+.skin-picker button.skin-swatch { padding: 3px; min-width: 0; min-height: 0; border-radius: 99px; background: none; box-shadow: none; }
+.skin-picker button.skin-swatch:checked { box-shadow: inset 0 0 0 2px @accent_color; }
 .folder-picture { border-radius: 9px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28); }
 .board-image { border: 1px solid var(--hairline); border-radius: 14px; background: var(--wash); }
 .board-picture { background: var(--wash); }

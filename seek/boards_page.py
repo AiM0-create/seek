@@ -7,9 +7,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
-from . import address, grab, plate  # noqa: E402
+from . import address, grab, plate, skins  # noqa: E402
 from .boards import WEB, kind_of  # noqa: E402
 from .board_looks import Folder, Masonry, Shape, thumb  # noqa: E402
 from .menu import Menu  # noqa: E402
@@ -151,13 +151,12 @@ class BoardsPage(plate.Page):
 
     def _tile(self, board):
         """A board among the others: a folder its pictures come up from."""
-        shapes = [self._shape(i, Folder.TALL / Folder.WIDE) for i in board["items"] if i["pic"]][:3]
+        shapes = [self._shape(i, Folder.TALL / Folder.WIDE) for i in board["items"] if i["pic"]][:2]
         n = len(board["items"])
         words = plate.vbox("folder-words", 1)
         words.append(plate.label(board["title"], "plate-title", ellipsize=Pango.EllipsizeMode.END))
         words.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail"))
-        chosen = self.window.app.settings
-        folder = Folder(shapes, words, lambda: chosen["glass_strength"] / 100 if chosen["glass"] else 0.0)
+        folder = Folder(shapes, words, board["skin"])
         box = plate.vbox("board-tile")
         box.append(folder)
         b = Gtk.Button(child=box, tooltip_text=board["title"])
@@ -168,7 +167,20 @@ class BoardsPage(plate.Page):
         over.connect("leave", lambda *_: folder.fan(False))
         b.add_controller(over)
         self._pin_target(b, lambda moved: self.boards.move(moved, board))
+        press = Gtk.GestureClick(button=3)
+        press.connect("pressed", lambda g, _n, x, y: self._dress(board, g.get_widget(), x, y))
+        b.add_controller(press)
         return b
+
+    def _dress(self, board, by, x, y):
+        """The folder's skin, chosen beside it. On the page, not the folder: that is made anew at each choice."""
+        ok, at = by.compute_point(self, Graphene.Point().init(x, y))
+        r = Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = int(at.x) if ok else 0, int(at.y) if ok else 0, 1, 1
+        pop = Gtk.Popover(pointing_to=r, child=skins.picker(board["skin"], lambda skin: self.boards.dress(board, skin)))
+        pop.set_parent(self)
+        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        pop.popup()
 
     def _face(self, item):
         """What a card shows, by what it is."""
@@ -349,6 +361,9 @@ class BoardsPage(plate.Page):
         self.head.append(plate.door("go-previous-symbolic", "All boards", self.go))
         self.name = plate.label("", "plate-heading", hexpand=True)
         self.head.append(self.name)
+        self.skin = plate.door("applications-graphics-symbolic", "Folder's colour and pattern",
+                               lambda: self.board and self._dress(self.board, self.skin, self.skin.get_width() / 2, self.skin.get_height()))
+        self.head.append(self.skin)
         self.head.append(plate.door("document-edit-symbolic", "Rename", lambda: self.board and self._rename()))
         self.head.append(plate.door("user-trash-symbolic", "Delete this board", lambda: self.board and self._delete()))
         if self.board is not None:

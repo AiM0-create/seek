@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 os.environ.setdefault("SEEK_PROFILE", tempfile.mkdtemp())
-from seek import dots, ease  # noqa: E402
+from seek import dots, ease, skins  # noqa: E402
 
 
 def through(m, rgb):
@@ -40,6 +40,20 @@ class Dots(unittest.TestCase):
         got = [dots.step(d) for d in range(0, 80, 8)]
         self.assertEqual((got[0], got[-1]), (dots.STEPS, 0))
         self.assertEqual(got, sorted(got, reverse=True))
+
+
+class Skins(unittest.TestCase):
+    def test_what_is_stored_is_checked(self):
+        self.assertEqual(skins.checked(["blue", "dots"]), ("blue", "dots"))
+        for bad in (None, "blue", ["blue"], [["blue"], 3], ["nope", "dots; x"]):
+            self.assertEqual(skins.checked(bad)[0], "")
+
+    def test_white_words_can_be_read(self):
+        def light(c):
+            return sum(w * (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4)
+                       for w, x in zip((0.2126, 0.7152, 0.0722), (c.red, c.green, c.blue)))
+        for colour in filter(None, skins.COLOURS):
+            self.assertGreaterEqual(1.05 / (light(skins.rgba(colour)) + 0.05), 4.5, colour)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
-from . import motion  # noqa: E402
+from . import motion, skins  # noqa: E402
 
 COLUMN = 236   # the least a column is wide
 GAP = 16
@@ -127,16 +127,11 @@ def _outline(x, y, w, h, step, r, left):
     return b.to_path()
 
 
-def _faded(colour, alpha):
-    c = colour.copy()
-    c.alpha *= alpha
-    return c
-
 
 class Folder(Gtk.Widget):
-    """A board's folder, its name on the front. The first picture lines it;
-    two more are inside and come up a little as `open` goes from 0 to 1.
-    With Glass on, what is inside shows softly through the front."""
+    """A board's folder, its name on the front, in the skin chosen for it
+    (skins.py). Two pictures are inside, out of sight, and come up a little
+    as `open` goes from 0 to 1."""
 
     __gtype_name__ = "SeekFolder"
     frees_its_own = True  # scalebin.cut()
@@ -144,22 +139,22 @@ class Folder(Gtk.Widget):
     BODY, HEIGHT = 216, 172     # the folder
     FRONT, STEP, ROUND = 126, 21, 16
     WIDE, TALL = 112, 84        # a picture inside
-    SOFT = 14                   # how soft it is behind the glass
     ROOM = 16                   # round it, for the shadow and the turned pictures
 
     open = GObject.Property(type=float, default=0.0)
 
-    def __init__(self, shapes, words, glass=lambda: 0.0):
-        """glass() is how strong the glass is, 0 to 1, asked as it's drawn."""
+    def __init__(self, shapes, words, skin=("", "")):
         super().__init__()
-        self.glass, self.words = glass, words
-        self.lining, self.inside = (shapes[0] if shapes else None), shapes[1:3]
+        self.words, self.inside = words, shapes[:2]
+        self.colour, self.pattern = skins.rgba(skin[0]), skin[1]
+        if self.colour is not None:
+            words.add_css_class("on-colour")
         self.back, self.front = Gtk.Box(), Gtk.Box()  # never drawn: they carry the colours (plate.css)
         self.back.add_css_class("folder-back")
         self.front.add_css_class("folder-front")
         for s in self.inside:
             s.add_css_class("folder-picture")
-        for w in (self.back, self.front, *shapes[:3], words):
+        for w in (self.back, self.front, *self.inside, words):
             w.set_parent(self)
         self.connect("notify::open", lambda *_: self.queue_allocate())
         self.connect("destroy", Folder._release)
@@ -188,8 +183,6 @@ class Folder(Gtk.Widget):
         for w in (self.back, self.front):
             w.measure(Gtk.Orientation.HORIZONTAL, -1)
             w.allocate(0, 0, -1, None)
-        if self.lining is not None:
-            self.lining.allocate(round(wide), self.HEIGHT, -1, Gsk.Transform.new().translate(point(x, y)))
         top = y + self.HEIGHT - self.FRONT + self.STEP
         for i, s in enumerate(self.inside):
             side = -1 if i else 1
@@ -205,46 +198,29 @@ class Folder(Gtk.Widget):
     def do_snapshot(self, snapshot):
         x, y, wide = self._box()
         rect, point, rule = Graphene.Rect().init, Graphene.Point().init, Gsk.FillRule.WINDING
-        glass, ground, behind = self.glass(), self.front.get_color(), self.back.get_color()
+        ground, behind = self.front.get_color(), self.back.get_color()
+        if self.colour is not None:
+            ground, behind = self.colour, skins.darker(self.colour)
+        ink = Gdk.RGBA(0, 0, 0, 0.07) if ground.red > 0.8 else Gdk.RGBA(1, 1, 1, 0.13 if self.colour is not None else 0.07)
         all_of_it = rect(x, y, wide, self.HEIGHT)
         top = y + self.HEIGHT - self.FRONT
 
         body = Gsk.RoundedRect()
         body.init_from_rect(rect(x, y + self.STEP, wide, self.HEIGHT - self.STEP), self.ROUND)
-        shade = Gdk.RGBA(0, 0, 0, 0.16)
-        snapshot.append_outset_shadow(body, shade, 0, 5, -3, 13)
+        snapshot.append_outset_shadow(body, Gdk.RGBA(0, 0, 0, 0.16), 0, 5, -3, 13)
 
         snapshot.push_fill(_outline(x, y, wide, self.HEIGHT, self.STEP + 1, self.ROUND, False), rule)
         snapshot.append_color(behind, all_of_it)
-        if self.lining is not None:
-            self.snapshot_child(self.lining, snapshot)
         snapshot.pop()
-        self._contents(snapshot)
+        for s in reversed(self.inside):
+            self.snapshot_child(s, snapshot)
 
         front = _outline(x, top, wide, self.FRONT, self.STEP, self.ROUND, True)
         snapshot.push_fill(front, rule)
-        if glass:
-            # Drawn a little larger under the blur, so its edge isn't the picture's.
-            snapshot.append_color(_faded(ground, 1), all_of_it)
-            snapshot.push_blur(self.SOFT)
-            snapshot.save()
-            snapshot.translate(point(x + wide / 2, y + self.HEIGHT / 2))
-            snapshot.scale(1.35, 1.35)
-            snapshot.translate(point(-x - wide / 2, -y - self.HEIGHT / 2))
-            snapshot.append_color(behind, all_of_it)
-            if self.lining is not None:
-                self.snapshot_child(self.lining, snapshot)
-            snapshot.restore()
-            self._contents(snapshot)
-            snapshot.pop()
-        stops = []
-        for offset, tint in ((0, 0.6 - 0.55 * glass), (0.42, 0.86 - 0.3 * glass), (0.7, 0.95 - 0.12 * glass), (1, 0.97 - 0.1 * glass)):
-            stop = Gsk.ColorStop()
-            stop.offset, stop.color = offset, _faded(ground, tint if glass else 1)
-            stops.append(stop)
-        snapshot.append_linear_gradient(rect(x, top, wide, self.FRONT), point(x, top), point(x, top + self.FRONT), stops)
+        snapshot.append_color(ground, all_of_it)
+        skins.pattern(snapshot, self.pattern, x, top, wide, self.FRONT, ink)
         snapshot.pop()
-        edge = Gdk.RGBA(1, 1, 1, 0.8 if ground.red > 0.5 else 0.2)
+        edge = Gdk.RGBA(1, 1, 1, 0.8 if ground.red > 0.8 else 0.2)
         snapshot.append_stroke(front, Gsk.Stroke.new(1), edge)
         self.snapshot_child(self.words, snapshot)
 

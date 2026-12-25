@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import storage
+from . import skins, storage
 
 FILE = storage.DATA / "boards.json"
 PICTURES = storage.DATA / "boards"
@@ -57,7 +57,8 @@ def _checked(raw):
     for b in raw if isinstance(raw, list) else []:
         if not isinstance(b, dict) or not _text(b, "id"):
             continue
-        board = {"id": b["id"], "title": _text(b, "title") or "Board", "items": []}
+        board = {"id": b["id"], "title": _text(b, "title") or "Board", "items": [],
+                 "skin": list(skins.checked(b.get("skin")))}
         for i in b.get("items") if isinstance(b.get("items"), list) else []:
             if not isinstance(i, dict) or i.get("kind") not in KINDS or not _text(i, "id"):
                 continue
@@ -107,7 +108,7 @@ class Boards:
     # -- changing
 
     def new(self, title):
-        board = {"id": uuid.uuid4().hex, "title": title.strip()[:80] or "Board", "items": []}
+        board = {"id": uuid.uuid4().hex, "title": title.strip()[:80] or "Board", "items": [], "skin": ["", ""]}
         self.list.insert(0, board)
         self.last = board["id"]
         self.changed()
@@ -117,6 +118,11 @@ class Boards:
         if title.strip():
             board["title"] = title.strip()[:80]
             self.changed()
+
+    def dress(self, board, skin):
+        """Its folder's colour and pattern (skins.py)."""
+        board["skin"] = list(skins.checked(skin))
+        self.changed()
 
     def remove(self, board):
         self.list = [b for b in self.list if b is not board]

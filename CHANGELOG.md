@@ -6,6 +6,8 @@
 - **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
 - **Collapsed tabs come out sooner.** They no longer wait for the pointer to touch the very edge: at the top or bottom, being
   where the tabs will be is enough, so a dock at the bottom of the screen stays away.
+- **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
+  colours and five patterns. A folder no longer shows its first picture as its background.
 - **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),
   a smallest text size, underlined links, stronger contrast and less motion. All off at first.
 - **Seek is now under the GPL,** version 3 or later, instead of MIT: anyone who shares their own version keeps its code
@@ -15,7 +17,7 @@
   fast as before. Turning blocking off for a site turns these off too. Run `install.sh` again to build them.
 - **See what each tab uses.** Rest the pointer on a tab and its name gives way to its memory. Tab Memory, in the menu, lists
   every open page, the heaviest first, to put to sleep or close. Run `install.sh` again to build the part that weighs them.
-- **Glass, if you like it.** The frame round the page as frosted glass over your wallpaper, and see-through board folders.
+- **Glass, if you like it.** The frame round the page as frosted glass over your wallpaper.
   Settings, Appearance turns it on and sets how strong it is; it's off at first.
 - **Open pages are kept to a share of your memory.** Past a quarter of it, the tabs unused longest sleep early, until the
   rest fit. Settings, Tabs changes the share or turns it off.

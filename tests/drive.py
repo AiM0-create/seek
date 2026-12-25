@@ -4255,7 +4255,11 @@ def boards_phase(app):
     for f in folders:
         f.fan(True)
     yield ("wait", 900)
-    check("with Glass on, the folders are see-through", len(folders) == 2 and all(f.glass() for f in folders))
+    check("two folders, in Seek's grey", len(folders) == 2 and all(f.colour is None and not f.pattern for f in folders))
+    boards.dress(boards.list[0], ("blue", "dots"))
+    yield ("wait", 300)
+    worn = next(f for f in walk(bt.native) if isinstance(f, Folder))
+    check("a skin chosen, and worn", worn.colour is not None and worn.pattern == "dots" and worn.words.has_css_class("on-colour"))
     for theme in ("light", "dark"):
         app.settings["theme"] = theme
         app.apply_theme()
