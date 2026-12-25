@@ -28,6 +28,7 @@ WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob", "javascript", "
 NEVER_OUT = ("smb", "cifs", "nfs", "sftp", "ftp", "ftps", "dav", "davs", "afp", "ssh", "telnet", "vnc", "rdp", "file")
 
 SENDING_S = 60 * 60  # an upload not over by then never will be
+TRACK_S = 5
 SETTLED_S = 10  # since it was left: a title until then is still the page's coming
 STIRRED_S = 10 * 60  # a page that changed its title with nobody looking is at something
 
@@ -89,7 +90,8 @@ class Tab:
         self.picture = None  # a small one of its page (pictures.py)
         self.pair = None  # the split it's in (split.py)
         self.sounding = 0.0  # since when it has been playing
-        self.heard = 0.0  # when its page last played
+        self.heard = 0.0  # when its page last stopped playing something
+        self._began = 0.0  # since when it has been
         self.sending = {}  # what its page is asking for now -> since when, if it sends something
         self.stirred = 0.0  # when its page last changed its title with nobody looking
         self.session = None  # the page's sessionStorage while asleep
@@ -525,7 +527,12 @@ class Tab:
     def _on_sound(self, v, _):
         if v.is_playing_audio() and not self.hushed:
             self.halted = False  # playing again, whoever started it
-        self.heard = time.time()
+            self._began = self._began or time.time()
+        elif self._began:
+            # A page that blips as it loads has no place in a track to lose.
+            if time.time() - self._began >= TRACK_S:
+                self.heard = time.time()
+            self._began = 0.0
         self.window.update_row(self)
 
     def _on_favicon(self, v, _):
@@ -550,7 +557,7 @@ class Tab:
         if event == WebKit.LoadEvent.COMMITTED:
             self._asked = self._apps = None
             self.here = v.get_uri()
-            self.heard = self.stirred = 0.0
+            self.heard = self.stirred = self._began = 0.0
             if self.here:
                 self.url = self.here
                 self.window.tab_changed(self)

@@ -3552,6 +3552,23 @@ def asleep_phase(app):
     check("a paused track waits longer, unless memory is short", not by_clock and e in app._idle_tabs(600), f"by the clock {by_clock}")
     e.heard = 0.0
 
+    class Sound:
+        on = False
+
+        def is_playing_audio(self):
+            return self.on
+
+    sound, marks = Sound(), []
+    for lasted in (1, 30):
+        sound.on = True
+        e._on_sound(sound, None)
+        e._began -= lasted
+        sound.on = False
+        e._on_sound(sound, None)
+        marks.append(bool(e.heard))
+        e.heard = 0.0
+    check("a blip isn't a track", marks == [False, True], str(marks))
+
     # Only as many as it takes, the longest left first; never the last one left.
     tabs = [opened(f"f{i}") for i in range(4)]
     for t in tabs:

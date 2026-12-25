@@ -35,7 +35,7 @@ from .window import BrowserWindow  # noqa: E402
 HERE = Path(__file__).resolve().parent
 STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
-SLEEP_CHECK_S = 60
+SLEEP_CHECK_S = 30
 LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
 RECENT_WAIT_S = 2 * 60  # and when only the pages not used lately hold more than Settings keeps ready
 HEARD_WAIT_S = 2 * 60 * 60  # since a page last played: woken, it would start from the beginning

@@ -116,7 +116,7 @@ DEFAULT_SETTINGS = {
     "sleep_after_minutes": 10,
     # What pages may hold, in MB, before the ones not used in the last minutes
     # sleep early. 0: they wait their time.
-    "pages_recent_mb": 500,
+    "pages_recent_mb": 300,
     # The share of the computer's memory open pages may hold, in percent.
     # Past it, tabs go to sleep before their time. 0: no limit.
     "pages_memory_percent": 25,

@@ -14,7 +14,7 @@ from .settings_index import matches, text_of  # noqa: E402
 
 ROW = 30       # a section in the rail
 SLEEP = [0, 5, 10, 15, 30, 60, 120, 240]
-RECENT = [0, 300, 500, 1000, 2000, 4000]
+RECENT = [0, 200, 300, 500, 1000, 2000, 4000]
 SHARE = [0, 10, 15, 25, 50]
 REFRESH = [1, 2, 4, 7, 14]
 CLOSE = [0, 12, 24, 168, 720]

@@ -52,9 +52,13 @@ second copy of Chromium.
   buttons (buttons 8 and 9), or a two-finger swipe on a touchpad.
 - **Tabs that sleep.**
   - A tab you haven't looked at for 10 minutes gives its memory back.
-  - When you return, it comes back with its back/forward history and scroll
-    position.
-  - Tabs playing audio and pinned tabs stay awake.
+  - While open pages hold more than 300 MB, tabs you left over 2 minutes ago
+    sleep early. The page you were on before this one stays ready, and so does
+    any that is still doing something. Settings changes the amount.
+  - When you return, it comes back with its back/forward history, its scroll
+    position and what the site kept for the visit (sessionStorage).
+  - Tabs playing audio, sending something, in a call or with something typed in
+    them stay awake, and so do pinned tabs.
 - **Session restore.**
   - Your windows and tabs come back on the next launch.
   - Only the tab in front loads. The rest load when you click them.
@@ -132,6 +136,7 @@ typelibs).
   address with `{}` where the words go
 - `sidebar_side`
 - `sleep_after_minutes` (0 = never)
+- `pages_recent_mb` (0 = no early sleep)
 - `adblock_refresh_days`
 - `block_third_party_cookies`
 - `restore_session`
