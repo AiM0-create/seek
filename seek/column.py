@@ -212,7 +212,22 @@ class Column(Gtk.Box):
         self._rule.connect("resize", lambda *_: GLib.idle_add(lambda: self._fit() and False))
         root.add_overlay(self._rule)
 
-        # -- top: window buttons and pins; the empty area drags the window
+        self._build_top(body)
+        self._build_rows(body)
+        self._build_players(body)
+        self._build_spaces(body)
+        self._build_foot(body)
+        self._build_grip(root)
+        self._build_actions()
+        self.set_side(settings["sidebar_side"])
+        # Follow the system's button layout only while shown: a handler left on
+        # the global Gtk.Settings would keep a closed window's column alive.
+        self._layout_handler = None
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+
+    def _build_top(self, body):
+        """Top: window buttons and pins; the empty area drags the window."""
         self.handle = handle = Gtk.WindowHandle()
         self.top = top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         top.add_css_class("column-top")
@@ -239,7 +254,8 @@ class Column(Gtk.Box):
         handle.set_child(top)
         body.append(handle)
 
-        # -- middle: rows over a track that carries the highlight
+    def _build_rows(self, body):
+        """Middle: rows over a track that carries the highlight."""
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_vexpand(True)
@@ -280,12 +296,14 @@ class Column(Gtk.Box):
         self._rest.set_size_request(24, -1)
         body.append(self._rest)
 
-        # -- what plays out of sight
+    def _build_players(self, body):
+        """What plays out of sight."""
         self.players = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
         self.players.add_css_class("players")
         body.append(self.players)
 
-        # -- the spaces, once there are two
+    def _build_spaces(self, body):
+        """The spaces, once there are two."""
         self.dots = Gtk.Box(spacing=2, visible=False)
         self.dots.add_css_class("spaces")
         wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL |
@@ -302,7 +320,8 @@ class Column(Gtk.Box):
         self.add_controller(swipe)
         self._swiped = None
 
-        # -- foot: the site, then the menu
+    def _build_foot(self, body):
+        """Foot: the site, then the menu."""
         self.foot = foot = Gtk.Box(spacing=2)
         foot.add_css_class("column-foot")
         self.site_button = Gtk.Button()
@@ -331,7 +350,8 @@ class Column(Gtk.Box):
         self._site_spacer = spacer
         body.append(foot)
 
-        # -- the width handle on the inner edge
+    def _build_grip(self, root):
+        """The width handle on the inner edge."""
         self._grip = Gtk.Box()
         self._grip.add_css_class("grip")
         self._grip.set_size_request(GRIP, -1)
@@ -343,19 +363,13 @@ class Column(Gtk.Box):
         self._grip.add_controller(drag)
         root.add_overlay(self._grip)
 
-        # -- the tab context menu's actions
+    def _build_actions(self):
+        """The tab context menu's actions."""
         group = Gio.SimpleActionGroup()
         act = Gio.SimpleAction.new("act", GLib.VariantType.new("s"))
         act.connect("activate", self._on_menu_action)
         group.add_action(act)
         self.insert_action_group("column", group)
-
-        self.set_side(settings["sidebar_side"])
-        # Follow the system's button layout only while shown: a handler left on
-        # the global Gtk.Settings would keep a closed window's column alive.
-        self._layout_handler = None
-        self.connect("map", self._on_map)
-        self.connect("unmap", self._on_unmap)
 
     def _on_map(self, _w):
         if self._layout_handler is None:

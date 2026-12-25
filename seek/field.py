@@ -161,7 +161,7 @@ class Field(Gtk.Box):
         # Clicking elsewhere in the window puts it away; switching to another
         # app and back leaves it where it was.
         def check():
-            if self.window.is_active() and not self._has_focus():
+            if self.window is not None and self.window.is_active() and not self._has_focus():
                 self.close()
             return False
 

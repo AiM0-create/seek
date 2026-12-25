@@ -174,6 +174,7 @@ this, so they never touch your real browser.
 |---|---|
 | `seek/app.py` | The application: windows, the session, the floating video, downloads, clearing what sites keep |
 | `seek/window.py` | A browser window: the tab column, the page on a rounded card; no title bar |
+| `seek/window_rows.py`, `seek/window_page.py` | The window's parts: spaces, groups and side by side; what is done with the page in front |
 | `seek/keys.py`, `seek/shortcuts.py` | What each key does, and the list of them (Ctrl+?) |
 | `seek/findbar.py` | Finding in the page |
 | `seek/permissions.py` | When a site asks for your place, camera, microphone or notifications |

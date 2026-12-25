@@ -1,7 +1,6 @@
 """seek://settings: a rail of sections with one pill that glides between
 them, a field that finds a setting by any word, and rows made from SECTIONS."""
 
-from pathlib import Path
 
 import gi
 
