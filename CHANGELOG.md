@@ -14,7 +14,8 @@
 - **Many tabs cost about what a few do.** Only the page in front and the last ones you used stay ready; while pages hold
   more than 300 MB, the others sleep after 2 minutes. Settings, Tabs changes the amount or turns it off.
 - **Sleeping loses less.** A page wakes with its sessionStorage, where some sites keep a sign-in or half a form. An upload,
-  a page still being written to and a track paused in the last two hours keep their tab awake.
+  a page still being written to and a track paused in the last two hours keep their tab awake. Scrolled panels in a page
+  keep their place, and a page waiting for its pop-up, a sign-in say, doesn't sleep before the answer comes.
 - **Tabs sleep after 10 minutes,** not 30, and a page gives memory back sooner. If you chose a time yourself, it stays.
 - **YouTube without its ads, and without the wait.** The player now asks for a video that comes with no ads, so it no longer
   holds the video back for as long as the ad would have been. Shorts and playlists too.

@@ -74,6 +74,7 @@ class Tab:
         self.home = home or (url if pinned else None)
         self.state = state  # serialized back/forward history while asleep
         self.scroll = None
+        self.panels = None  # and that of the panels in it, with the page's address
         self.view = None
         self.native = None  # one of Seek's own pages, in place of a view
         self.here = None  # the address of the page that is there; url may be one on its way
@@ -112,6 +113,7 @@ class Tab:
         self.made = None  # passwords.Made, until the page goes
         self.moved_on = False  # a new page came since
         self.kin = None  # the tabs whose pages share this tab's web process (opener and popups)
+        self._tied = None  # the tab (weak) that opened this one, while its page can still reach it
         self.dialogs = []  # permission dialogs asked by its page, open now
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.page.add_css_class("page")
@@ -366,9 +368,25 @@ class Tab:
         front = self.window.active
         if self.kin is not None and front in self.kin:
             return "opened the page on screen"
+        if self.kin is not None and any(t.view is not None and (t.tied_to(self) or self.tied_to(t)) for t in self.kin):
+            return "tied to a pop-up"
         if any(since and time.monotonic() - since < SENDING_S for since in self.sending.values()):
             return "sending something"
         return None
+
+    def tied_to(self, tab):
+        """Whether this tab's page can still reach `tab`'s, which opened it. A
+        sign-in's pop-up hands its answer over that way; were either put to
+        sleep, there'd be nobody to hand it to. A plain link that opens a new
+        tab has no such tie."""
+        return self._tied is not None and self._tied() is tab
+
+    def _ask_tied(self):
+        def said(answer):
+            if answer is not None and not answer.to_boolean():
+                self._tied = None
+
+        self.run("!!window.opener", said)
 
     def busy(self):
         """Why this tab isn't put to sleep early, only to spare memory, though
@@ -397,9 +415,9 @@ class Tab:
         view = self.view
 
         def got_scroll(v, res):
-            typed, session = False, None
+            typed, session, panels = False, None, None
             try:
-                x, y, typed, session = json.loads(v.call_async_javascript_function_finish(res).to_string())
+                x, y, typed, session, panels = json.loads(v.call_async_javascript_function_finish(res).to_string())
                 self.scroll = [int(x), int(y)]
             except Exception:  # noqa: BLE001
                 self.scroll = None
@@ -408,7 +426,7 @@ class Tab:
                 self.scroll = None
                 self.state = None
             else:
-                self.session = session
+                self.session, self.panels = session, panels
                 self._drop_view(view)
             done()
 
@@ -417,7 +435,7 @@ class Tab:
         except (GLib.Error, AttributeError):
             self.state = None
         busy = "await __seek.busy() || " if early else ""  # asked last, typed() is what was typed meanwhile too
-        ask = f"const busy = {busy}false; return JSON.stringify([...__seek.scroll(), busy || __seek.typed(), __seek.session()])"
+        ask = f"const busy = {busy}false; return JSON.stringify([...__seek.scroll(), busy || __seek.typed(), __seek.session(), __seek.panels()])"
         covers.save(self, lambda: view.call_async_javascript_function(ask, -1, None, WORLD, None, None, got_scroll))
 
     def _on_resource(self, v, resource, request):
@@ -477,7 +495,7 @@ class Tab:
         page and drops its handlers; otherwise the process is ended. Nothing
         here ever closes the tab (no try_close())."""
         self.window.app.content.let_go(view)
-        group, self.kin = self.kin, None
+        group, self.kin, self._tied = self.kin, None, None
         others = []
         if group is not None:
             group.discard(self)
@@ -611,6 +629,12 @@ class Tab:
                 x, y = self.scroll
                 self.scroll = None
                 self.run(f"__seek.scrollTo({x},{y})")
+            if self.panels:
+                href, panels = self.panels
+                self.panels = None
+                self.run(f"__seek.scrollPanels({json.dumps(href)}, {json.dumps(panels)})")
+            if self._tied is not None:
+                self._ask_tied()
             self.window.app.save_soon()
 
     def _on_its_way(self, uri):
@@ -860,6 +884,7 @@ class Tab:
         group = self.kin if self.kin is not None else set()
         group.update((self, tab))
         self.kin = tab.kin = group
+        tab._tied = weakref.ref(self)  # until its page says otherwise
         w.select(tab)
         if put_away is not None:
             # Not inside the opener's own "create": just after it.

@@ -2146,6 +2146,9 @@ def site_card(app):
     card.hidden_toggle.emit("clicked")
     names = [r.get_first_child().get_label() for r in card.hidden_rows]
     listed = card.hidden_list.get_visible()
+    for r in card.hidden_rows:  # the real mouse may rest on one, and show that instead
+        r.set_can_target(False)
+    yield ("wait", 100)
     hover = controller(card.hidden_rows[0], Gtk.EventControllerMotion)
     hover.emit("enter", 10.0, 10.0)
     yield ("wait", 500)
@@ -3822,6 +3825,51 @@ def asleep_phase(app):
                     "s.innerHTML = '<textarea></textarea>'; s.firstChild.focus(); document.execCommand('insertText', false, 'draft'); 1")
     yield ("until", slept(d, early=False), 10)
     check("a draft in a shadow tree keeps its tab awake", d.view is not None)
+
+    # Its panels are where they were, the one filled late too.
+    p = w.open_tab(f"{BASE}/panels.html")
+    yield ("until", lambda: p.title == "Panels ready" and not p.loading, 10)
+    yield ("js", p, "const at = (q, y) => { document.querySelector(q).scrollTop = y; }; sessionStorage.more = 1;"
+                    "at('#list', 500); at('section .p:nth-of-type(2)', 700); at('#chat', 99999); at('#still', 300); 1")
+    yield ("until", slept(p, early=False), 10)
+    gone = p.view is None
+    w.select(p)
+    yield ("until", lambda: p.title == "Panels ready" and not p.loading, 10)
+    yield ("wait", 700)
+    now = yield ("js", p, "JSON.stringify([...document.querySelectorAll('.p')].map((e) => Math.round(e.scrollTop)))")
+    check("a page's own panels keep their place", gone and json.loads(json.loads(now) if now.startswith('"') else now) == [500, 0, 700, 3800, 0], str(now))
+
+    # A pop-up its page can still talk to; a plain link's new tab has no such tie.
+    t = w.open_tab(f"{BASE}/tied.html", select=True)
+    yield ("until", loaded(t, "tied"), 10)
+    app.web_settings.set_javascript_can_open_windows_automatically(True)
+    before = list(w.tabs)
+    yield ("js", t, "window.up = window.open('page2.html?up'); 1")
+    app.web_settings.set_javascript_can_open_windows_automatically(False)
+    yield ("until", lambda: len(w.tabs) > len(before), 5)
+    up = next(x for x in w.tabs if x not in before)
+    yield ("until", loaded(up, "up"), 10)
+    w.select(front)
+    yield ("wait", 500)
+    why = [t.keeps_awake(), up.keeps_awake()]
+    yield ("until", slept(t, early=False), 10)
+    yield ("js", up, "opener.postMessage('the answer', '*'); 1")
+    yield ("until", lambda: t.title == "got the answer", 5)
+    check("a page and the pop-up that answers it stay awake", why == ["tied to a pop-up"] * 2 and t.title == "got the answer", f"{why} {t.title!r}")
+    w.close_tab(up, really=True, remember=False)
+    yield ("wait", 300)
+    check("until the pop-up is closed", t.keeps_awake() is None, str(t.keeps_awake()))
+    before = list(w.tabs)
+    w.select(t)
+    yield ("js", t, "document.getElementById('link').click(); 1")
+    yield ("until", lambda: len(w.tabs) > len(before), 5)
+    plain = next(x for x in w.tabs if x not in before)
+    yield ("until", loaded(plain, "page2"), 10)
+    w.select(front)
+    yield ("wait", 500)
+    why = [t.keeps_awake(), plain.keeps_awake()]
+    yield ("until", slept(t, early=False), 10)
+    check("a plain link's new tab lets it sleep", why == [None, None] and t.view is None and plain.view is not None, str(why))
 
     # An upload under way.
     dead = socket.create_server(("127.0.0.1", 0))

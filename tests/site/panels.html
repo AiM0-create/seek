@@ -1,0 +1,10 @@
+<!doctype html><title>Panels</title>
+<style>.p { height: 200px; width: 300px; overflow: auto; } .p div { height: 3000px; } #still { overflow: hidden; }</style>
+<div class="p" id="list"><div>list</div></div>
+<section><div class="p"><div>one</div></div><div class="p"><div>two</div></div></section>
+<div class="p" id="chat"></div>
+<div class="p" id="still"><div>moved by the page</div></div>
+<script>
+// A chat whose words come late.
+setTimeout(() => { document.getElementById("chat").innerHTML = "<div style='height:" + (sessionStorage.more ? 4000 : 3000) + "px'>words</div>"; document.title = "Panels ready"; }, 700);
+</script>

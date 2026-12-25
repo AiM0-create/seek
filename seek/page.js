@@ -199,6 +199,63 @@
     } catch (e) { return null; }
   };
 
+  // ---- Scrolled panels -----------------------------------------------------------
+  // Where the page's own panels (a chat, a list beside an article) are scrolled
+  // to: WebKit keeps the page's place with its history, but not theirs. Looked
+  // for only as the page goes to sleep, so a page in use pays nothing.
+
+  const MOST_PANELS = 30, SETTLE_MS = 8000;
+  const pathTo = (el) => {
+    const steps = [];
+    for (; el && el !== document.documentElement; el = el.parentElement) {
+      // An id with a number in it may be another one next time.
+      if (el.id && !/\d/.test(el.id) && document.querySelectorAll("#" + CSS.escape(el.id)).length === 1) {
+        steps.unshift("#" + CSS.escape(el.id));
+        break;
+      }
+      const alike = el.parentElement ? [...el.parentElement.children].filter((c) => c.localName === el.localName) : [el];
+      steps.unshift(`${CSS.escape(el.localName)}:nth-of-type(${alike.indexOf(el) + 1})`);
+    }
+    return steps.join(" > ");
+  };
+  const panels = () => {
+    const found = [];
+    for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+      if (!el.scrollTop && !el.scrollLeft || el.localName === "textarea") continue;
+      const { overflowX, overflowY } = getComputedStyle(el);
+      if (!/auto|scroll/.test(overflowX + overflowY)) continue;  // moved by the page itself, a carousel
+      const end = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      found.push([pathTo(el), el.scrollLeft, el.scrollTop, end]);
+      if (found.length === MOST_PANELS) break;
+    }
+    return found.length ? [location.href, found] : null;
+  };
+  // What a panel holds may come late: tried again for a while, until it's there
+  // or you do something yourself.
+  const scrollPanels = (href, all) => {
+    if (location.href !== href) return;
+    let left = all, timer = 0;
+    const until = Date.now() + SETTLE_MS, yours = ["wheel", "pointerdown", "keydown", "touchstart"];
+    const stop = () => {
+      clearInterval(timer);
+      yours.forEach((t) => removeEventListener(t, stop, true));
+    };
+    const go = () => {
+      left = left.filter(([path, x, y, end]) => {
+        const el = document.querySelector(path);
+        if (!el) return true;
+        const most = el.scrollHeight - el.clientHeight;
+        if (y > most + 2) return true;  // not all there yet
+        el.scrollTo({ left: x, top: end ? most : y, behavior: "instant" });
+        return false;
+      });
+      if (!left.length || Date.now() > until) stop();
+    };
+    yours.forEach((t) => addEventListener(t, stop, true));
+    timer = setInterval(go, 250);
+    go();
+  };
+
   // ---- Pausing from the column's player ------------------------------------------
 
   let halted = [];
@@ -225,5 +282,7 @@
     hasVideo: () => !!bestVideo(),
     scroll: () => [scrollX, scrollY],
     scrollTo: (x, y) => scrollTo(x, y),
+    panels: () => { try { return panels(); } catch (e) { return null; } },
+    scrollPanels,
   };
 })();
