@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="A 44-second look at Seek: tabs, the field, ad blocking, memory, boards and dark mode"></a><br>
-  <a href="docs/pictures/seek.mp4">Watch it with sound</a> (44 seconds)
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4"><img src="docs/pictures/seek-video.webp" width="860" alt="A 44-second look at Seek: tabs, the field, ad blocking, memory, boards and dark mode"></a><br>
+  <a href="https://github.com/AiM0-create/seek/raw/main/docs/pictures/seek.mp4">Download it with sound</a> (44 seconds, 5.8 MB)
 </p>
 
 Seek blocks ads with the filter lists Brave uses, and puts tabs you aren't
