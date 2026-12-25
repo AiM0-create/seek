@@ -6,6 +6,8 @@
 - **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
 - **Collapsed tabs come out sooner.** They no longer wait for the pointer to touch the very edge: at the top or bottom, being
   where the tabs will be is enough, so a dock at the bottom of the screen stays away.
+- **Hidden tabs come out on the way.** At the top or the bottom, a quick move towards them is enough, even one that ends up on
+  the desktop's own bar.
 - **Skins for board folders.** Right-click a folder on the boards page, or press the brush on its board, for one of nine
   colours and five patterns. A folder no longer shows its first picture as its background.
 - **Accessibility,** a section of its own in Settings: colours moved apart for colour blindness (in Seek and in pages),

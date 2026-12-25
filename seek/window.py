@@ -37,7 +37,10 @@ from .web import bare  # noqa: E402
 GAP = 8           # around the card
 HOT_EDGE = 4      # the strip that brings a folded column out at once
 NEAR_EDGE = 14    # a little further in from a side, and it comes once the pointer stays;
-NEAR_MS = 110     # at the top or bottom, anywhere the tabs will be: short of a dock on that edge
+NEAR_MS = 40     # at the top or bottom, anywhere the tabs will be: short of a dock on that edge
+TOWARDS = 110     # heading for the tabs' edge this near it, and this fast (px/ms), brings them out before it's reached
+FAST = 0.5
+PAST_MS = 1200    # they wait this long for a pointer that overshot, onto the desktop's own bar
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
@@ -92,6 +95,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.folded = False
         self._came_from_afar = False  # the pointer has been away from the tabs' edge since they were collapsed
         self.column_shown = False  # a folded column, slid out over the page
+        self._was = None  # the pointer's last (distance from the tabs' edge, time, speed towards it)
         self._grace, self._picture_timer, self._toast_timer, self._link_timer, self._near = \
             self._timers = [Timer() for _ in range(5)]
         self._fold_before_page_fullscreen = None
@@ -152,7 +156,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         edge = Gtk.EventControllerMotion()
         edge.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         edge.connect("motion", self._on_root_motion)
-        edge.connect("leave", lambda *_: (self._near.stop(), self._start_grace()))
+        edge.connect("leave", lambda *_: self._pointer_left())
         self.root.add_controller(edge)
         self._edge = edge
         over = Gtk.EventControllerMotion()
@@ -373,10 +377,16 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         # How far the pointer is from the edge the column is at.
         side = self.column.side
         far = {"left": x, "right": self.root.get_width() - x, "top": y, "bottom": self.root.get_height() - y}[side]
+        now = time.monotonic()
+        speed = 0.0
+        if self._was is not None and 0 < now - self._was[1] < 0.1:
+            speed = (self._was[0] - far) / ((now - self._was[1]) * 1000)
+        self._was = (far, now, speed)
         if not self.column_shown:
             if self.is_fullscreen():
                 return
-            if far <= HOT_EDGE:
+            hurrying = self._came_from_afar and speed >= FAST and far <= (TOWARDS if self.column.across else NEAR_EDGE)
+            if far <= HOT_EDGE or hurrying:
                 self._come_out()
             elif far > (self.column.extent if self.column.across else NEAR_EDGE):
                 self._near.stop()
@@ -386,6 +396,19 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             return
         if far < self.column.extent:
             self._grace.stop()
+        else:
+            self._start_grace()
+
+    def _pointer_left(self):
+        """Off the window. Over the tabs' edge, on its way to them: a quick
+        hand ends up on the desktop's bar, and the tabs are what it was for."""
+        self._near.stop()
+        was, self._was = self._was, None
+        over = was is not None and time.monotonic() - was[1] < 0.1 and was[2] >= FAST and was[0] <= TOWARDS + was[2] * 16
+        if over and self.folded and self.column.across and self.is_maximized() and not self.is_fullscreen():
+            if not self.column_shown:
+                self._come_out()
+            self._grace.start(PAST_MS, self._grace_over)
         else:
             self._start_grace()
 
