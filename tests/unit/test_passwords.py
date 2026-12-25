@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes  # 
 from gi.repository import GLib  # noqa: E402
 
 from seek import importer as I  # noqa: E402
-from seek.passwords import Kept, Store, from_csv, matching, place  # noqa: E402
+from seek.passwords import Kept, Store, from_csv, matching, place, strong  # noqa: E402
 
 
 def wait(ask):
@@ -138,6 +138,15 @@ class Brave(unittest.TestCase):
 
     def test_nothing_there(self):
         self.assertEqual((I.count_passwords(self.p), I.read_passwords(self.p)), (0, ([], 0)))
+
+
+class StrongTests(unittest.TestCase):
+    def test_what_sites_ask_for(self):
+        some = {strong() for _ in range(300)}
+        self.assertEqual(len(some), 300)
+        for p in some:
+            self.assertRegex(p, r"^[A-Za-z2-9]{6}(-[A-Za-z2-9]{6}){2}$")
+            self.assertTrue(any(c.isupper() for c in p) and any(c.islower() for c in p) and any(c.isdigit() for c in p))
 
 
 if __name__ == "__main__":

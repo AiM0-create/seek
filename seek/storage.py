@@ -117,6 +117,8 @@ DEFAULT_SETTINGS = {
     # What pages may hold, in MB, before the ones not used in the last minutes
     # sleep early. 0: they wait their time.
     "pages_recent_mb": 300,
+    # Hosts whose tabs never sleep nor close by themselves (the site card).
+    "awake_sites": [],
     # The share of the computer's memory open pages may hold, in percent.
     # Past it, tabs go to sleep before their time. 0: no limit.
     "pages_memory_percent": 25,
@@ -143,6 +145,7 @@ DEFAULT_SETTINGS = {
     # Passwords are in the desktop's keyring; the hosts never asked about.
     "fill_passwords": True,
     "save_passwords": True,
+    "suggest_passwords": True,
     "passwords_never": [],
     # The version whose news was shown.
     "seen_version": "",

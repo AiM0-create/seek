@@ -547,6 +547,7 @@ class BrowserWindow(Adw.ApplicationWindow):
         elif tab is not self.cover.of:
             self.cover.lift()
         for t in tab.both:
+            t.ahead = 0.0
             self.app.load_queue.shown(id(t))
             if t.asleep and (t.state or t.url):
                 self.app.shield.when_ready(lambda t=t: t.alive and t.wake())

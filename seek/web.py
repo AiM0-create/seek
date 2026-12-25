@@ -201,6 +201,7 @@ class Profile:
         self.jar = None if private else jar.Jar(app.settings, self._data)  # its session cookies
         self._session = None
         self.permissions = SitePermissions()
+        self.awake = set()  # hosts kept awake from a private window: written nowhere
         self.http_only = set()  # hosts found to have no https, until Seek quits
         # A private window's zooms go with it; the others' are kept in zoom.json.
         self.zoom = storage.ZoomStore(None if private else self._data / storage.ZOOM_FILE.name)

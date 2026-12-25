@@ -4,6 +4,7 @@ finishes gives its turn up after LIMIT_S. While there is no room for more
 (Sleeper.room) nobody's turn comes, but one you go to still loads now."""
 
 import os
+import time
 from collections import OrderedDict
 
 LIMIT_S = 20
@@ -16,23 +17,24 @@ def turns():
 
 
 class LoadQueue:
-    def __init__(self, at=6, later=None, room=lambda: True):
+    def __init__(self, at=6, later=None, room=lambda asked: 0):
         """later(seconds, fn) runs fn once after a while (GLib's timer);
-        room() says whether another page may load out of sight."""
+        room(when each waiting page was asked for) says which may load out of
+        sight, or None."""
         self._room = room
         self._looking = False
         self.at = at
         self._later = later
         self._turn = {}  # key -> a mark, new for each turn
         self.running = set()
-        self._waiting = OrderedDict()  # key -> start
+        self._waiting = OrderedDict()  # key -> (start, when it was asked for)
 
     def ask(self, key, start, visible=False):
         self._waiting.pop(key, None)
         if visible:
             self._run(key, start)
         else:
-            self._waiting[key] = start
+            self._waiting[key] = start, time.monotonic()
             self._go_on()
 
     def done(self, key):
@@ -43,22 +45,22 @@ class LoadQueue:
 
     def _go_on(self):
         while self._waiting and len(self.running) < self.at:
-            if not self._room():
+            at = self._room([asked for _start, asked in self._waiting.values()])
+            if at is None:
                 if self._later is not None and not self._looking:
                     self._looking = True
                     self._later(ROOM_S, self._look)
                 return
-            k, start = self._waiting.popitem(last=False)
-            self._run(k, start)
+            key = list(self._waiting)[at]
+            self._run(key, self._waiting.pop(key)[0])
 
     def _look(self):
         self._looking = False
         self._go_on()
 
     def shown(self, key):
-        start = self._waiting.pop(key, None)
-        if start is not None:
-            self._run(key, start)
+        if key in self._waiting:
+            self._run(key, self._waiting.pop(key)[0])
 
     def _run(self, key, start):
         self.running.add(key)

@@ -54,8 +54,9 @@ class SignIn:
     def is_open(self):
         return self.pop is not None
 
-    def hang(self, tab, rect, accounts, name_only, locked):
-        """Show `accounts` under the box at `rect` (the page's own pixels)."""
+    def hang(self, tab, rect, accounts, name_only, locked, fresh=False):
+        """Show `accounts` under the box at `rect` (the page's own pixels);
+        with `fresh`, a new password for it too."""
         w = self.window
         if w is None or tab.view is None or not tab.view.get_mapped() or w.get_focus() is not tab.view:
             return
@@ -67,7 +68,7 @@ class SignIn:
             return
         spot = Gdk.Rectangle()
         spot.x, spot.y, spot.width, spot.height = int(at.x), int(at.y), max(1, int(width)), max(1, int(height))
-        same = (tab, tab.signin_url, accounts, name_only, locked)
+        same = (tab, tab.signin_url, accounts, name_only, locked, fresh)
         if self.pop is not None and same == self._same:
             self.pop.set_pointing_to(spot)  # it scrolled
             return
@@ -81,6 +82,9 @@ class SignIn:
         for kept in accounts[:MOST]:
             self._row(box, kept.user or "No username", kept.host,
                       lambda k=kept: passwords.fill(tab, url, k, name_only))
+        if fresh:
+            self._row(box, "Use a strong password", "Seek makes it and keeps it in your keyring",
+                      lambda: passwords.suggest(tab, url))
         if locked:
             self._row(box, "Unlock your passwords", "The keyring asks for its own password",
                       lambda: passwords.store.list(lambda _r: tab.run("window.__seekForms && window.__seekForms.look()"), unlock=True))

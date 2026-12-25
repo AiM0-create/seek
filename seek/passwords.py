@@ -25,9 +25,19 @@ SENT_S = 45      # a sign-in still counts as just sent
 NAMED_S = 300    # a name given on the step before the password's
 SETTLE_MS = 1500  # a page that hid its form may put it back: the server said no
 FILE_MOST = 16 << 20
+PLAIN = "abcdefghijkmnpqrstuvwxyz23456789"  # no l, o, 0 or 1
 
 Kept = namedtuple("Kept", "host user scheme when")
 _secret = None
+
+
+class Made:
+    """A password Seek made for the page in a tab, and who it was kept for."""
+
+    def __init__(self, host, scheme, password):
+        self.host, self.scheme, self.password = host, scheme, password
+        self.user = None
+        self.kept = set()  # the names it was saved under by itself
 
 
 def libsecret():
@@ -52,6 +62,18 @@ def place(url):
         return None
     host = host_of(url.strip()) if parts.scheme.lower() in ("http", "https") else ""
     return (host.lower(), parts.scheme.lower()) if host else None
+
+
+def strong():
+    """A new password: 18 letters and digits in threes of six, about 85 bits,
+    with none that look alike and one of each kind sites ask for."""
+    while True:
+        text = "".join(secrets.choice(PLAIN) for _ in range(18))
+        letters = [i for i, c in enumerate(text) if c.isalpha()]
+        if any(c.isdigit() for c in text) and len(letters) > 1:
+            at = secrets.choice(letters)
+            text = text[:at] + text[at].upper() + text[at + 1:]
+            return "-".join(text[i:i + 6] for i in range(0, 18, 6))
 
 
 def matching(rows, host, scheme, wide=True):
@@ -267,6 +289,10 @@ class Passwords:
         """A new page is in the tab: the form script goes in."""
         tab.window.signin.close(tab)
         tab.moved_on = True
+        if tab.made is not None:  # gone with no form seen going out
+            made, tab.made = tab.made, None
+            if made.user is None:
+                tab.window.signin.offer(made.host, "", made.scheme, made.password, False)
         # The page that is there, not the address being gone to.
         tab.signin_url = tab.view.get_uri() if tab.view is not None else None
         if not place(tab.signin_url) or not self.active:
@@ -298,6 +324,11 @@ class Passwords:
                 user = tab.named[1]
             tab.sent = (*where, user, msg["password"], time.monotonic())
             tab.moved_on = False
+            if tab.made is not None:
+                if msg["password"] == tab.made.password:
+                    self._keep_made(tab, tab.made, user)
+                else:
+                    tab.made = None  # written over by hand
         elif kind == "settled" and tab.sent:
             sent = tab.sent
             GLib.timeout_add(SETTLE_MS, lambda: tab.sent is sent and self.settle(tab) and False)
@@ -328,6 +359,36 @@ class Passwords:
             self._took(tab, *sent[:4])
 
         tab.run("!!(window.__seekForms && window.__seekForms.hasPassword())", asked)
+
+    def _keep_made(self, tab, made, user):
+        """A password Seek made is kept as it goes out, before the site has
+        answered: nobody else knows it. Where the account has one already,
+        that is asked: it is still the right one if the site says no. Any
+        button may look like the form's: sent again under another name, it
+        is kept under that one instead."""
+        if made.user == user:
+            return
+        before, made.user = made.user, user
+        signin = tab.window.signin
+
+        def known(rows):
+            old = any((r.host, r.user) == (made.host, user) for r in rows)
+            if old or self.store.locked:
+                signin.offer(made.host, user, made.scheme, made.password, old)
+            else:
+                self.store.save(made.host, user, made.scheme, made.password, saved)
+
+        def saved(ok):
+            if not ok:
+                signin.offer(made.host, user, made.scheme, made.password, False)
+                return
+            tab.window.toast("Password saved in your keyring")
+            row = next((r for r in self.store.rows or () if (r.host, r.user) == (made.host, before)), None)
+            if row is not None and before in made.kept:
+                self.store.forget(row)
+            made.kept.add(user)
+
+        self.store.known(known)
 
     def _took(self, tab, host, scheme, user, password):
         s = self.app.settings
@@ -362,16 +423,21 @@ class Passwords:
         if not (isinstance(rect, list) and len(rect) == 4 and all(type(n) in (int, float) for n in rect)):
             signin.close(tab, soon=True)
             return
-        if not self.app.settings["fill_passwords"]:
+        s = self.app.settings
+        fresh = (msg.get("fresh") is True and s["suggest_passwords"] and s["save_passwords"]
+                 and not tab.profile.private and where[0] not in s["passwords_never"])
+        fills = s["fill_passwords"] and msg.get("only") is not True
+        if not (fresh or fills):
             return
         tab.caret = caret = (rect, msg.get("name") is True)
 
         def known(rows):
             if tab.caret is not caret or tab.view is None or place(tab.signin_url) != where:
                 return
-            fit = matching(rows, *where, wide=msg.get("wide") is True)
-            if fit or self.store.locked:
-                signin.hang(tab, rect, fit, caret[1], self.store.locked)
+            fit = matching(rows, *where, wide=msg.get("wide") is True) if fills else []
+            locked = fills and self.store.locked
+            if fit or locked or fresh:
+                signin.hang(tab, rect, fit, caret[1], locked, fresh)
             else:
                 signin.close(tab)
 
@@ -393,14 +459,30 @@ class Passwords:
         else:
             self.store.secret(kept, put)
 
-    def _call(self, tab, call, values):
+    def suggest(self, tab, url):
+        """Put a new strong password into the page's boxes for one."""
+        where = place(url)
+        if tab.view is None or tab.signin_url != url or not where:
+            return
+        password = strong()
+
+        def put(worked):
+            if worked:
+                tab.made = Made(*where, password)
+
+        self._call(tab, "strong(url, password)", {"url": url, "password": password}, put,
+                   "This site doesn't take the password Seek made")
+
+    def _call(self, tab, call, values, then=None, refused="The sign-in's boxes aren't there any more"):
         def done(v, res):
             try:
                 worked = v.call_async_javascript_function_finish(res).to_boolean()
             except GLib.Error:
                 worked = False
             if not worked:
-                tab.window.toast("The sign-in's boxes aren't there any more")
+                tab.window.toast(refused)
+            if then:
+                then(worked)
 
         # Handed over as arguments, never written into the script.
         args = GLib.Variant("a{sv}", {k: GLib.Variant("s", v) for k, v in values.items()})

@@ -90,6 +90,7 @@ class Tab:
         self.picture = None  # a small one of its page (pictures.py)
         self.pair = None  # the split it's in (split.py)
         self.sounding = 0.0  # since when it has been playing
+        self.ahead = 0.0  # when its page began to load with nobody there yet; 0 once seen
         self.heard = 0.0  # when its page last stopped playing something
         self._began = 0.0  # since when it has been
         self.sending = {}  # what its page is asking for now -> since when, if it sends something
@@ -107,6 +108,7 @@ class Tab:
         self.token = None  # what its pages' form script signs its messages with (passwords.py)
         self.signin_url = None  # the page that script is in
         self.sent = self.named = self.caret = None  # a sign-in on its way, the name before it, the box in use
+        self.made = None  # passwords.Made, until the page goes
         self.moved_on = False  # a new page came since
         self.kin = None  # the tabs whose pages share this tab's web process (opener and popups)
         self.dialogs = []  # permission dialogs asked by its page, open now
@@ -242,6 +244,7 @@ class Tab:
     def _queue(self, start):
         def begin():
             self.last_active = time.time()  # it may have waited: left alone from now on
+            self.ahead = 0.0 if self.window.on_screen(self) else time.monotonic()
             start()
 
         self.window.app.load_queue.ask(id(self), begin, visible=self.window.on_screen(self))
@@ -320,6 +323,23 @@ class Tab:
         self.state = None
         view.load_uri(self.url)
 
+    @property
+    def kept_awake(self):
+        """Whether its site was told to stay awake, in its card."""
+        host = host_of(self.url)
+        return bool(host) and (host in self.profile.awake or host in self.window.app.settings["awake_sites"])
+
+    def keep_awake(self, on):
+        """Keep this tab's site awake, or let it sleep again."""
+        host = host_of(self.url)
+        if not host:
+            return
+        if self.profile.private:
+            (self.profile.awake.add if on else self.profile.awake.discard)(host)
+        else:
+            s = self.window.app.settings
+            s["awake_sites"] = sorted({*s["awake_sites"], host} if on else {*s["awake_sites"]} - {host})
+
     def keeps_awake(self):
         """Why this tab can't be put to sleep by itself, or None. Waking it
         couldn't give back what it is in the middle of."""
@@ -328,6 +348,8 @@ class Tab:
             return "on screen"
         if self.pinned:
             return "pinned"
+        if self.kept_awake:
+            return "kept awake"
         if self.floating:
             return "floating"
         if self.dialogs:

@@ -368,12 +368,36 @@
   }
   function nameBox(el) { return !!firstStep(el); }
   function newPassword(el) { return tokens(el).indexOf('new-password') >= 0 && !blanket(el); }
+  // The boxes a new password goes into, when the caret is in the first of
+  // them: one marked new-password, or two where the second says to repeat it.
+  // Only empty ones of an encrypted page, and never the one for the password
+  // in use now. `maker` checks a password against the site's own pattern.
+  var MADE = 20;  // passwords.strong's length
+  var again = /confirm|repeat|retype|re-?enter|re-?type|again|verif|bevestig|wiederhol|best[\u00e4a]tig|r[\u00e9e]p[\u00e9e]t|repet|ripeti|conferma|(password|pwd|pass)_?-?2$/;
+  function empty(b) {
+    return !b.value && !b.disabled && !b.readOnly && shown(b) && b.minLength <= MADE
+      && (b.maxLength < 0 || b.maxLength >= MADE) && !b.getAttribute('passwordrules');
+  }
+  function fresh(el) {
+    if (!window.isSecureContext || !el || el.type !== 'password' || tokens(el).indexOf('current-password') >= 0) return null;
+    var form = formOf(el);
+    var all = Array.prototype.filter.call((form || el.getRootNode()).querySelectorAll('input[type="password"]'), shown);
+    var boxes = all.slice(all.indexOf(el));
+    if (boxes[0] !== el || boxes.length > 2 || !boxes.every(empty)) return null;
+    if (form && /^http:/i.test(form.action || '') && !/^http:/.test(location.protocol)) return null;
+    var twice = boxes.length === 2 && again.test(words(boxes[1])) && !again.test(words(el));
+    if (boxes.length === 2 && !twice && !newPassword(boxes[1])) return null;
+    return newPassword(el) || twice ? boxes : null;
+  }
   // What a box the caret is in is offered: null for nothing.
   function judge(el) {
     if (!el || (el.tagName || '').toLowerCase() !== 'input') return null;
     var both = pair(el);
     if (both) {
-      if (el === both.pass) return newPassword(el) ? null : { name: false, wide: true };
+      if (el === both.pass) {
+        var made = !!fresh(el), only = newPassword(el);
+        return only && !made ? null : { name: false, wide: true, fresh: made, only: only };
+      }
       if (el !== both.user || newPassword(both.pass)) return null;
       var off = sayNothing(el) && blanket(both.pass);
       if (aside(el) || elsewhere(el, off)) return null;
@@ -490,10 +514,11 @@
       var r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) rect = [r.left, r.top, r.width, r.height];
     }
-    var now = rect ? [v.name, v.wide].concat(rect).join() : '';
+    var now = rect ? [v.name, v.wide, v.fresh].concat(rect).join() : '';
     if (now === said) return;
     said = now;
-    post({ kind: 'focus', rect: rect, name: !!(v && v.name), wide: !!(v && v.wide) });
+    post({ kind: 'focus', rect: rect, name: !!(v && v.name), wide: !!(v && v.wide),
+           fresh: !!(v && v.fresh), only: !!(v && v.only) });
   }
   var moving = false;
   function moved() {
@@ -522,6 +547,25 @@
       touch(both.pass);
       watchSwaps();
       put(both.pass, password);
+      filled = active();
+      caret();
+      return true;
+    },
+    // A password Seek made, into the box and the one that repeats it.
+    strong: function (url, password) {
+      if (new URL(url).origin !== location.origin) return false;
+      var boxes = fresh(active());
+      if (!boxes) return false;
+      for (var i = 0; i < boxes.length; i++) {
+        if (!boxes[i].pattern) continue;
+        var probe = document.createElement('input');  // asked before a box is touched
+        probe.pattern = boxes[i].pattern;
+        probe.value = password;
+        if (probe.validity.patternMismatch) return false;
+      }
+      watchSwaps();
+      boxes.forEach(function (b) { touch(b); put(b, password); });
+      touch(boxes[0]);
       filled = active();
       caret();
       return true;

@@ -50,7 +50,7 @@ class SeekApp(Adw.Application):
         self.set_resource_base_path(None)
         self.windows = []
         self.load_queue = LoadQueue(turns(), lambda s, fn: GLib.timeout_add_seconds(s, lambda: (fn(), False)[1]),
-                                    lambda: self.sleeper.room())
+                                    lambda asked: self.sleeper.room(asked))
         self.float_window = None
         self.floating_tab = None
         self.picking = None

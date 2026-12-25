@@ -265,6 +265,8 @@ SECTIONS = [
                 toggle("fill_passwords"), "autofill login username"),
             Row("Offer to save passwords", "Kept in the desktop's keyring. Never asked in a private window",
                 toggle("save_passwords"), "remember login keyring"),
+            Row("Suggest strong passwords", "On sign-up forms. A password Seek makes is kept as you send the form, so it needs "
+                "the offer to save, above", toggle("suggest_passwords"), "generate random new sign up"),
             Row("Your passwords", "Every account Seek keeps", button("Open", lambda page: page.window.open_page("passwords")),
                 "logins accounts manager"),
         ]),

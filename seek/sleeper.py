@@ -19,8 +19,8 @@ CHECK_S = 30
 LOW_MEMORY_WAIT_S = 5 * 60  # a tab's wait when the system runs short of memory, or the pages pass their limit
 RECENT_WAIT_S = 2 * 60  # and when only the pages not used lately hold more than Settings keeps ready
 HEARD_WAIT_S = 2 * 60 * 60  # since a page last played: woken, it would start from the beginning
-FEW = 4  # pages that load behind the one in front, however much is open
-ROOM = 2  # more only while the pages hold less than this many times what Settings keeps ready
+FEW = 4  # of the pages asked for at about the same time, those that load whatever they hold
+TOGETHER_S = 60  # what counts as the same time
 COMING_MB = 100  # what a page on its way will come to
 GONE_S = 3  # for a sleeping tab's process to end, before the rest are weighed
 ANSWER_S = 3  # a page that doesn't answer holds up the next for this long
@@ -54,15 +54,21 @@ class Sleeper:
                 if t.view is not None and t.last_active <= cutoff and t.heard <= silent and not t.keeps_awake()]
         return sorted(idle, key=lambda t: t.last_active)
 
-    def room(self):
-        """Whether one more page may load out of sight. Fifteen links opened at
-        once held 2.6 GB until they slept, most of them not looked at yet."""
+    def room(self, asked):
+        """Which of the pages waiting to load out of sight may now, given when
+        each was asked for, or None. Fifteen links opened at once held 3.2 GB
+        until they slept, most of them not looked at yet. Past the first few,
+        no more load than would be let stay (fit_recent): they would load
+        only to be put to sleep. The few still count once asleep."""
         limit = self.app.settings["pages_recent_mb"]
         if limit <= 0 or self.minutes <= 0:
-            return True
-        unseen = sum(1 for w in self.app.windows for t in w.all_tabs()
-                     if t.view is not None and not t.left and not w.on_screen(t))
-        return unseen < FEW or memory.pages_mb() + COMING_MB * (len(self.app.load_queue.running) + 1) <= limit * ROOM
+            return 0
+        begun = [t.ahead for w in self.app.windows for t in w.all_tabs() if t.ahead]
+        for i, when in enumerate(asked):
+            if sum(1 for b in begun if b >= when - TOGETHER_S) < FEW:
+                return i
+        coming = COMING_MB * (len(self.app.load_queue.running) + 1)
+        return 0 if memory.pages_mb() + coming <= limit else None
 
     # -- when -----------------------------------------------------------------------
 
@@ -169,7 +175,7 @@ class Sleeper:
             old = set()
             for t in w.tabs:
                 # A split closes whole or not at all.
-                if any(w.on_screen(x) or x.pinned or x.last_active > cutoff or (x.view is not None and x.keeps_awake())
+                if any(w.on_screen(x) or x.pinned or x.kept_awake or x.last_active > cutoff or (x.view is not None and x.keeps_awake())
                        for x in t.both):
                     continue
                 awake = [x for x in t.both if x.view is not None]

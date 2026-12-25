@@ -3593,6 +3593,27 @@ def asleep_phase(app):
     check("the recent pages stay, the others make room", some == [True, False, False, False] and most == [True, True, True, False]
           and front.view is not None, f"a little over {some}, far over {most}")
 
+    # A site told to stay awake stays, whatever memory says.
+    for i, t in enumerate(tabs):
+        t.wake()
+    yield ("until", lambda: all(t.view is not None and not t.loading for t in tabs), 20)
+    w.select(tabs[0])
+    yield ("wait", 300)
+    w.open_site_card(tabs[0])
+    switch = w.site_card.awake
+    was = switch.get_active()
+    switch.set_active(True)
+    w.site_card.close()
+    w.select(front)
+    host = app.settings["awake_sites"]
+    for t in tabs:
+        t.last_active, t.stirred = time.time() - 9000, 0.0
+    kept = [t.keeps_awake() for t in tabs]
+    check("the site card keeps a site awake", not was and host == ["127.0.0.1"] and kept == ["kept awake"] * 4
+          and not any(t in app.sleeper.idle(0) for t in tabs), f"{host} {kept}")
+    tabs[0].keep_awake(False)
+    check("and lets it sleep again", app.settings["awake_sites"] == [] and tabs[0].keeps_awake() is None, str(tabs[0].keeps_awake()))
+
     # Many opened at once: a few load, the rest wait for room, or for you.
     for t in tabs:
         w.close_tab(t, really=True)
@@ -3605,6 +3626,18 @@ def asleep_phase(app):
     yield ("until", loaded(many[7], "many7"), 10)
     chosen = [t.view is not None for t in many]
     w.select(front)
+    many[0].sleep()
+    yield ("until", lambda: many[0].view is None, 10)
+    app.load_queue._go_on()
+    yield ("wait", 800)
+    check("one gone to sleep unseen makes no room for the next", many[4].view is None and many[7].view is not None)
+    for t in many:
+        t.ahead -= 3600 if t.ahead else 0
+    late = w.open_tab(f"{page}?late", select=False)
+    yield ("wait", 800)
+    check("a link opened later doesn't wait for them", late.view is not None)
+    w.close_tab(late, really=True)
+    many[0].wake()
     app.settings["pages_recent_mb"] = 5000
     yield ("until", lambda: all(t.view is not None for t in many), 20)
     check("many opened at once load a few at a time", first == [True] * 4 + [False] * 4 and chosen == [True] * 4 + [False] * 3 + [True]
@@ -3744,10 +3777,47 @@ def passwords_phase(app):
     yield ("until", loaded(t, "signup"), 15)
     t.view.grab_focus()
     yield ("wait", 300)
-    for box, name in (("p", "a new account's password"), ("q", "a search box")):
-        yield ("until", ask(t, f"document.getElementById('{box}').focus()"), 5)
-        yield ("wait", 500)
-        check(f"nothing hangs from {name}", not signin.is_open())
+    yield ("until", ask(t, "document.getElementById('q').focus()"), 5)
+    yield ("wait", 500)
+    check("nothing hangs from a search box", not signin.is_open())
+
+    # A new account: a password made here, kept as it goes out.
+    yield ("until", ask(t, "document.getElementById('p').focus()"), 5)
+    yield ("until", signin.is_open, 5)
+    check("a new account is offered a password, and no old one", signin.is_open() and len(signin.rows) == 1
+          and "Use a strong password" in texts(signin.pop), str(texts(signin.pop) if signin.pop else None))
+    yield ("wait", 700)
+    shot(signin.pop, "41b-strong")
+    signin.rows[0][0].emit("clicked")
+    yield ("wait", 500)
+    yield ("until", ask(t, "return [...document.querySelectorAll('input[type=password]')].map(b => b.value)"), 5)
+    made = got[0][0] if got and isinstance(got[0], list) else ""
+    check("it goes in both boxes", len(made) == 20 and got == [[made, made]], str([len(x) for x in got[0]] if got else got))
+    before = len(store.rows)
+    yield ("until", ask(t, "document.getElementById('eye').click()"), 5)
+    yield ("until", lambda: len(store.rows) == before + 1, 5)
+    yield ("until", ask(t, typed("u", "new@made.up") + "document.getElementById('go').click()"), 5)
+    yield ("until", lambda: any(r.user == "new@made.up" for r in store.rows), 5)
+    yield ("until", lambda: len(store.rows) == before + 1, 5)
+    new = [r for r in store.rows if r.user == "new@made.up"]
+    check("kept as it goes out, once, under its name", len(new) == 1 and len(store.rows) == before + 1, str(store.rows))
+    if new:
+        got.clear()
+        store.secret(new[0], got.append)
+        yield ("until", lambda: got, 5)
+        check("and it is the one the page has", got == [made])
+        store.forget(new[0])
+        yield ("until", lambda: len(store.rows) == before, 5)
+    yield ("wait", 2200)
+    signin.drop_offer()
+    app.settings["suggest_passwords"] = False
+    t.load(at("bank", "signup.html"))
+    yield ("until", loaded(t, "signup"), 15)
+    yield ("wait", 300)
+    yield ("until", ask(t, "document.getElementById('p').focus()"), 5)
+    yield ("wait", 500)
+    check("and none when that is off", not signin.is_open())
+    app.settings["suggest_passwords"] = True
     other = open_(at("elsewhere"))
     yield ("until", loaded(other, "elsewhere"), 15)
     other.view.grab_focus()

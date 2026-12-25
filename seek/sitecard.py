@@ -336,6 +336,7 @@ class SiteCard(Gtk.Popover):
         for name, row in (
             ("head", self._head(url)), ("connection", self._connection(url)), ("address", self._address(url)),
             ("zoom", self._zoom_row()), ("blocking", self._blocking(site)), ("dusk", self._dusk(site)),
+            ("awake", self._awake(site)),
             ("permissions", self._permissions(host)), ("hidden", self._hidden(host)), ("actions", self._actions()),
         ):
             if row is not None:
@@ -435,6 +436,21 @@ class SiteCard(Gtk.Popover):
         self.dusk = Gtk.Switch(focus_on_click=False, valign=Gtk.Align.CENTER, active=tab.darkened)
         self.dusk.connect("notify::active", lambda s, _p: dusk.choose(tab, s.get_active()))
         row.append(self.dusk)
+        return row
+
+    def _awake(self, host):
+        """Never asleep, for this site."""
+        tab = self.tab
+        if not host:
+            return None
+        row = _row("card-awake")
+        text = _label("Keep this site awake", "card-text", ellipsize=Pango.EllipsizeMode.END)
+        text.set_hexpand(True)
+        text.set_tooltip_text("Its tabs never sleep or close by themselves. They hold their memory for as long as they're open")
+        row.append(text)
+        self.awake = Gtk.Switch(focus_on_click=False, valign=Gtk.Align.CENTER, active=tab.kept_awake)
+        self.awake.connect("notify::active", lambda s, _p: tab.keep_awake(s.get_active()))
+        row.append(self.awake)
         return row
 
     def _permissions(self, host):
