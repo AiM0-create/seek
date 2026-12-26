@@ -1,0 +1,113 @@
+# Rust and Python, side by side
+
+The Rust Seek is made on the branch `rust`, in `rust/`, and replaces the Python one only when every box here is ticked.
+
+- `[x]` in Rust and checked against the Python one by `tests/rust_parity.py`, which asks both the same questions, ordinary and nonsense.
+- `[ ]` not yet.
+
+What changes on `main` meanwhile comes in by merging it; a change to a ticked part shows as a difference in that test. Last merged: `a8f2508` (27 Dec 2026).
+
+## Done
+
+- [x] `address` (197 lines): What was typed: an address, words for a site, or a search. Same answers
+- [x] `history` (292 lines): Every page visited, for the field's completions and seek://history. Same answers
+- [x] `names` (79 lines): Host names as they're safe to show (pure Python). Same answers
+- [x] `session` (139 lines): The session file: what each window had open, read back without trusting it. Same answers
+- [x] `storage` (305 lines): Where everything Seek keeps is kept. Same answers; `Settings` is told of changes by the app, still to come
+
+## Begun
+
+- [ ] `groups` (164 lines): Groups: named runs of tabs in the column, under a heading that folds. Reading a stored row; moving tabs still to come
+
+## Still to come, no window needed
+
+- [ ] `__main__` (40 lines): 
+- [ ] `archive` (41 lines): The tabs Seek closed by itself, kept for a while (archive.json), and their page, seek://closed
+- [ ] `boards` (174 lines): Boards: links, videos, pictures and notes kept for a project
+- [ ] `bookmarks` (286 lines): Bookmarks: a tree of folders in bookmarks.json, and the HTML file every browser reads and writes
+- [ ] `loadqueue` (70 lines): Keeps a restored window of tabs from loading all at once: the one you are looking at always loads now, the rest take turns
+- [ ] `memory` (91 lines): Giving memory back: glibc keeps what a big job freed until it's asked
+- [ ] `settings_index` (58 lines): Finding a setting by a word: its text and synonyms, no GTK
+- [ ] `spaces` (118 lines): Spaces: rows of tabs that take turns in a window (spaces.json), and which profile each uses
+- [ ] `syncing` (194 lines): What two computers agree on: bookmarks, passwords and settings as a flat map of items, history beside it
+
+## Still to come, needs GTK or WebKit
+
+- [ ] `app` (711 lines): Seek: a small, quiet web browser for Linux
+- [ ] `aside` (391 lines): The panel at the page's side: questions about the page, answered by the model somebody connected (llm.py)
+- [ ] `ask` (35 lines): The one question dialog: something to agree to, and a way to leave it
+- [ ] `bar` (138 lines): The row above the page: back, forward, reload, the address, and the site's card, and a menu for the page
+- [ ] `board_looks` (258 lines): How boards look: columns of cards, pictures that know their shape before they are read, and a board's folder
+- [ ] `boards_page` (522 lines): seek://boards: every board, and seek://boards/ID: one of them, its links, videos, pictures and notes in columns
+- [ ] `bookmarks_page` (170 lines): seek://bookmarks: every folder and what is in it, found by a word, and changed in place
+- [ ] `calls` (94 lines): Video calls: WebKitGTK as distributions build it can't make them (it has no WebRTC), so a call's link is offered to another browser on the computer
+- [ ] `column` (1296 lines): The tab column: window buttons, pins, the tabs, and the site at its foot; or the same in a strip along the top or the bottom
+- [ ] `compile` (48 lines): Compiles WebKit content rules in a process of its own
+- [ ] `covers` (94 lines): The picture over a tab that is waking, so its page doesn't come back as a blank
+- [ ] `dock` (59 lines): Ubuntu's dock, and Dash to Dock: where it is and how high, when it hides and comes out over the windows
+- [ ] `dots` (51 lines): The window's buttons grow as the pointer comes near, the nearest one most, like the icons in a Mac's dock
+- [ ] `downloads` (223 lines): What was downloaded and what is on its way
+- [ ] `downloads_page` (113 lines): seek://downloads: what is on its way, and what came
+- [ ] `dusk` (124 lines): Dark pages for sites that have none (dusk.js, from Search)
+- [ ] `early` (142 lines): What Seek does first, before the rest of it is even imported
+- [ ] `ease` (119 lines): Seek made easier to see and to follow: colours moved apart for those who don't tell some of them from others, larger letters, lines under links, stronger greys, less motion
+- [ ] `field` (432 lines): The field: one place to type an address, a search, or an open tab's name
+- [ ] `findbar` (108 lines): Ctrl+F: a word looked for in the page in front, the Peek's while one is open
+- [ ] `folders` (82 lines): Which folder a download goes in: its site's, else its kind's inside the Downloads folder, else that folder itself
+- [ ] `folders_card` (86 lines): Choosing folders for downloads: a dialog with one for each site
+- [ ] `glass` (185 lines): The frosted look, for those who want it: the frame round the page is glass, with the desktop's wallpaper soft behind it
+- [ ] `grab` (221 lines): What a board keeps of an address: its title and a picture, fetched once with no cookies, and the files its pictures are kept in
+- [ ] `group_edit` (34 lines): The dialog that names a group or a folder, and gives it a colour
+- [ ] `history_page` (149 lines): seek://history, and seek://closed: the pages you visited, and the tabs that closed themselves
+- [ ] `import_page` (172 lines): Bringing things over from another browser: the panel, in its own page (seek://import) and in the welcome
+- [ ] `importer` (338 lines): Bringing things over from Brave, and from Chrome, Edge and Chromium, which keep theirs the same way
+- [ ] `jar` (212 lines): Session cookies, kept from one run to the next
+- [ ] `keys` (172 lines): What the keys do in a window
+- [ ] `little` (99 lines): The little window: a link from another app, in a window of its own
+- [ ] `llm` (497 lines): Language models people bring themselves: one on their own computer (Ollama) or a service they have a key for
+- [ ] `marks` (384 lines): Bookmarks in the window: the card that keeps a page, a folder opened as a group, every tab kept in one, and the bar above the page (off until it is asked for)
+- [ ] `memory_page` (146 lines): seek://memory: what each tab holds, the heaviest first
+- [ ] `menu` (36 lines): A menu whose items are functions: the main one, a space's, a page's Clear
+- [ ] `models_page` (162 lines): seek://models: which language models are connected, and which one answers
+- [ ] `motion` (115 lines): Springs and timed animations that move like the macOS browser Search
+- [ ] `news` (56 lines): What's new, shown once after an update
+- [ ] `pages` (85 lines): Seek's own pages, at seek:// addresses, each in a file of its own
+- [ ] `passwords` (490 lines): Passwords: kept in the desktop's keyring (libsecret), offered under a sign-in's boxes, and saved when a sign-in took (forms.js, from Search)
+- [ ] `passwords_page` (200 lines): seek://passwords: every account kept, by site
+- [ ] `peek` (160 lines): Peek: Shift+click a link and its page opens in a panel over the one you are reading
+- [ ] `permissions` (66 lines): When a site asks for something: your place, the camera, a notification
+- [ ] `pictures` (74 lines): Small pictures of pages, for the Ctrl+Tab cards and a pin's preview
+- [ ] `pin` (159 lines): Saving to a board from a page: the page itself, or a picture or link of it
+- [ ] `plate` (325 lines): The parts Seek's own pages are built from, with Search's measurements (plate.css has the rest): cards of lines, pills, a stepper, a search field
+- [ ] `preview` (95 lines): The card beside a pin the pointer rests on: a picture, the title, the site
+- [ ] `scalebin` (123 lines): A one-child container that draws its child scaled about its centre
+- [ ] `screen` (54 lines): Keeps the screen from dimming while a video plays with sound
+- [ ] `settings_page` (552 lines): seek://settings: a rail of sections with one pill that glides between them, a field that finds a setting by any word, and rows made from SECTIONS
+- [ ] `shield` (359 lines): The ad blocker: Brave's filter engine, enforced inside WebKit
+- [ ] `shortcuts` (81 lines): The list of keyboard shortcuts (Ctrl+?)
+- [ ] `signin` (209 lines): What a sign-in shows in the window: the accounts under its box, and the offer to keep a password
+- [ ] `sitecard` (651 lines): The site card: what belongs to the page you are on, in one place
+- [ ] `skins` (131 lines): What a board's folder wears: a colour and a pattern, chosen for each
+- [ ] `sleeper` (192 lines): What becomes of tabs left alone
+- [ ] `spaces_page` (148 lines): seek://spaces: every space, in order, and the dialog that makes or changes one
+- [ ] `split` (142 lines): Two tabs side by side in the card, with a divider between them
+- [ ] `switcher` (162 lines): Ctrl+Tab: the tabs as cards, the last used first, for as long as Ctrl is held
+- [ ] `sync` (671 lines): Sync, through a folder that something else already carries between your computers (Drive, Dropbox, Nextcloud, Syncthing, a stick)
+- [ ] `sync_page` (162 lines): seek://sync: starting it, joining it from another computer, and what goes
+- [ ] `tab` (1148 lines): One tab: a web view kept alive while it's worth what it costs
+- [ ] `timer` (32 lines): One thing to do in a while
+- [ ] `web` (400 lines): Everything between Seek and WebKit 6.0: addresses, network sessions, user content, and the web settings every view shares
+- [ ] `weigh` (79 lines): What each tab's page holds in memory
+- [ ] `welcome` (141 lines): The first run: what Seek is, bringing things over, how it looks, and opening links from other apps
+- [ ] `window` (1214 lines): A browser window: the tab column, and the page on a rounded card
+- [ ] `window_page` (155 lines): What a window does with the page in front: reading mode, bookmarks, boards, the panel for questions, zoom, printing
+- [ ] `window_rows` (442 lines): What a window does with its tabs as a row: the spaces each with a row of its own, the groups and folders in one, and two tabs side by side
+
+## Beside the modules
+
+- [ ] The page scripts and style sheets in `seek/`, to be used as they are
+- [ ] `adblock-compiler` and `page-helper`: Rust already, to join the workspace
+- [ ] `install.sh`, the launcher and updates
+- [ ] Every check of `tests/drive.py`, run on the Rust Seek
+- [ ] Memory and speed, measured against the Python one
+- [ ] A person's test of every feature

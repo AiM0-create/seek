@@ -1,0 +1,13 @@
+[package]
+name = "seek-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "What Seek knows and keeps: no window, no web engine"
+
+[dependencies]
+libc = "0.2"
+rusqlite = "0.32"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+unicode-normalization = "0.1"
