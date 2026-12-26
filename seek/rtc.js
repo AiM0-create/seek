@@ -276,7 +276,7 @@
     constructor(config = {}) {
       super();
       this._id = crypto.randomUUID(); this._config = config; this._lanes = []; this._channels = []; this._streams = new Map(); this._pumps = new Map(); this._offered = false;
-      Object.assign(this, { signalingState: "stable", iceConnectionState: "new", iceGatheringState: "new", connectionState: "new", localDescription: null, remoteDescription: null,
+      this._s = {}; Object.assign(this._s, { signalingState: "stable", iceConnectionState: "new", iceGatheringState: "new", connectionState: "new", localDescription: null, remoteDescription: null,
         currentLocalDescription: null, currentRemoteDescription: null, pendingLocalDescription: null, pendingRemoteDescription: null, canTrickleIceCandidates: true, sctp: null });
       calls.set(this._id, this);
       tell(this, { do: "new" });
@@ -340,23 +340,23 @@
       if (!d || !d.type) d = this.signalingState === "have-remote-offer" ? await this.createAnswer() : await this.createOffer();
       if (d.type === "rollback") return this._signal("stable");
       const s = new RTCSessionDescription(d);
-      this.localDescription = s;
-      if (d.type === "offer") { if (this._drafted) this._drafted(); this.pendingLocalDescription = s; this._signal("have-local-offer"); }
+      this._s.localDescription = s;
+      if (d.type === "offer") { if (this._drafted) this._drafted(); this._s.pendingLocalDescription = s; this._signal("have-local-offer"); }
       else { this._agree(s, this.remoteDescription); this._ways(parts(s.sdp), false); }
       if (this.iceGatheringState !== "complete") {
         // Every way in is in the description already; said once more for those who send them one by one.
-        this.iceGatheringState = "gathering"; fire(this, "icegatheringstatechange");
+        this._s.iceGatheringState = "gathering"; fire(this, "icegatheringstatechange");
         const mid = (parts(s.sdp)[0] || {}).mid ?? null;
         setTimeout(() => {
           for (const [, c] of s.sdp.matchAll(/^a=(candidate:.+?)\r?$/gm)) fire(this, "icecandidate", { candidate: new RTCIceCandidate({ candidate: c, sdpMid: mid, sdpMLineIndex: 0 }) });
-          this.iceGatheringState = "complete"; fire(this, "icegatheringstatechange"); fire(this, "icecandidate", { candidate: null });
+          this._s.iceGatheringState = "complete"; fire(this, "icegatheringstatechange"); fire(this, "icecandidate", { candidate: null });
         });
       }
     }
     async setRemoteDescription(d) {
       const s = new RTCSessionDescription(d), p = parts(s.sdp);
       if (d.type === "offer") {
-        this.remoteDescription = this.pendingRemoteDescription = s; this._signal("have-remote-offer");
+        this._s.remoteDescription = this._s.pendingRemoteDescription = s; this._signal("have-remote-offer");
         for (const m of p.filter((m) => m.kind !== "application" && !this._lanes.some((l) => l.mid === m.mid))) {
           let lane = this._lanes.find((l) => l.mid === null && l._kind === m.kind);
           if (!lane) { lane = new RTCRtpTransceiver(this, m.kind, "recvonly"); this._lanes.push(lane); }
@@ -365,13 +365,13 @@
         this._arrive(p);
       } else {
         await ask(this, { do: "answered", sdp: s.sdp });
-        this.remoteDescription = s;
+        this._s.remoteDescription = s;
         this._agree(this.localDescription, s); this._ways(p, true); this._arrive(p);
       }
     }
     _agree(here, there) {
-      this.currentLocalDescription = this.localDescription = here; this.currentRemoteDescription = this.remoteDescription = there;
-      this.pendingLocalDescription = this.pendingRemoteDescription = null; this._signal("stable");
+      this._s.currentLocalDescription = this._s.localDescription = here; this._s.currentRemoteDescription = this._s.remoteDescription = there;
+      this._s.pendingLocalDescription = this._s.pendingRemoteDescription = null; this._signal("stable");
       if (this.iceConnectionState === "new") this._ice("checking");
       if (this._lanes.some((l) => l.mid === null && !l.stopped)) this._needs();
     }
@@ -397,15 +397,15 @@
     restartIce() { this._needs(); }
 
     // the call itself
-    _signal(s) { if (this.signalingState !== s && this.signalingState !== "closed") { this.signalingState = s; fire(this, "signalingstatechange"); } }
+    _signal(s) { if (this.signalingState !== s && this.signalingState !== "closed") { this._s.signalingState = s; fire(this, "signalingstatechange"); } }
     _ice(s) {
       if (this.iceConnectionState === s || this.iceConnectionState === "closed") return;
-      this.iceConnectionState = s; fire(this, "iceconnectionstatechange");
+      this._s.iceConnectionState = s; fire(this, "iceconnectionstatechange");
       const all = { checking: "connecting", disconnected: "disconnected", failed: "failed" }[s];
       if (all) this._whole(all);
       else if ((s === "connected" || s === "completed") && this._secure) this._whole("connected");
     }
-    _whole(s) { if (this.connectionState !== s && this.connectionState !== "closed") { this.connectionState = s; fire(this, "connectionstatechange"); this._pump(); } }
+    _whole(s) { if (this.connectionState !== s && this.connectionState !== "closed") { this._s.connectionState = s; fire(this, "connectionstatechange"); this._pump(); } }
     _pump() { // each of ours that goes out, and no other
       for (const lane of this._lanes) {
         const t = lane.sender.track, active = lane.sender._set.encodings.some((e) => e.active !== false);
@@ -445,7 +445,7 @@
     close() {
       if (this.signalingState === "closed") return;
       tell(this, { do: "close" });
-      this.signalingState = this.connectionState = this.iceConnectionState = "closed";
+      this._s.signalingState = this._s.connectionState = this._s.iceConnectionState = "closed";
       for (const p of this._pumps.values()) p.stop();
       this._pumps.clear();
       for (const l of this._lanes) { l.stopped = true; l.receiver._end.stop(); }
@@ -453,6 +453,12 @@
       calls.delete(this._id);
     }
   }
+
+  // States are read on the prototype and written by nobody else, as in an engine
+  // that has calls: sites' own additions look for them there.
+  const readable = (C, ...names) => names.forEach((name) => Object.defineProperty(C.prototype, name, {
+    configurable: true, enumerable: true, get() { return this._s[name]; } }));
+  readable(RTCPeerConnection, "signalingState", "iceConnectionState", "iceGatheringState", "connectionState", "localDescription", "remoteDescription", "currentLocalDescription", "currentRemoteDescription", "pendingLocalDescription", "pendingRemoteDescription", "canTrickleIceCandidates", "sctp");
 
   const TrackEvent = class RTCTrackEvent extends Event { constructor(t, o) { super(t, o); Object.assign(this, o); } };
   const IceEvent = class RTCPeerConnectionIceEvent extends Event { constructor(t, o = {}) { super(t, o); this.candidate = o.candidate ?? null; } };
