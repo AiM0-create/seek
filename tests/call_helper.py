@@ -38,7 +38,7 @@ class End:
 
 a, b = End(), End()
 a.tell(do="new"), b.tell(do="new")
-offer = a.ask(do="offer", media=[{"kind": "audio", "dir": "sendrecv"}, {"kind": "video", "dir": "sendrecv"}], channels=["chat"])
+offer = a.ask(do="offer", media=[{"kind": "audio", "dir": "sendrecv"}, {"kind": "video", "dir": "sendrecv"}], channels=[{"label": "chat"}])
 answer = b.ask(do="accept", sdp=offer["sdp"])
 a.ask(do="answered", sdp=answer["sdp"])
 began = time.time()
@@ -62,6 +62,19 @@ ch = a.wait(lambda m: m["is"] == "open")["ch"]
 b.wait(lambda m: m["is"] == "open")
 a.tell(do="send", ch=ch, d=base64.b64encode("Hello, नमस्ते".encode()).decode())
 print("PASS text", base64.b64decode(b.wait(lambda m: m["is"] == "data")["d"]).decode())
+late = b.ask(do="channel", label="late", protocol="p")["ch"]
+b.wait(lambda m: m["is"] == "open" and m["ch"] == late)
+for i in range(300):
+    b.tell(do="send", ch=late, bin=True, d=base64.b64encode(bytes([i % 256]) * 4000).decode())
+a.wait(lambda m: m["is"] == "open" and m["label"] == "late")
+end = time.time() + 8
+while time.time() < end and sum(m["is"] == "data" for m in a.all) < 300:
+    try:
+        a.all.append(a.heard.get(timeout=0.2))
+    except queue.Empty:
+        pass
+got = [base64.b64decode(m["d"])[0] for m in a.all if m["is"] == "data"]
+print("PASS" if got == [i % 256 for i in range(300)] else "FAIL", "a line opened by the answering side, all in order", len(got), "of 300")
 b.tell(do="key", mid=film)
 a.wait(lambda m: m["is"] == "key")
 print("PASS a whole picture is asked for")

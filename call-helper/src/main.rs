@@ -9,14 +9,14 @@
 mod b64;
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
-use str0m::channel::ChannelId;
+use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
@@ -48,6 +48,7 @@ struct Call {
     waker: SocketAddr,
     offered: Option<SdpPendingOffer>,
     channels: HashMap<String, ChannelId>,
+    unsent: VecDeque<(ChannelId, bool, Vec<u8>)>, // for a line that was full
     began: Instant,
 }
 
@@ -64,6 +65,21 @@ fn direction(s: &str) -> Direction {
     }
 }
 
+fn line(v: &Value) -> ChannelConfig {
+    let number = |k: &str| v[k].as_u64().map(|n| n.min(u16::MAX as u64) as u16);
+    ChannelConfig {
+        label: text(v, "label").to_owned(),
+        protocol: text(v, "protocol").to_owned(),
+        ordered: v["ordered"].as_bool().unwrap_or(true),
+        reliability: match (number("life"), number("tries")) {
+            (Some(lifetime), _) => Reliability::MaxPacketLifetime { lifetime },
+            (_, Some(retransmits)) => Reliability::MaxRetransmits { retransmits },
+            _ => Reliability::Reliable,
+        },
+        negotiated: number("id"),
+    }
+}
+
 impl Call {
     fn new(id: String, waker: SocketAddr) -> std::io::Result<Call> {
         let socket = UdpSocket::bind(SocketAddr::new(own_address(), 0))?;
@@ -73,7 +89,7 @@ impl Call {
         if let Ok(c) = Candidate::host(here, "udp") {
             rtc.add_local_candidate(c);
         }
-        Ok(Call { id, rtc, socket, here, waker, offered: None, channels: HashMap::new(), began: Instant::now() })
+        Ok(Call { id, rtc, socket, here, waker, offered: None, channels: HashMap::new(), unsent: VecDeque::new(), began: Instant::now() })
     }
 
     /// One wish of the page's. An answer to its question, or what went wrong.
@@ -91,13 +107,21 @@ impl Call {
                 for m in v["change"].as_array().into_iter().flatten() {
                     api.set_direction(Mid::from(text(m, "mid")), direction(text(m, "dir")));
                 }
-                for c in v["channels"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    let id = api.add_channel(c.to_owned());
+                let mut lines = vec![];
+                for c in v["channels"].as_array().into_iter().flatten() {
+                    let id = api.add_channel_with_config(line(c));
+                    lines.push(format!("{id:?}"));
                     self.channels.insert(format!("{id:?}"), id);
                 }
                 let Some((offer, pending)) = api.apply() else { return Err("nothing to offer".into()) };
                 self.offered = Some(pending);
-                Ok(Some(json!({"sdp": offer.to_sdp_string(), "mids": mids})))
+                Ok(Some(json!({"sdp": offer.to_sdp_string(), "mids": mids, "chs": lines})))
+            }
+            "channel" => {
+                // One more line in a call that has some: nothing to agree on again.
+                let id = self.rtc.direct_api().create_data_channel(line(v));
+                self.channels.insert(format!("{id:?}"), id);
+                Ok(Some(json!({"ch": format!("{id:?}")})))
             }
             "accept" => {
                 let offer = SdpOffer::from_sdp_string(text(v, "sdp")).map_err(|x| e(&x))?;
@@ -143,13 +167,33 @@ impl Call {
             "send" => {
                 let id = self.channels.get(text(v, "ch")).copied();
                 let binary = v["bin"].as_bool().unwrap_or(false);
-                if let (Some(mut c), Some(data)) = (id.and_then(|i| self.rtc.channel(i)), b64::decode(text(v, "d"))) {
-                    c.write(binary, &data).map_err(|x| e(&x))?;
+                if let (Some(id), Some(data)) = (id, b64::decode(text(v, "d"))) {
+                    self.unsent.push_back((id, binary, data));
+                    self.send_on()?;
                 }
                 Ok(None)
             }
             other => Err(format!("no such wish: {other}")),
         }
+    }
+
+    fn send_on(&mut self) -> Result<(), String> {
+        while let Some((id, binary, data)) = self.unsent.front() {
+            match self.rtc.channel(*id) {
+                Some(mut c) => {
+                    if !c.write(*binary, data).map_err(|e| e.to_string())? {
+                        break;
+                    }
+                }
+                None if self.channels.values().any(|c| c == id) => break, // not open yet
+                None => {}
+            }
+            self.unsent.pop_front();
+            if self.drain().is_none() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn heard(&mut self, event: Event) -> bool {
@@ -175,7 +219,10 @@ impl Call {
             Event::ChannelData(d) => {
                 say(json!({"pc": pc, "is": "data", "ch": format!("{:?}", d.id), "bin": d.binary, "d": b64::encode(&d.data)}))
             }
-            Event::ChannelClose(id) => say(json!({"pc": pc, "is": "shut", "ch": format!("{id:?}")})),
+            Event::ChannelClose(id) => {
+                self.channels.remove(&format!("{id:?}"));
+                say(json!({"pc": pc, "is": "shut", "ch": format!("{id:?}")}))
+            }
             Event::Closed => return false,
             _ => {}
         }
@@ -248,6 +295,9 @@ impl Call {
             if let Err(e) = self.rtc.handle_input(input) {
                 say(json!({"pc": self.id, "is": "fault", "why": e.to_string()}));
                 break;
+            }
+            if !self.unsent.is_empty() && self.drain().is_some() {
+                let _ = self.send_on();
             }
         }
         say(json!({"pc": self.id, "is": "closed"}));

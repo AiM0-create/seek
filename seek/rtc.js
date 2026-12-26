@@ -259,6 +259,7 @@
       else if (what instanceof Blob) what.arrayBuffer().then((b) => go(true, b));
       else go(true, ArrayBuffer.isView(what) ? what.buffer.slice(what.byteOffset, what.byteOffset + what.byteLength) : what.slice(0));
     }
+    _what() { return { label: this.label, protocol: this.protocol, ordered: this.ordered, life: this.maxPacketLifeTime, tries: this.maxRetransmits, id: this.negotiated ? this.id : null }; }
     close() { this._shut(); }
     _shut() { if (this.readyState !== "closed") { this.readyState = "closed"; fire(this, "close"); } }
   }
@@ -313,8 +314,14 @@
     }
     createDataChannel(label, o) {
       const c = new RTCDataChannel(this, String(label), o);
-      this._channels.push(c); this._needs();
+      this._channels.push(c);
+      if (this._lined) this._line(c); else this._needs();
       return c;
+    }
+
+    _line(c) { // on a call that carries text already
+      c._asked = true;
+      ask(this, { do: "channel", ...c._what() }).then((a) => { c._ch = a.ch; }, () => c._shut());
     }
 
     // the talk about the call
@@ -326,9 +333,9 @@
     async createOffer(o = {}) {
       for (const k of ["audio", "video"]) if (o[k === "audio" ? "offerToReceiveAudio" : "offerToReceiveVideo"] && !this._lanes.some((l) => l._kind === k)) this.addTransceiver(k, { direction: "recvonly" });
       const fresh = this._lanes.filter((l) => l.mid === null && !l.stopped), rows = this._channels.filter((c) => !c._asked);
-      const a = await ask(this, { do: "offer", channels: rows.map((c) => c.label), change: this._lanes.filter((l) => l.mid !== null).map((l) => ({ mid: l.mid, dir: l._dir })),
+      const a = await ask(this, { do: "offer", channels: rows.map((c) => c._what()), change: this._lanes.filter((l) => l.mid !== null).map((l) => ({ mid: l.mid, dir: l._dir })),
         media: fresh.map((l) => ({ kind: l._kind, dir: l._dir, stream: l.sender._streams[0] && l.sender._streams[0].id, track: l.sender.track && l.sender.track.id })) });
-      this._drafted = () => { fresh.forEach((l, i) => { l.mid = a.mids[i]; }); rows.forEach((c) => { c._asked = true; }); };
+      this._drafted = () => { fresh.forEach((l, i) => { l.mid = a.mids[i]; }); rows.forEach((c, i) => { c._asked = true; c._ch = a.chs[i]; }); };
       return { type: "offer", sdp: a.sdp };
     }
     async createAnswer() {
@@ -372,6 +379,7 @@
     _agree(here, there) {
       this._s.currentLocalDescription = this._s.localDescription = here; this._s.currentRemoteDescription = this._s.remoteDescription = there;
       this._s.pendingLocalDescription = this._s.pendingRemoteDescription = null; this._signal("stable");
+      if (/^m=application [1-9]/m.test(here.sdp)) { this._lined = true; this._channels.filter((c) => !c._asked).forEach((c) => this._line(c)); }
       if (this.iceConnectionState === "new") this._ice("checking");
       if (this._lanes.some((l) => l.mid === null && !l.stopped)) this._needs();
     }
@@ -424,7 +432,7 @@
       else if (m.is === "ice") this._ice({ new: "new", checking: "checking", connected: "connected", completed: "completed" }[m.state] || "disconnected");
       else if (m.is === "connected") { this._secure = true; this._whole("connected"); }
       else if (m.is === "open") {
-        let c = this._channels.find((x) => !x._ch && x.label === m.label);
+        let c = this._channels.find((x) => x._ch === m.ch || (x._asked && !x._ch && x.label === m.label));
         const theirs = !c;
         if (theirs) { c = new RTCDataChannel(this, m.label); this._channels.push(c); }
         c._ch = m.ch; c.readyState = "open";
