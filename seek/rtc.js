@@ -48,17 +48,19 @@
 
   // -- what goes out ---------------------------------------------------------------
 
-  const FPS = 30, WIDEST = 1280;
+  // A face has to move well, a shared screen has to be read.
+  const FACE = { fps: 30, widest: 1280, bits: 2.2, most: 2000000 }, SHARED = { fps: 15, widest: 1920, bits: 1.6, most: 3500000 };
+  const isScreen = (track) => !!track.getSettings().displaySurface || track.contentHint === "detail" || track.contentHint === "text";
 
   class Filmer {
     constructor(track, out) {
-      this.track = track; this.out = out; this.whole = true; this.video = document.createElement("video");
+      this.track = track; this.out = out; this.whole = true; this.as = isScreen(track) ? SHARED : FACE; this.video = document.createElement("video");
       this.video.muted = true; this.video.playsInline = true;
       this.video.srcObject = new MediaStream([track]);
       this.video.play().catch(() => {});
       this.canvas = document.createElement("canvas"); this.pen = this.canvas.getContext("2d");
       this.began = performance.now();
-      this.timer = setInterval(() => this.take(), 1000 / FPS);
+      this.timer = setInterval(() => this.take(), 1000 / this.as.fps);
     }
     make(w, h) {
       if (this.coder && this.coder.state !== "closed") this.coder.close();
@@ -67,13 +69,13 @@
         output: (k) => { const b = new Uint8Array(k.byteLength); k.copyTo(b); this.out(b.buffer, Math.round(k.timestamp)); },
         error: () => { this.coder = null; },
       });
-      this.coder.configure({ codec: "vp8", width: w, height: h, framerate: FPS, latencyMode: "realtime",
-        bitrate: Math.min(2000000, Math.max(200000, Math.round(w * h * 2.2))) });
+      this.coder.configure({ codec: "vp8", width: w, height: h, framerate: this.as.fps, latencyMode: "realtime",
+        bitrate: Math.min(this.as.most, Math.max(200000, Math.round(w * h * this.as.bits))) });
     }
     take() {
       const v = this.video;
       if (!v.videoWidth || this.track.readyState !== "live") return;
-      const s = Math.min(1, WIDEST / v.videoWidth), w = Math.round(v.videoWidth * s / 2) * 2, h = Math.round(v.videoHeight * s / 2) * 2;
+      const s = Math.min(1, this.as.widest / v.videoWidth), w = Math.round(v.videoWidth * s / 2) * 2, h = Math.round(v.videoHeight * s / 2) * 2;
       if (!this.coder || this.canvas.width !== w || this.canvas.height !== h) this.make(w, h);
       if (this.coder.encodeQueueSize > 2) return; // behind: this one is left out
       if (this.track.enabled) this.pen.drawImage(v, 0, 0, w, h);
