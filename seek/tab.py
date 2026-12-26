@@ -598,6 +598,7 @@ class Tab:
             if time.time() - self._began >= TRACK_S:
                 self.heard = time.time()
             self._began = 0.0
+        self.window.app.screen.heard(self)
         self.window.update_row(self)
 
     def _on_favicon(self, v, _):

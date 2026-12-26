@@ -71,7 +71,7 @@ def switch(on, fn):
 
 def segmented(options, chosen, fn):
     """options: [(value, label)]."""
-    g = Adw.ToggleGroup(valign=Gtk.Align.CENTER, homogeneous=True)
+    g = Adw.ToggleGroup(valign=Gtk.Align.CENTER, homogeneous=True, can_shrink=False)  # its words whole
     for value, text in options:
         g.add(Adw.Toggle(name=str(value), label=text))
     g.set_active_name(str(chosen))

@@ -24,9 +24,10 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import covers, dusk, early, ease, groups, memory, news, passwords, session, storage  # noqa: E402
+from . import covers, dusk, early, ease, groups, memory, news, passwords, screen, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .ask import ask  # noqa: E402
+from .scalebin import cut  # noqa: E402
 from .downloads import Downloads  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
@@ -43,6 +44,7 @@ STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
 FLOAT_SIZE = (480, 270)
 FLOAT_NOTE = "Playing in a floating window · Ctrl+Shift+P to bring it back"
+KEEP_MS = 5000  # the floating video's button stays this long by itself
 
 
 class SeekApp(Adw.Application):
@@ -112,6 +114,8 @@ class SeekApp(Adw.Application):
         self.shield.on_status = lambda _t: None
         self.content = Content(self)
         self.dusk = dusk.Dusk(self)
+        self.screen = screen.Screen(self)
+        self._told_camera = set()  # the sites whose wish for the camera was told of
         self.passwords = passwords.Passwords(self)
         self._models = None  # llm.py, once somebody asks
         self._boards = None  # boards.py, once one is looked at
@@ -457,6 +461,24 @@ class SeekApp(Adw.Application):
             self.passwords.heard(msg)
         elif msg.get("type") == "picker-done":
             self.picking = None
+        elif msg.get("type") == "camera-off":
+            self._camera_wanted(msg.get("host"))
+
+    def _camera_wanted(self, host):
+        """A page asked for the camera while Seek keeps it from every page. Said once for a site."""
+        w = self._front_window()
+        tab = w and w.page_tab()
+        if tab is None or not host or host_of(tab.here or "") != host or host in self._told_camera or self.settings["camera"]:
+            return
+        self._told_camera.add(host)
+
+        def answered(yes):
+            if yes:
+                self.settings["camera"] = True
+                w.toast("From the next start of Seek, sites can ask")
+
+        ask(w, "The camera is switched off", f"{host} asked for it, but Seek keeps it from every page. Switched on, each site has to ask you "
+            "first. It counts from the next start of Seek. Settings, Privacy changes it back.", "Leave It Off", "Switch It On", answered, danger=False, tab=tab)
 
     def unhide(self, host, selector=None):
         """Bring back what was hidden on `host`: one selector, or all of them.
@@ -516,7 +538,9 @@ class SeekApp(Adw.Application):
         fw = Gtk.Window(title=tab.display_title)
         fw.set_default_size(*FLOAT_SIZE)
         fw.add_css_class("float")
-        fw.set_child(view)
+        over = Gtk.Overlay(child=view)
+        self._keep_on_top(fw, over)
+        fw.set_child(over)
         fw.connect("close-request", lambda *_: (self.unfloat(), True)[1])
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -524,6 +548,30 @@ class SeekApp(Adw.Application):
         fw.add_controller(keys)
         self.float_window = fw
         fw.present()
+
+    def _keep_on_top(self, fw, over):
+        """A button that opens the desktop's own menu for the window, where
+        Always on Top is: no app may choose that for itself. It is there at
+        first, and while the pointer is over the video."""
+        b = Gtk.Label(label="Keep on Top…", halign=Gtk.Align.END, valign=Gtk.Align.START, margin_top=10, margin_end=10,
+                      tooltip_text="Choose Always on Top in the menu that opens")
+        b.add_css_class("toast")
+        press = Gtk.GestureClick()
+
+        def pressed(gesture, *_):
+            event, top = gesture.get_current_event(), fw.get_surface()
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            if event is not None and isinstance(top, Gdk.Toplevel):
+                top.show_window_menu(event)
+
+        press.connect("pressed", pressed)
+        b.add_controller(press)
+        over.add_overlay(b)
+        near = Gtk.EventControllerMotion()
+        near.connect("enter", lambda *_: b.set_opacity(1))
+        near.connect("leave", lambda *_: b.set_opacity(0))
+        over.add_controller(near)
+        GLib.timeout_add(KEEP_MS, lambda: near.contains_pointer() or b.set_opacity(0))
 
     def _on_float_key(self, _ctrl, keyval, _code, state):
         mods = state & Gtk.accelerator_get_default_mod_mask()
@@ -543,6 +591,9 @@ class SeekApp(Adw.Application):
         self.floating_tab = self.float_window = None
         view = tab.view
         if fw is not None:
+            over = fw.get_child()
+            over.set_child(None)
+            cut(over)  # its handlers hold the window
             fw.set_child(None)
             fw.destroy()
         tab.floating = False

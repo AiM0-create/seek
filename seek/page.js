@@ -148,6 +148,12 @@
     vids.sort((a, b) => (Number(!b.paused) - Number(!a.paused)) || (b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight));
     return vids[0] || null;
   }
+  // Whether a video worth watching plays, not a picture that moves (screen.py).
+  const film = () => [...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended && v.clientWidth >= 200 && v.clientHeight >= 110)
+    || !!document.fullscreenElement;
+  document.addEventListener("seek-camera-off", () =>
+    webkit.messageHandlers.seek.postMessage(JSON.stringify({ type: "camera-off", host: location.hostname })));
+
   function float(on) {
     document.querySelectorAll("[data-seek-float]").forEach((v) => v.removeAttribute("data-seek-float"));
     if (!on) { css("seek-float-style", ""); return true; }
@@ -279,6 +285,7 @@
     outline,
     unhide,
     float,
+    film,
     hasVideo: () => !!bestVideo(),
     scroll: () => [scrollX, scrollY],
     scrollTo: (x, y) => scrollTo(x, y),

@@ -2711,6 +2711,10 @@ def field_phase(app):
     type_in(w, "g")
     check("one letter is finished to a site's front door", w.field.entry.get_text() == "github.com"
           and w.field._rows()[0].target == "https://github.com/", w.field.entry.get_text())
+    field_key(w, Gdk.KEY_BackSpace)
+    w.field.entry.set_text("g")  # what the key leaves
+    check("Backspace isn't undone by the ending", w.field.entry.get_text() == "g", w.field.entry.get_text())
+    field_key(w, Gdk.KEY_g)
     type_in(w, "gihtub")
     check("a slip of the finger is forgiven", any("github" in t.lower() for _k, t in field_rows(w)), str(field_rows(w)))
     type_in(w, "set")

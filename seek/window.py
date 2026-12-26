@@ -332,6 +332,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
 
     def set_column_side(self, side):
         self._lower()
+        motion.cancel(self.column, "offset")
         self.column.set_side(side)
         self.column.show_folded(self.folded)
         if self.column.side == "bottom":
@@ -339,6 +340,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if not self.card.has_css_class("bare"):
             self.show_bar()
         if self.folded:
+            # As far past its new edge as it is deep there.
+            self.column.props.offset = 0 if self.column_shown else -self.column.extent
             self.root.queue_allocate()
         else:
             self._place_column()
@@ -1018,6 +1021,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.item("Find an Open Tab…", lambda: self.field.open("tabs"), "Ctrl+K")
         if self.active is not None:
             menu.item("Open a Page Beside This One…", lambda: self.field.open("beside"), "Ctrl+Alt+N")
+            if self.active.pair is not None:
+                menu.item("Separate the Two Pages", lambda: self.separate(self.active))
         menu.line()
         if self.space is not None:
             menu.item("New Space…", self.new_space)

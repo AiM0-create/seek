@@ -82,6 +82,7 @@ class Field(Gtk.Box):
         self.list.connect("row-activated", lambda _l, row: self._activate(row))
         self._box.append(self.list)
         self._box.append(self.home)
+        self._erasing = False
         self._completing = False
         self._last_typed = ""
         self.set_visible(False)
@@ -183,6 +184,7 @@ class Field(Gtk.Box):
         return rows
 
     def _on_key(self, _ctrl, keyval, _code, state):
+        self._erasing = keyval in (Gdk.KEY_BackSpace, Gdk.KEY_Delete)  # what was just removed isn't completed back
         if keyval == Gdk.KEY_Escape or keyval == Gdk.KEY_BackSpace and not self.entry.get_text():
             if self.site is not None:
                 self._set_site(None)
@@ -206,8 +208,6 @@ class Field(Gtk.Box):
             else:
                 self._step(1)
             return True
-        if keyval in (Gdk.KEY_BackSpace, Gdk.KEY_Delete):
-            self._last_typed = ""  # deleting: don't complete back what was just removed
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state & (
                 Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.CONTROL_MASK):
             # Alt: in a new tab; Ctrl: in one behind this.
@@ -222,7 +222,7 @@ class Field(Gtk.Box):
         if self._completing:
             return
         text = entry.get_text()
-        growing = len(text) > len(self._last_typed) and text.startswith(self._last_typed)
+        growing = not self._erasing and len(text) > len(self._last_typed) and text.startswith(self._last_typed)
         self._last_typed = text
         self._fill(text, complete=growing)
 

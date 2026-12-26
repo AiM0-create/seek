@@ -114,6 +114,8 @@ class AddressBar(Gtk.WindowHandle):
         menu.item("Darken This Site, or Not", lambda: win().toggle_dusk(), "Ctrl+Shift+L")
         menu.item("Hide Elements…", lambda: win().start_hiding(), "Ctrl+Shift+H")
         menu.item("Float the Video" if win().app.floating_tab is None else "Bring the Video Back", lambda: win().app.toggle_float(), "Ctrl+Shift+P")
+        if win().active is not None and win().active.pair is not None:
+            menu.item("Separate the Two Pages", lambda: win().separate(win().active))
         menu.line()
         menu.item("Ask About This Page", lambda: win().show_aside(), "Ctrl+Shift+A")
         menu.item("Print…", lambda: win().print_page(), "Ctrl+P")

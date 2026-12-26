@@ -362,6 +362,9 @@ class Content:
                 None,
             )
         )
+        if not camera:
+            ucm.add_script(WebKit.UserScript.new(
+                (HERE / "camera-off.js").read_text(), WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
         ucm.register_script_message_handler("seek", WORLD)
         ucm.connect("script-message-received::seek", self.app.on_script_message)
         return ucm
