@@ -85,14 +85,14 @@ class AddressBar(Gtk.WindowHandle):
         if url and url != "about:blank" and tab.native is None:
             before, name, after = (GLib.markup_escape_text(p) for p in at_rest(url))
             dim = lambda t: f'<span alpha="{int(DIM * 100)}%">{t}</span>' if t else ""  # noqa: E731
-            plain = url.startswith("http://") and not is_local(host_of(url))
+            plain = url.startswith("http://") and not tab.failed and not is_local(host_of(url))
             self.label.set_markup(dim("Not secure — " if plain else "") + dim(before)
                                   + f'<span weight="500">{name}</span>' + dim(after))
         elif tab is not None and tab.native is not None:
             self.label.set_label(tab.title)
         else:
             self.label.set_markup(f'<span alpha="{int(DIM * 100)}%">Search or enter address</span>')
-        web = url.startswith(("http://", "https://"))
+        web = url.startswith(("http://", "https://")) and not tab.failed  # one never reached is neither safe nor unsafe
         self.site.set_visible(web)
         safe = tab is not None and tab.safe
         self.lock.set_from_icon_name("channel-secure-symbolic" if safe else "channel-insecure-symbolic")

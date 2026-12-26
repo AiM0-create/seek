@@ -2939,7 +2939,7 @@ def tabs_phase(app):
     # Side by side.
     marked = yield ("js", a, "window.kept = 7; scrollTo(0, 300); 1")
     w.join(a, b)
-    yield ("wait", 500)
+    yield ("until", lambda: b.page.get_width() > 0 and abs(a.page.get_width() - b.page.get_width()) <= 1, 5)
     pa, pb = bounds(a.page, w.card), bounds(b.page, w.card)
     check("two tabs side by side", a.page.get_mapped() and b.page.get_mapped() and abs(pa[2] - pb[2]) <= 1
           and abs(pb[0] - pa[0] - pa[2] - 7) <= 1, f"{pa} {pb}")
@@ -2954,7 +2954,7 @@ def tabs_phase(app):
     check("a press in a page makes it the one in use", w.active is b)
     room = pair.get_width() - 7
     pair.move_to(room / 2 + 100)
-    yield ("wait", 200)
+    yield ("until", lambda: abs(a.page.get_width() - room / 2 - 100) <= 2, 5)
     moved = bounds(a.page, w.card)[2]
     pair.move_to(room / 2 + 10)
     yield ("wait", 200)
@@ -2973,10 +2973,10 @@ def tabs_phase(app):
     check("the split is in the session", saved["splits"] == [(w.tabs.index(a), w.tabs.index(b), round(pair.ratio, 4))],
           str(saved["splits"]))
     w.page_fullscreen(True, a)
-    yield ("wait", 400)
+    yield ("until", lambda: not b.page.get_child_visible(), 5)
     alone = a.page.get_child_visible() and not b.page.get_child_visible()
     w.page_fullscreen(False, a)
-    yield ("wait", 400)
+    yield ("until", lambda: b.page.get_child_visible(), 5)
     check("a video in full screen has it all", alone and b.page.get_child_visible())
     w.select(c)
     yield ("wait", 200)
@@ -5115,6 +5115,12 @@ def touches(app):
     check("a notice can be acted on", offered and pressed == ["open"] and not w.toast_box.get_visible(), pressed)
     w.toast("Pinned")
     check("a plain one lets clicks through", w.toast_label.get_next_sibling() is None and not w.toast_box.get_can_target())
+
+    other = app.new_window()
+    check("a new window is as big as this one", other.get_default_size() == w.get_default_size(), str(other.get_default_size()))
+    other.close()
+    yield ("wait", 300)
+    w.present()
 
     from seek import marks as cards
     kept = w.profile.bookmarks

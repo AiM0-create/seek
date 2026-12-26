@@ -197,7 +197,7 @@ entry.field-entry { min-height: 38px; padding: 0 10px; font-size: 11.25pt; backg
 button.menu-item.chosen { background: @wash; }
 .dark button.menu-item.chosen { background: @wash_dark; }
 .account-name { font-size: 9.75pt; }
-button.menu-item { padding: 4px 8px; min-height: 0; border-radius: 7px; font-weight: normal; }
+popover.menu button.menu-item, popover button.menu-item.flat, button.menu-item { padding: 4px 8px; min-height: 0; border-radius: 7px; font-weight: normal; }
 
 /* -- dark ----------------------------------------------------------------------- */
 

@@ -37,6 +37,9 @@
 - **More of a name shows on the tabs in a narrow window** when they stand in a row.
 - **Notices with something to press:** Undo after a bookmark is removed, Try Again after a failed download, Open Board after
   something is saved to one, See Them after old tabs are closed, Turn On when pages aren't darkened.
+- **A site that couldn't be reached is no longer called not secure.**
+- **The page menu's lines have room at their ends** like every other menu's.
+- **A new window is as big as the one it's opened from.**
 - **A muted video isn't taken for sound:** no speaker on its tab, and it no longer keeps the screen on.
 - **The floating video has the video's own shape,** without black edges, and the page it left has Bring It Back to press.
 - **The welcome says Not Now** where going on brings nothing over.

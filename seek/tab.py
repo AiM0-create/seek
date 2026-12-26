@@ -379,7 +379,7 @@ class Tab:
             return "floating"
         if self.dialogs:
             return "asking something"
-        if self.audible or self.halted:
+        if v.is_playing_audio() or self.halted:
             return "playing"
         off = WebKit.MediaCaptureState.NONE
         if any(state != off for state in (v.get_camera_capture_state(), v.get_microphone_capture_state(),

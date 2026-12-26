@@ -306,7 +306,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.bar.show(self.active)
         self.column.bar_says = self.bar.get_visible()
         if self.active is not None:
-            self.column.set_site(self.active.url, self.active.safe or self.active.url.startswith("file://"))
+            self.column.set_site("" if self.active.failed else self.active.url, self.active.safe or self.active.url.startswith("file://"))
 
     def _set_card_gap(self, gap):
         for side in ("top", "bottom", "start", "end"):
@@ -939,7 +939,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
             self.column.set_site("", False)
             return
         self.set_title(tab.title or bare(tab.url) or "New Tab")
-        self.column.set_site(tab.url, tab.safe or tab.url.startswith("file://"))
+        self.column.set_site("" if tab.failed else tab.url, tab.safe or tab.url.startswith("file://"))
         self.app.save_soon()
 
     def update_progress(self, tab):

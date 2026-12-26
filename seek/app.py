@@ -283,7 +283,12 @@ class SeekApp(Adw.Application):
         return self._window(private, space)
 
     def new_window(self, private=False):
+        front = self._front_window()
         w = self._window(private)
+        if front is not None and not front.little:  # as big as the one it's opened from
+            w.set_default_size(*front.get_default_size())
+            if front.is_maximized():
+                w.maximize()
         w.present()
         if private:
             w.field.open("new")
