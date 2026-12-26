@@ -33,6 +33,12 @@
 - **The address box opens in its place** in a new window, and stays there while the window's size changes.
 - **Peek opens under the address bar,** not across it.
 - **Tabs in a row have more room:** the site's name is in the address bar, so the row leaves it out.
+- **Open Image in New Tab** in the right-click menu of a picture.
+- **More of a name shows on the tabs in a narrow window** when they stand in a row.
+- **Notices with something to press:** Undo after a bookmark is removed, Try Again after a failed download, Open Board after
+  something is saved to one, See Them after old tabs are closed, Turn On when pages aren't darkened.
+- **A muted video isn't taken for sound:** no speaker on its tab, and it no longer keeps the screen on.
+- **The floating video has the video's own shape,** without black edges, and the page it left has Bring It Back to press.
 - **The welcome says Not Now** where going on brings nothing over.
 - **The screen stays on** while a video plays with sound.
 - **Separate the Two Pages** is in the main menu and the page's.

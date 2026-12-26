@@ -59,7 +59,7 @@ def save_card(window, tab, picture="", link=""):
         n = len(board["items"])
         item = boards.add(board, kind_of(url), url, title, words)
         new = len(board["items"]) > n
-        window.toast(f"Saved to {board['title']}" if new else f"It's on {board['title']} already")
+        window.toast(f"Saved to {board['title']}" if new else f"It's on {board['title']} already", _see(window, board))
         if not new:
             return
         at = grab.picture_at(found[0], url) if found and isinstance(found[0], str) else ""
@@ -120,6 +120,16 @@ def save_card(window, tab, picture="", link=""):
     return pop
 
 
+def _see(window, board):
+    def go():
+        url = f"seek://boards/{board['id']}"
+        tab = window.open_page(url)
+        if tab.url != url:  # another board was open there
+            tab.load(url)
+
+    return "Open Board", go
+
+
 def keep_picture(window, board, src, url, title, note):
     boards = window.app.boards
 
@@ -135,7 +145,7 @@ def keep_picture(window, board, src, url, title, note):
     def kept(pic, size):
         if pic and boards.get(board["id"]) is not None:
             boards.add(board, "picture", url, title, note, pic, size)
-            window.toast(f"Saved to {board['title']}")
+            window.toast(f"Saved to {board['title']}", _see(window, board))
         else:
             failed()
 

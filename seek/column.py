@@ -32,7 +32,7 @@ INSET = 10        # rows and highlight, from the column's sides
 PIN = 30          # a pinned tab's square
 MIN_W, MAX_W = 176, 440
 GRIP = 6          # the width handle
-TAB_W, TAB_MIN = 200, 84  # a tab's place in a strip, with room and at the least
+TAB_W, TAB_MIN = 200, 104  # a tab's place in a strip, with room and at the least
 CROWDED = 120     # below this the tabs behind have no close button
 HEAD_W = 150      # a group's heading in a strip, at most
 NEW_W = 34        # the strip's new-tab button
@@ -780,8 +780,7 @@ class Column(Gtk.Box):
         row.set_tooltip_text(f"{tab.display_title}\n{bare(tab.url)}" if tab.url else tab.display_title)
         self.fill_icon(row.icon_slot, tab)
         (row.add_css_class if tab.asleep else row.remove_css_class)("asleep")
-        view = getattr(tab, "view", None)
-        row.audio.set_visible(bool(view is not None and view.is_playing_audio()))
+        row.audio.set_visible(tab.audible)
 
     # -- building -------------------------------------------------------------
 

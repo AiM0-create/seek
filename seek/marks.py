@@ -96,6 +96,13 @@ def _soon(fn):
     GLib.idle_add(lambda: (fn(), False)[1])
 
 
+def let_go(window, node):
+    """Delete it, and offer it back."""
+    marks = window.profile.bookmarks
+    undo = marks.remove(marks.by_id(node["id"]) or node)
+    window.toast("Folder removed" if is_folder(node) else "Bookmark removed", ("Undo", undo))
+
+
 def save_card(window, tab):
     """Keep the page, at once, and show the card that says where. Again on a
     page that is kept: its card."""
@@ -110,10 +117,7 @@ def save_card(window, tab):
 
     def remove():
         pop.popdown()
-        mine = marks.by_id(node["id"])
-        if mine is not None:
-            marks.remove(mine)
-        window.toast("Bookmark removed")
+        let_go(window, node)
 
     box = editor(window, node, pop.popdown, [plate.pill("Remove", remove)])
     box.prepend(plate.label("Bookmarked" if fresh else "In your bookmarks", "plate-title"))
@@ -348,7 +352,7 @@ class MarksBar(Gtk.Box):
         pop.set_child(scroll)
 
     def _right(self, button, n):
-        window, marks = self._window(), self._marks
+        window = self._window()
         menu = Menu()
         if is_folder(n):
             menu.item("Open All in a Group", lambda: open_folder(window, n))
@@ -356,7 +360,7 @@ class MarksBar(Gtk.Box):
             menu.item("Open in New Tab", lambda: window.open_tab(n["url"], after=window.active))
         menu.item("Edit…", lambda: self._edit(n))
         if not is_folder(n) or not n["children"]:
-            menu.item("Delete", lambda: marks.remove(marks.by_id(n["id"]) or n))
+            menu.item("Delete", lambda: let_go(window, n))
         menu.line()
         menu.item("All Bookmarks", lambda: window.open_page("bookmarks"), "Ctrl+Shift+O")
         menu.item("Hide This Bar", lambda: window.app.set_marks_bar(False), "Ctrl+Shift+B")

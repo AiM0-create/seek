@@ -188,4 +188,5 @@ class Sleeper:
                     self.app.archive.add(t.url, t.title)
                 w.close_tab(t, really=True, remember=False)
             if old:
-                w.toast(f"{len(old)} old tab{'s' if len(old) > 1 else ''} closed · seek://closed")
+                w.toast(f"{len(old)} old tab{'s' if len(old) > 1 else ''} closed",
+                        ("See Them", lambda w=w: w.open_page("closed")))

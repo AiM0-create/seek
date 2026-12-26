@@ -150,7 +150,7 @@ window.seek-window, window.seek-window.background { background: @frame; color: @
 .dark .empty-title { color: @ink_dark; }
 button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; color: @muted; box-shadow: none; font-weight: 400; }
 .dark button.empty-go { background: @hover_dark; color: @muted_dark; }
-.card .placeholder { color: @faint; font-size: 9.75pt; }
+.card .placeholder { color: @muted; font-size: 9.75pt; }
 
 /* the folded column, slid out over the page */
 .column { transition: transform 160ms ease-out; }
@@ -167,6 +167,7 @@ button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; co
 .status-line { margin: 0 0 6px 6px; padding: 3px 8px; border-radius: 6px; font-size: 8.625pt;
   background: @ground; color: @muted; border: 1px solid @hairline; }
 .toast { padding: 7px 14px; border-radius: 9px; font-size: 9.375pt; background: @ink; color: @ground; }
+.placeholder link { color: inherit; text-decoration: underline; }
 .toast button { min-height: 0; padding: 0 8px; margin: -2px -6px -2px 0; border-radius: 6px; font-size: 9.375pt; font-weight: 600; color: inherit;
   background: none; box-shadow: none; }
 .toast button:hover { background: alpha(currentColor, 0.15); }
@@ -203,7 +204,7 @@ button.menu-item { padding: 4px 8px; min-height: 0; border-radius: 7px; font-wei
 window.seek-window.dark, window.seek-window.dark.background { background: @frame_dark; color: @ink_dark; }
 .dark .card { background: @ground_dark; border-color: @hairline_dark; }
 .seek-window.private.dark .card { border-color: rgb(139, 108, 240); }
-.dark .card .placeholder { color: @faint_dark; }
+.dark .card .placeholder { color: @muted_dark; }
 .dark .column.over { border-color: @hairline_dark; box-shadow: 0 0 24px rgba(0, 0, 0, 0.40); }
 .dark .loading-line progress { background: @muted_dark; }
 .dark .status-line { background: @ground_dark; color: @muted_dark; border-color: @hairline_dark; }

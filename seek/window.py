@@ -838,7 +838,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
     def _show_players(self):
         playing = []
         for t in self.all_tabs():
-            sound = t.view is not None and t.view.is_playing_audio()
+            sound = t.audible
             if not sound and not t.halted:
                 t.sounding = 0.0
             elif not t.sounding:
@@ -1026,8 +1026,10 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if not host:
             return
         if not dusk.active:
-            self.toast("Pages are darkened while Seek is dark" if self.app.settings["darken_pages"]
-                       else "Dark pages are off: Settings, Appearance")
+            if self.app.settings["darken_pages"]:
+                self.toast("Pages are darkened while Seek is dark")
+            else:
+                self.toast("Light pages aren't darkened", ("Turn On", lambda: self.app.darken(True)))
             return
         on = not tab.darkened
         dusk.choose(tab, on)

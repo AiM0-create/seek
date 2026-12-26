@@ -61,7 +61,7 @@ class BookmarksPage(plate.Listed):
         self._drop(row, lambda moved, low: self._beside(moved, n, low))
         row.append(link)
         row.append(self._edit(n))
-        x = plate.door("window-close-symbolic", "Delete", lambda: self.marks.remove(n))
+        x = plate.door("window-close-symbolic", "Delete", lambda: cards.let_go(self.window, n))
         x.set_margin_end(8)
         row.append(x)
         return row
@@ -120,7 +120,7 @@ class BookmarksPage(plate.Listed):
     def _delete_folder(self, f):
         n = sum(1 for x, *_ in self.marks.walk(f["children"]) if not is_folder(x))
         if not n:
-            self.marks.remove(f)
+            cards.let_go(self.window, f)
             return
         plate.sure(self.window, f"Delete “{f['title']}”?", f"The {n} bookmark{'s' if n > 1 else ''} in it go too. "
                   "This can't be undone.", "Delete", lambda: self.marks.remove(f))

@@ -20,13 +20,13 @@ class Screen:
 
     def heard(self, tab):
         """A page began or stopped making a sound."""
-        if tab.view is not None and tab.view.is_playing_audio():
+        if tab.audible:
             self._timer.start(FIRST_MS, self.look)
         elif self.held:
             self._timer.start(FIRST_MS, self.look)  # between two videos it's no more than a moment
 
     def look(self):
-        playing = [t for t in self.app.every_tab() if t.view is not None and t.view.is_playing_audio()
+        playing = [t for t in self.app.every_tab() if t.audible
                    and (t.floating or t.window.on_screen(t) and not t.window.is_suspended())]
         if not playing:
             self._let_go()

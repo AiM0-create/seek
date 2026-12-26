@@ -137,11 +137,20 @@ class Bookmarks:
         return n
 
     def remove(self, node):
+        """-> what puts it back where it was."""
         for n, _path, where in self.walk():
             if n is node:
+                into, at = self.parent(n), where.index(n)
                 where.remove(n)
                 self.changed()
-                return
+                return lambda: self._put_back(n, into and into["id"], at)
+        return lambda: None
+
+    def _put_back(self, node, into, at):
+        if self.by_id(node["id"]) is None:
+            f = self.by_id(into)
+            (f["children"] if f is not None else self.tree).insert(at, node)
+            self.changed()
 
     def rename(self, node, title, url=None):
         node["title"] = title

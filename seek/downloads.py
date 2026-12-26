@@ -161,7 +161,7 @@ class Downloads:
                 item.state = STOPPED
             else:
                 item.state, item.why = FAILED, err.message
-                self.app._toast(f"Download failed: {err.message}")
+                self.app._toast(f"Download failed: {err.message}", ("Try Again", lambda: item in self.items and self.retry(item)))
 
         def finished(_dl):
             if item.state == UNDERWAY:

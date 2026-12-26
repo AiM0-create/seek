@@ -151,6 +151,23 @@
   // Whether a video worth watching plays, not a picture that moves (screen.py).
   const film = () => [...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended && v.clientWidth >= 200 && v.clientHeight >= 110)
     || !!document.fullscreenElement;
+  // Whether all that plays here is muted: WebKit counts that as a sound too.
+  // A frame of another site can't be asked, so one of any size may be heard.
+  const quiet = (doc = document) => {
+    const on = [...doc.querySelectorAll("video,audio")].filter((m) => !m.paused && !m.ended);
+    if (!on.every((m) => m.muted || !m.volume)) return false;
+    let inside = false;
+    for (const f of doc.querySelectorAll("iframe")) {
+      if (f.clientWidth < 150 || f.clientHeight < 80) continue;
+      if (!f.contentDocument || quiet(f.contentDocument) === false) return false;
+      inside = inside || quiet(f.contentDocument);
+    }
+    return on.length || inside ? true : null;
+  };
+  let wasQuiet = null;
+  const again = () => { const q = quiet(); if (q !== wasQuiet) { wasQuiet = q; post({ type: "sound" }); } };
+  for (const e of ["volumechange", "playing", "pause", "ended"]) document.addEventListener(e, again, true);
+  const shape = () => { const v = bestVideo(); return v && v.videoWidth ? v.videoHeight / v.videoWidth : 0; };
   document.addEventListener("seek-camera-off", () =>
     webkit.messageHandlers.seek.postMessage(JSON.stringify({ type: "camera-off", host: location.hostname })));
 
@@ -286,6 +303,8 @@
     unhide,
     float,
     film,
+    quiet: () => quiet() === true,
+    shape,
     hasVideo: () => !!bestVideo(),
     scroll: () => [scrollX, scrollY],
     scrollTo: (x, y) => scrollTo(x, y),

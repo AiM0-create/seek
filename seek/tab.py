@@ -118,6 +118,7 @@ class Tab:
         self.stirred = 0.0  # when its page last changed its title with nobody looking
         self.session = None  # the page's sessionStorage while asleep
         self.halted = False  # paused from the column's player
+        self.quiet = False  # what plays in it is muted
         self.hushed = False  # muted by it, its sound being out of reach
         self.floating = False
         self.failed = self._failing = False  # what shows says that the page didn't come
@@ -202,8 +203,9 @@ class Tab:
             self.placeholder = Gtk.Label(label=text)
             self.placeholder.add_css_class("placeholder")
             self.placeholder.set_vexpand(True)
+            self.placeholder.connect("activate-link", lambda l, _uri: (l.get_root().app.unfloat(), True)[1])
             self.page.append(self.placeholder)
-        self.placeholder.set_label(text)
+        self.placeholder.set_text(text)
         self.placeholder.set_visible(True)
 
     def make_view(self, related=None, url_for_shield=None, session=None):
@@ -377,7 +379,7 @@ class Tab:
             return "floating"
         if self.dialogs:
             return "asking something"
-        if v.is_playing_audio() or self.halted:
+        if self.audible or self.halted:
             return "playing"
         off = WebKit.MediaCaptureState.NONE
         if any(state != off for state in (v.get_camera_capture_state(), v.get_microphone_capture_state(),
@@ -589,8 +591,31 @@ class Tab:
             self.profile.history.set_title(self.url, self.title)
         self.window.tab_changed(self)
 
+    @property
+    def audible(self):
+        """Playing something that can be heard."""
+        return self.view is not None and self.view.is_playing_audio() and not self.quiet
+
+    def listen(self):
+        """Ask the page whether what plays in it is muted."""
+        if self.view is None or not self.view.is_playing_audio():
+            return
+
+        def said(val):
+            quiet = bool(val is not None and val.to_boolean())
+            if self.view is not None and quiet != self.quiet:
+                self.quiet = quiet
+                self._sounded(self.view)
+
+        self.run("__seek.quiet()", said)
+
     def _on_sound(self, v, _):
-        if v.is_playing_audio() and not self.hushed:
+        self.quiet = False
+        self.listen()
+        self._sounded(v)
+
+    def _sounded(self, v):
+        if v.is_playing_audio() and not self.quiet and not self.hushed:
             self.halted = False  # playing again, whoever started it
             self._began = self._began or time.time()
         elif self._began:
@@ -1033,6 +1058,12 @@ class Tab:
                 menu.insert(WebKit.ContextMenuItem.new_from_gaction(beside, "Open Link Beside This Page", None), i + 1)
             elif act == A.COPY_LINK_TO_CLIPBOARD and hit.context_is_link() and clean(hit.get_link_uri()) != hit.get_link_uri():
                 self._add_clean_link(menu, i, hit.get_link_uri())
+            elif (act == A.OPEN_IMAGE_IN_NEW_WINDOW and hit.context_is_image()
+                    and hit.get_image_uri().lower().startswith(("http://", "https://"))):
+                picture = Gio.SimpleAction.new("open-picture", None)
+                picture.connect("activate", lambda *_, uri=hit.get_image_uri(): self.window.open_from(uri, self))
+                menu.remove(item)
+                menu.insert(WebKit.ContextMenuItem.new_from_gaction(picture, "Open Image in New Tab", None), i)
             elif act in (
                 A.OPEN_IMAGE_IN_NEW_WINDOW,
                 A.OPEN_VIDEO_IN_NEW_WINDOW,

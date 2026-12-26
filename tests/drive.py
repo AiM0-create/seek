@@ -1925,7 +1925,7 @@ def strip_phase(app):
     yield ("wait", 60)
     on, said = highlight_on(more[-1])
     r = bounds(col._slots[more[-1]].child, w)
-    check("top: thirty tabs, the last one in sight", on and col.pitch == 84 and r[0] >= 0 and r[0] + r[2] <= w.root.get_width(),
+    check("top: thirty tabs, the last one in sight", on and col.pitch == 104 and r[0] >= 0 and r[0] + r[2] <= w.root.get_width(),
           f"pitch {col.pitch}, {said}")
     shot(w, "75-top-many")
     for t in more:
@@ -3099,6 +3099,10 @@ def tabs_phase(app):
     yield ("js", c, "window.v = document.querySelector('video'); v.muted = true; v.loop = true; v.play(); 1")
     yield ("wait", 500)
     c.view = loud = Loud(real)
+    c._on_sound(loud, None)
+    yield ("until", lambda: c.quiet, 5)
+    check("a muted film isn't heard", c.quiet and not c.audible)
+    c.listen, c.quiet = (lambda: None), False
     w.update_row(c)
     check("a tab playing out of sight gets a row", w.column.players.get_visible() and len(w.column._playing) == 1)
     shot(w, "43-player")
@@ -3999,6 +4003,7 @@ def asleep_phase(app):
             return self.on
 
     sound, marks = Sound(), []
+    was, e.view, e.listen = e.view, sound, (lambda: None)
     for lasted in (1, 30):
         sound.on = True
         e._on_sound(sound, None)
@@ -4007,6 +4012,8 @@ def asleep_phase(app):
         e._on_sound(sound, None)
         marks.append(bool(e.heard))
         e.heard = 0.0
+    e.view = was
+    del e.listen
     check("a blip isn't a track", marks == [False, True], str(marks))
 
     # Only as many as it takes, the longest left first; never the last one left.
@@ -5108,6 +5115,15 @@ def touches(app):
     check("a notice can be acted on", offered and pressed == ["open"] and not w.toast_box.get_visible(), pressed)
     w.toast("Pinned")
     check("a plain one lets clicks through", w.toast_label.get_next_sibling() is None and not w.toast_box.get_can_target())
+
+    from seek import marks as cards
+    kept = w.profile.bookmarks
+    into = kept.add_folder("Undo", items=[(x, f"https://{x}.example/") for x in ("one", "two", "three")])
+    cards.let_go(w, into["children"][1])
+    gone = len(into["children"])
+    w.toast_label.get_next_sibling().emit("clicked")
+    check("a bookmark let go comes back where it was", gone == 2 and [n["title"] for n in into["children"]] == ["one", "two", "three"],
+          str([n["title"] for n in into["children"]]))
 
     menus, popup = [], Gtk.PopoverMenu.popup
     Gtk.PopoverMenu.popup = lambda p: (menus.append(p), popup(p))

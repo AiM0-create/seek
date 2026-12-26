@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 STYLE = HERE / "style.css"
 SAVE_DELAY_MS = 1500
 FLOAT_SIZE = (480, 270)
-FLOAT_NOTE = "Playing in a floating window · Ctrl+Shift+P to bring it back"
+FLOAT_NOTE = 'Playing in a floating window · <a href="back">Bring It Back</a>'
 KEEP_MS = 5000  # the floating video's button stays this long by itself
 
 
@@ -207,6 +207,12 @@ class SeekApp(Adw.Application):
         self.settings["bookmarks_bar"] = on
         for w in self.windows:
             w.show_marks(on)
+
+    def darken(self, on):
+        self.settings["darken_pages"] = on
+        self.setting_came("darken_pages")
+        if on and not self.dusk.active:
+            self._toast("Pages are darkened while Seek is dark")
 
     def setting_came(self, key):
         """A setting changed elsewhere than on its page: what it does, now."""
@@ -476,6 +482,9 @@ class SeekApp(Adw.Application):
             self.passwords.heard(msg)
         elif msg.get("type") == "picker-done":
             self.picking = None
+        elif msg.get("type") == "sound":
+            for t in self.every_tab():  # it doesn't say whose it is
+                t.listen()
         elif msg.get("type") == "camera-off":
             self._camera_wanted(msg.get("host"))
 
@@ -549,7 +558,8 @@ class SeekApp(Adw.Application):
         tab.floating = True
         self.floating_tab = tab
         tab.page.remove(view)
-        tab._show_placeholder(FLOAT_NOTE)
+        tab._show_placeholder()
+        tab.placeholder.set_markup(FLOAT_NOTE)
         fw = Gtk.Window(title=tab.display_title)
         fw.set_default_size(*FLOAT_SIZE)
         fw.add_css_class("float")
@@ -563,6 +573,16 @@ class SeekApp(Adw.Application):
         fw.add_controller(keys)
         self.float_window = fw
         fw.present()
+
+        def fit(shape):
+            """The window in the video's own shape, its title bar apart."""
+            ratio = shape.to_double() if shape is not None else 0
+            if ratio and self.float_window is fw and view.get_height():
+                wide = min(FLOAT_SIZE[0], int(FLOAT_SIZE[0] * 0.75 / ratio))  # a tall one no taller than a square one
+                bar = fw.get_height() - view.get_height()
+                fw.set_default_size(wide, int(wide * ratio) + bar)
+
+        GLib.timeout_add(300, lambda: tab.run("__seek.shape()", fit) and False)
 
     def _keep_on_top(self, fw, over):
         """A button that opens the desktop's own menu for the window, where
@@ -628,10 +648,10 @@ class SeekApp(Adw.Application):
             self._said_at = now
             self._toast(text)
 
-    def _toast(self, text):
+    def _toast(self, text, *offers):
         w = self._front_window()
         if w:
-            w.toast(text)
+            w.toast(text, *offers)
 
     # -- clearing ------------------------------------------------------------------------
 
