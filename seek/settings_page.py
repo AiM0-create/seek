@@ -531,7 +531,8 @@ class SettingsPage(plate.Page):
     def search(self):
         text = self.find.get_text().strip()
         if not text:
-            self.go(self.section)
+            if not self.chosen.get_visible():  # else a section is on show already: the empty field says so too
+                self.go(self.section)
             return
         self.chosen.set_visible(False)
         self._clear()

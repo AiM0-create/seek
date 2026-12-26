@@ -96,6 +96,7 @@ class Tab:
         self.panels = None  # and that of the panels in it, with the page's address
         self.view = None
         self.native = None  # one of Seek's own pages, in place of a view
+        self.depths = {}  # how far down each of Seek's own pages it left was scrolled, by address
         self.trail, self.onward = [], []  # what Back and Forward go to where a page of Seek's own is on the way
         self.here = None  # the address of the page that is there; url may be one on its way
         self._asked = None  # the address you chose, until its page comes
@@ -314,7 +315,10 @@ class Tab:
 
     def _step(self, there, here):
         here.append(self.native.spot() if self.native is not None else self.url)
-        self._load(there.pop())
+        url = there.pop()
+        self._load(url)
+        if self.native is not None:
+            self.native.scroll_down(self.depths.get(url, 0))
 
     def _load(self, url):
         self.url = url
@@ -363,6 +367,7 @@ class Tab:
     def _drop_native(self):
         page, self.native = self.native, None
         if page is not None:
+            self.depths[page.spot()] = page.depth()
             page.gone()
             self.page.remove(page)
             self.title = ""
@@ -1124,7 +1129,7 @@ class Tab:
             aloft = Gio.SimpleAction.new("float", None)
             aloft.connect("activate", lambda *_: self.window.app.toggle_float(self))
             menu.prepend(WebKit.ContextMenuItem.new_separator())
-            menu.prepend(WebKit.ContextMenuItem.new_from_gaction(aloft, "Float the Video", None))
+            menu.prepend(WebKit.ContextMenuItem.new_from_gaction(aloft, "Bring the Video Back" if self.floating else "Float the Video", None))
         # Only what is the web's: not a file of yours a page points at.
         src = hit.get_image_uri() if hit.context_is_image() else ""
         link = hit.get_link_uri() if hit.context_is_link() else ""

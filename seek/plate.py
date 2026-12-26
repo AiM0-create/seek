@@ -165,7 +165,8 @@ class Page(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
         load_css()
         self.add_css_class("plate")
-        self.tab = tab
+        self.tab, self.place = tab, tab.url
+        self.scroller = None
         self.find = None  # the field Ctrl+F goes to
         self._watched = []
         mouse = Gtk.GestureClick(button=0, propagation_phase=Gtk.PropagationPhase.CAPTURE)
@@ -190,9 +191,27 @@ class Page(Gtk.Box):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             GLib.idle_add(lambda: self.tab.native is self and go() and False)
 
+    def depth(self):
+        return self.scroller.get_vadjustment().get_value() if self.scroller is not None else 0
+
+    def scroll_down(self, to):
+        """Where it was scrolled to before, as soon as it is long enough again."""
+        tries = [60]  # frames
+
+        def tick(*_):
+            tries[0] -= 1
+            at = self.scroller.get_vadjustment()
+            if at.get_upper() - at.get_page_size() >= to - 1:
+                at.set_value(to)
+                return False
+            return tries[0] > 0
+
+        if to and self.scroller is not None:
+            self.add_tick_callback(tick)
+
     def spot(self):
         """The address that brings one back to where this page is now."""
-        return self.tab.url
+        return self.place
 
     @property
     def window(self):
@@ -205,6 +224,7 @@ class Page(Gtk.Box):
     def column(self, child, width=640):
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True, vexpand=True)
         scroller.set_child(Adw.Clamp(maximum_size=width, tightening_threshold=width, child=child))
+        self.scroller = scroller
         return scroller
 
     def focus_find(self):

@@ -1753,7 +1753,7 @@ def marks_phase(app):
     folder.popdown()
     for i in range(30):
         marks.add(f"Number {i}", f"https://n{i}.example/")
-    yield ("wait", 400)
+    yield ("until", lambda: bar.line.fit > 3, 6)
     fit = bar.line.fit
     more = bar.line.more
     check("what doesn't fit is behind »", 3 < fit < 33 and more.get_child_visible()
@@ -2611,6 +2611,24 @@ def pages_phase(app):
     check("from a website back to Seek's page", st.url == "seek://passwords" and st.view is None, st.url)
     st.load("seek://settings")
     yield ("wait", 300)
+    st.native.go(2)
+    yield ("until", lambda: st.native.scroller.get_vadjustment().get_upper() > 900, 6)  # laid out late here
+    st.native.scroller.get_vadjustment().set_value(120)
+    st.native.away("memory")
+    yield ("wait", 300)
+    st.back()
+    yield ("until", lambda: st.native.depth() == 120, 3)
+    check("Back returns to where it was scrolled", st.native.section == 2 and st.native.depth() == 120, str(st.native.depth()))
+    class Side:  # the mouse's own buttons
+        def __init__(self, n): self.n = n
+        def get_current_button(self): return self.n
+        def set_state(self, _s): pass
+    st.native._on_mouse(Side(9))
+    yield ("wait", 300)
+    went = st.url
+    st.native._on_mouse(Side(8))
+    yield ("wait", 300)
+    check("the mouse's side buttons go forward and back", went == "seek://memory" and st.url == "seek://settings/tabs", f"{went} {st.url}")
     s = st.native
     s.find.set_text("cookies")
     yield ("wait", 400)

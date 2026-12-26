@@ -45,7 +45,8 @@
 - **Float is a button now,** in the address bar while a page has a video, and in the video's right-click menu.
 - **YouTube's floating video sits straight,** with no black band above it and nothing cut off below.
 - **Settings stays in one tab.** Sync, Passwords, Spaces and the rest open where you are instead of each in a new tab, with
-  "Settings" at their top to go back to the section you were in. Back and Forward work between all of Seek's own pages.
+  "Settings" at their top to go back to the section you were in, scrolled as you left it. Back and Forward work between
+  all of Seek's own pages.
 - **Board folders are frosted again** with Glass on, under any colour and pattern.
 - **Video calls are one switch** in Settings: in your other browser, or not.
 - **Spaces are there from the first one,** with + for the next, instead of showing up once there are two.
