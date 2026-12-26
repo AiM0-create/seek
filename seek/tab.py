@@ -992,6 +992,29 @@ class Tab:
         action.connect("activate", lambda *_: self.window.copy_clean(link))
         menu.insert(WebKit.ContextMenuItem.new_from_gaction(action, "Copy Clean Link", None), i + 1)
 
+    def _add_page_items(self, menu, chosen):
+        """For the page itself, or the words chosen in it, what a browser's menu is opened for."""
+        w = self.window
+        at = next((i for i, item in enumerate(menu.get_items()) if item.get_stock_action() == WebKit.ContextMenuAction.INSPECT_ELEMENT),
+                  menu.get_n_items())
+        if at and menu.get_item_at_position(at - 1).is_separator():
+            at -= 1
+
+        def search(value):
+            words = " ".join((value.to_string() if value is not None else "").split())[:300]
+            if words:
+                w.open_from(w.app.settings.search_url(words), self, select=True)
+
+        items = [("search-chosen", "Search the Web for This", lambda: self.run("String(getSelection())", search))] if chosen else [
+            ("page-bookmark", "Bookmark This Page", w.bookmark), ("page-board", "Save to a Board…", w.save_to_board),
+            ("page-find", "Find on the Page", w.open_find), ("page-reader", "Reading Mode", w.toggle_reader),
+            ("page-save", "Save Page…", w.save_page), ("page-print", "Print…", w.print_page)]
+        menu.insert(WebKit.ContextMenuItem.new_separator(), at)
+        for i, (name, label, fn) in enumerate(items, at + 1):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda *_, fn=fn: fn())
+            menu.insert(WebKit.ContextMenuItem.new_from_gaction(action, label, None), i)
+
     def _on_context_menu(self, v, menu, hit):
         A = WebKit.ContextMenuAction
         for i, item in enumerate(list(menu.get_items())):
@@ -1022,6 +1045,9 @@ class Tab:
         link = hit.get_link_uri() if hit.context_is_link() else ""
         src = src if src.startswith(("http://", "https://", "data:image/")) else ""
         link = link if link.lower().startswith(("http://", "https://")) else ""
+        plain = not (hit.context_is_link() or hit.context_is_image() or hit.context_is_media() or hit.context_is_editable())
+        if plain and not self.window.little:
+            self._add_page_items(menu, hit.context_is_selection())
         if src or link:
             menu.append(WebKit.ContextMenuItem.new_separator())
         for name, what in (("Picture", {"picture": src}), ("Link", {"link": link})):

@@ -25,6 +25,7 @@ class ImportPanel(Gtk.Box):
         self.found = None
         self.want = {"bookmarks": True, "history": True, "passwords": True, "tabs": False}
         self.replace = False
+        self.when_brought = lambda: None
         self.card = plate.vbox("plate-card")
         self.append(self.card)
         foot = Gtk.Box(spacing=8)
@@ -101,6 +102,10 @@ class ImportPanel(Gtk.Box):
         self.want[kind] = on
         self.go.set_sensitive(any(self.want[k] and self.found[k] for k, _n in KINDS))
 
+    def brought(self):
+        """Whether anything has come from a browser yet."""
+        return bool(self._records())
+
     def bring(self):
         app, found, key = self.page.app, self.found, self.profile.key
         into = self.page.tab.profile
@@ -127,6 +132,7 @@ class ImportPanel(Gtk.Box):
         self.replace = False
         self._draw()
         self.said.set_label(" · ".join(said))
+        self.when_brought()
         if self.want["passwords"] and found["passwords"] and app.passwords.store.available:
             self._bring_passwords(said)
 

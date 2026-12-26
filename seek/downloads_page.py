@@ -102,16 +102,7 @@ class DownloadsPage(plate.Listed):
         return row
 
     def _launch(self, item, folder):
-        launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(item.path))
-        window = self.window
-
-        def done(l, res):
-            try:
-                (l.open_containing_folder_finish if folder else l.launch_finish)(res)
-            except GLib.Error:
-                window.toast("Couldn't open the folder" if folder else f"No app opens {item.name}")
-
-        (launcher.open_containing_folder if folder else launcher.launch)(window, None, done)
+        D.launch(self.window, item, folder)
 
     def _folders(self):
         from .folders_card import manage

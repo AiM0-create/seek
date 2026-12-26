@@ -1,10 +1,13 @@
 """What a window does with the page in front: reading mode, bookmarks, boards,
 the panel for questions, zoom, printing. A part of BrowserWindow (window.py)."""
 
+import re
+
 import gi
 
+gi.require_version("Gtk", "4.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import WebKit  # noqa: E402
+from gi.repository import GLib, Gtk, WebKit  # noqa: E402
 
 from . import storage  # noqa: E402
 from .address import clean  # noqa: E402
@@ -127,3 +130,26 @@ class PageActions:
         if tab is None or tab.view is None:
             return
         WebKit.PrintOperation.new(tab.view).run_dialog(self)
+
+    def save_page(self, tab=None):
+        """The page as one file that opens again in Seek, without its SVG pictures: WebKit takes those for frames."""
+        tab = tab or self.page_tab()
+        if tab is None or tab.view is None:
+            return
+        view = tab.view
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", tab.title or "").strip(" .")[:80] or "page"
+
+        def saved(v, result):
+            try:
+                self.toast("The page is saved" if v.save_to_file_finish(result) else "The page couldn't be saved")
+            except GLib.Error as e:
+                self.toast(f"The page couldn't be saved: {e.message}")
+
+        def chosen(dialog, result):
+            try:
+                file = dialog.save_finish(result)
+            except GLib.Error:
+                return  # put away
+            view.save_to_file(file, WebKit.SaveMode.MHTML, None, saved)
+
+        Gtk.FileDialog(title="Save page", initial_name=f"{name}.mhtml").save(self, None, chosen)

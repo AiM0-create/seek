@@ -39,6 +39,12 @@ class Row:
         return text_of(self.title, self.detail if isinstance(self.detail, str) else "", self.also, section, group)
 
 
+def _restart_for_camera(page, on):
+    from . import web
+    if on != web.camera:
+        page.app.ask_restart(f"The camera is switched {'on' if on else 'off'}")
+
+
 def toggle(key, then=None):
     def control(page):
         def changed(on):
@@ -229,7 +235,7 @@ SECTIONS = [
             Row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. "
                 "Ctrl+Shift+L switches the site you're on", toggle("darken_pages", lambda page, _on: page.app.dusk.refresh()),
                 "dark mode night dusk black websites"),
-            Row("Tab position", "At a side, or in a row. Ctrl+S hides them until the pointer is at that edge", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
+            Row("Tab position", "Ctrl+S hides the tabs", choice(plate.segmented, "sidebar_side", [("left", "Left"), ("right", "Right"), ("top", "Top"),
                                                                         ("bottom", "Bottom")], _set_side),
                 "where the tabs are bar sidebar column move side left right top bottom strip vertical horizontal fold hide collapse"),
             Row("Address bar above the page", "Back, forward, reload, the address and the page's menu. Off, Ctrl+L or Ctrl+T "
@@ -300,7 +306,7 @@ SECTIONS = [
             Row("Ask for https first", "The plain http page opens only when a site has no secure one",
                 toggle("https_first"), "encrypted secure tls ssl http"),
             Row("Let sites ask for the camera", "Each site asks first, and nothing opens before you say yes. Off, no page can reach "
-                "it at all. From the next start of Seek", toggle("camera"), "webcam video permission microphone photo"),
+                "it at all. Counts once Seek has started again", toggle("camera", _restart_for_camera), "webcam video permission microphone photo"),
             Row("Block third-party cookies", "Cookies from sites other than the one you're on",
                 toggle("block_third_party_cookies", lambda page, _on: page.app.apply_cookies()), "tracking"),
         ]),

@@ -241,7 +241,7 @@ class Listed(Page):
         return card
 
     def nothing(self, text):
-        self.groups.append(label(text, "plate-nothing", halign=Gtk.Align.CENTER))
+        self.groups.append(label(text, "plate-nothing", wrap=True, halign=Gtk.Align.CENTER, justify=Gtk.Justification.CENTER))
 
     def words(self):
         """What is looked for."""

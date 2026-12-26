@@ -94,6 +94,8 @@ class Peek(Gtk.Box):
         self.tab = tab
         self.panel.append(tab.page)
         self.update()
+        ok, page = w.stack.compute_bounds(w.card)  # under the address bar, not across it
+        self._bin.set_margin_top(INSET + (int(page.get_y()) if ok else 0))
         self.set_visible(True)
         self._bin.come_in()
         w.app.shield.when_ready(lambda: self.tab is tab and tab.view is None and self._load(tab, uri))

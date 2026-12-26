@@ -209,6 +209,7 @@ class Column(Gtk.Box):
         self.width = clamp_width(settings["sidebar_width"])
 
         self.across = False
+        self.bar_says = False  # the address bar is there too
         self.pitch = TAB_W  # a tab's place in a strip: narrower as there are more
 
         root = Gtk.Overlay()
@@ -458,7 +459,7 @@ class Column(Gtk.Box):
     def show_folded(self, folded):
         self.fold_button.set_icon_name(f"sidebar-show{'-right' if self.side == 'right' else ''}-symbolic")
         what = "the tabs" if self.across else "the tab column"
-        self.fold_button.set_tooltip_text(f"Keep {what} open (Ctrl+S)" if folded else f"Collapse {what} (Ctrl+S)")
+        self.fold_button.set_tooltip_text(f"Show {what} (Ctrl+S)" if folded else f"Hide {what} (Ctrl+S)")
 
     def _layout_controls(self):
         """The window's own buttons, on the column's outer corner; in a strip,
@@ -582,6 +583,11 @@ class Column(Gtk.Box):
             return
         host = host_of(url) or bare(url)
         if not host or not url.startswith(("http://", "https://")):
+            self.site_button.set_visible(False)
+            self._site_spacer.set_visible(True)
+            return
+        if self.across and self.bar_says:
+            # A strip's room is the tabs': the address bar has the site and its card.
             self.site_button.set_visible(False)
             self._site_spacer.set_visible(True)
             return
@@ -1194,7 +1200,9 @@ class Column(Gtk.Box):
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         pop.set_pointing_to(rect)
         pop.connect("closed", lambda p: GLib.idle_add(_unparent, p))
-        pop.popup()
+        # GTK puts the lines between its parts in when idle: opened before
+        # that, the menu is too short by them and hides its last item.
+        GLib.idle_add(lambda: pop.get_parent() and pop.popup())
 
     def tab_menu(self, tab):
         """The right-click menu's model for `tab`."""

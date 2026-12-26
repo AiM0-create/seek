@@ -65,7 +65,13 @@ class WelcomePage(plate.Page):
         self.back.set_sensitive(self.at > 0)
         last = self.at == len(self.steps) - 1
         self.next.set_label("Start Browsing" if last else "Continue")
+        self.next.add_css_class("main")
         self.skip.set_visible(not last)
+        if self.steps[self.at] is self.panel.get_parent() and self.panel.profiles and not self.panel.brought():
+            # One button in front: going on brings nothing over, and says so.
+            self.next.set_label("Not Now")
+            self.next.remove_css_class("main")
+            self.skip.set_visible(False)
         dot = self.dots.get_first_child()
         for n in range(len(self.steps)):
             (dot.add_css_class if n == self.at else dot.remove_css_class)("on")
@@ -110,6 +116,7 @@ class WelcomePage(plate.Page):
     def _bring(self):
         box = self._step("Bring things over", "Your bookmarks, history and passwords, from the browser you use now.")
         self.panel = ImportPanel(self)
+        self.panel.when_brought = lambda: self.go(self.at)
         box.append(self.panel)
         return box
 

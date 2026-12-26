@@ -11,6 +11,12 @@ from gi.repository import Gdk, Gtk, WebKit  # noqa: E402
 
 MOST = 1000  # matches counted
 
+# WebKit marks every match yellow and the one you are at in the palest grey.
+HERE = """(() => { const s = window.__seekHere = window.__seekHere || new CSSStyleSheet();
+s.replaceSync('::selection{background:#ff9632 !important;color:#000 !important}');
+document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((x) => x !== s), s]; })()"""
+GONE = "if (window.__seekHere) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__seekHere)"
+
 
 class FindBar(Gtk.Box):
     def __init__(self, window):
@@ -43,6 +49,11 @@ class FindBar(Gtk.Box):
         tab = self._window().page_tab()
         return tab.view if tab is not None else None
 
+    def _mark(self, script):
+        tab = self._window().page_tab()
+        if tab is not None:
+            tab.run(script)
+
     def open(self):
         self.set_visible(True)
         self.entry.grab_focus()
@@ -55,6 +66,7 @@ class FindBar(Gtk.Box):
         v = self._view()
         if v is not None:
             v.get_find_controller().search_finish()
+            self._mark(GONE)
             v.grab_focus()
 
     def again(self):
@@ -69,11 +81,13 @@ class FindBar(Gtk.Box):
         fc = v.get_find_controller()
         if not text:
             fc.search_finish()
+            self._mark(GONE)
             self.count.set_label("")
             return
         how = WebKit.FindOptions.CASE_INSENSITIVE | WebKit.FindOptions.WRAP_AROUND
         fc.count_matches(text, how, MOST)
         fc.search(text, how, MOST)
+        self._mark(HERE)
 
     def step(self, by):
         v = self._view()

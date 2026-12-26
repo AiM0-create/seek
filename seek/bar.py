@@ -82,12 +82,14 @@ class AddressBar(Gtk.WindowHandle):
         self.reload.set_icon_name("process-stop-symbolic" if loading else "view-refresh-symbolic")
         self.reload.set_tooltip_text("Stop (Esc)" if loading else "Reload (Ctrl+R)")
         url = tab.url if tab is not None else ""
-        if url and url != "about:blank":
+        if url and url != "about:blank" and tab.native is None:
             before, name, after = (GLib.markup_escape_text(p) for p in at_rest(url))
             dim = lambda t: f'<span alpha="{int(DIM * 100)}%">{t}</span>' if t else ""  # noqa: E731
             plain = url.startswith("http://") and not is_local(host_of(url))
             self.label.set_markup(dim("Not secure — " if plain else "") + dim(before)
                                   + f'<span weight="500">{name}</span>' + dim(after))
+        elif tab is not None and tab.native is not None:
+            self.label.set_label(tab.title)
         else:
             self.label.set_markup(f'<span alpha="{int(DIM * 100)}%">Search or enter address</span>')
         web = url.startswith(("http://", "https://"))
@@ -110,7 +112,7 @@ class AddressBar(Gtk.WindowHandle):
         menu.item("Zoom In", lambda: win().zoom(0.1), "Ctrl++")
         menu.item("Zoom Out", lambda: win().zoom(-0.1), "Ctrl+−")
         menu.item("Actual Size", lambda: win().zoom(0), "Ctrl+0")
-        menu.item("Reading Mode", lambda: win().toggle_reader(), "Ctrl+Shift+R")
+        menu.item("Leave Reading Mode" if win().page_tab() and win().page_tab().reading else "Reading Mode", lambda: win().toggle_reader(), "Ctrl+Shift+R")
         menu.item("Darken This Site, or Not", lambda: win().toggle_dusk(), "Ctrl+Shift+L")
         menu.item("Hide Elements…", lambda: win().start_hiding(), "Ctrl+Shift+H")
         menu.item("Float the Video" if win().app.floating_tab is None else "Bring the Video Back", lambda: win().app.toggle_float(), "Ctrl+Shift+P")
@@ -118,6 +120,7 @@ class AddressBar(Gtk.WindowHandle):
             menu.item("Separate the Two Pages", lambda: win().separate(win().active))
         menu.line()
         menu.item("Ask About This Page", lambda: win().show_aside(), "Ctrl+Shift+A")
+        menu.item("Save Page…", lambda: win().save_page())
         menu.item("Print…", lambda: win().print_page(), "Ctrl+P")
 
     def address_spot(self):

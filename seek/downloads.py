@@ -10,8 +10,9 @@ from pathlib import Path
 
 import gi
 
+gi.require_version("Gtk", "4.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import GLib, WebKit  # noqa: E402
+from gi.repository import Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import folders, storage  # noqa: E402
 from .web import host_of  # noqa: E402
@@ -28,6 +29,18 @@ def size_text(n):
         if n < 1000 or unit == "GB":
             return f"{n:.0f} {unit}" if unit in ("bytes", "KB") or n >= 100 else f"{n:.1f} {unit}"
         n /= 1000
+
+
+def launch(window, item, folder=False):
+    """The file of `item` in the app for it, or the folder it is in."""
+    def done(l, res):
+        try:
+            (l.open_containing_folder_finish if folder else l.launch_finish)(res)
+        except GLib.Error:
+            window.toast("Couldn't open the folder" if folder else f"No app opens {item.name}")
+
+    launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(item.path))
+    (launcher.open_containing_folder if folder else launcher.launch)(window, None, done)
 
 
 class Item:
@@ -158,7 +171,10 @@ class Downloads:
                         item.size = Path(item.path).stat().st_size
                     except OSError:
                         pass
-                    self.app._toast(f"Downloaded {item.name} to {Path(item.path).parent.name}")
+                    w = self.app._front_window()
+                    if w:
+                        w.toast(f"Downloaded {item.name} to {Path(item.path).parent.name}",
+                                ("Open", lambda: launch(w, item)), ("Show in Folder", lambda: launch(w, item, True)))
             item.download = None
             self.changed()
 

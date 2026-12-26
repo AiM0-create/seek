@@ -44,6 +44,7 @@ FAST = 0.5
 PAST_MS = 1200    # they wait this long for a pointer that overshot, onto the desktop's own bar
 GRACE_MS = 300    # before a folded column goes back, once the pointer has left
 TOAST_MS = 2600
+OFFER_MS = 8000
 PICTURE_MS = 1000  # after the last change of tab: a picture taken during a glide drops a frame
 LINK_MS = 120     # a link's address goes this long after the pointer has left it
 
@@ -259,19 +260,18 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         pointer.connect("motion", self._mind_the_link)
         self.card.add_controller(pointer)
 
-        self.toast_label = Gtk.Label()
-        self.toast_label.add_css_class("toast")
-        self.toast_label.set_halign(Gtk.Align.CENTER)
-        self.toast_label.set_valign(Gtk.Align.END)
-        self.toast_label.set_margin_bottom(28)
-        self.toast_label.set_can_target(False)
-        self.toast_label.set_visible(False)
-        self.card.add_overlay(self.toast_label)
+        self.toast_box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=28, visible=False)
+        self.toast_box.add_css_class("toast")
+        self.toast_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE)
+        self.toast_box.append(self.toast_label)
+        self.card.add_overlay(self.toast_box)
 
         self.find_bar = FindBar(self)
         self.card.add_overlay(self.find_bar)
 
         self.field = Field(self)
+        for prop in ("default-width", "maximized"):
+            self.connect(f"notify::{prop}", lambda w, _p: w.field.get_visible() and w.field.follow())
         self.card.add_overlay(self.field)
 
     def _build_drops(self):
@@ -304,6 +304,9 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.bar.set_visible(self.app.settings["show_address"] or self.column.side == "bottom")
         self.empty_go.set_visible(not self.bar.get_visible())  # the row has the same
         self.bar.show(self.active)
+        self.column.bar_says = self.bar.get_visible()
+        if self.active is not None:
+            self.column.set_site(self.active.url, self.active.safe or self.active.url.startswith("file://"))
 
     def _set_card_gap(self, gap):
         for side in ("top", "bottom", "start", "end"):
@@ -370,6 +373,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if folded == self.folded:
             return
         self.folded = folded
+        if self.field.get_visible():
+            self.field.follow()
         self.bar.tabs.set_visible(folded)
         self._came_from_afar = False  # collapsed from a button there: not out again at once
         self._near.stop()
@@ -688,6 +693,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if prev is not None and prev is not tab:
             self._leave(prev)
             self.update_row(prev)
+            self._link_timer.stop()
+            self._hide_link()  # of the page that was in front
         self.preview.hide()
         if tab.asleep and tab is not self.cover.of:
             self.cover.lay(tab)
@@ -712,6 +719,10 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         self.find_bar.again()
         if tab.view and not self.field.get_visible():
             tab.view.grab_focus()
+        elif tab.native is not None and not self.field.get_visible():
+            at = self.get_focus()
+            if at is None or not at.is_ancestor(tab.native):
+                self.set_focus(None)  # not on the window's first button, as GTK would have it
         self.app.save_soon()
 
     def close_tab(self, tab, really=False, remember=True):
@@ -921,6 +932,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if tab is not self.active:
             return
         self.bar.show(tab)
+        if self.field.get_visible():
+            self.field.follow()  # the bar has other buttons for another page
         if tab is None:
             self.set_title("Seek")
             self.column.set_site("", False)
@@ -935,6 +948,8 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if tab is not self.active:
             return
         self.bar.show(tab)
+        if self.field.get_visible():
+            self.field.follow()  # the bar has other buttons for another page
         if tab is not None and tab.loading and tab.progress < 1.0:
             self.progress.set_fraction(max(0.08, tab.progress))
             self.progress.set_visible(True)
@@ -969,10 +984,18 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         if tab is self.cover.of:
             self.cover.lift(after)
 
-    def toast(self, text):
+    def toast(self, text, *offers):
+        """A line at the bottom for a moment; longer with `offers`, (label, function) each, to press."""
         self.toast_label.set_label(text)
-        self.toast_label.set_visible(True)
-        self._toast_timer.start(TOAST_MS, self.toast_label.set_visible, False)
+        while (b := self.toast_label.get_next_sibling()) is not None:
+            self.toast_box.remove(b)
+        for label, fn in offers:
+            b = Gtk.Button(label=label)
+            b.connect("clicked", lambda _b, fn=fn: (self.toast_box.set_visible(False), fn()))
+            self.toast_box.append(b)
+        self.toast_box.set_can_target(bool(offers))
+        self.toast_box.set_visible(True)
+        self._toast_timer.start(OFFER_MS if offers else TOAST_MS, self.toast_box.set_visible, False)
 
     def peek(self, uri, from_tab):
         self.peek_panel.open(uri, from_tab)
@@ -1026,7 +1049,7 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         menu.line()
         if self.space is not None:
             menu.item("New Space…", self.new_space)
-        menu.item("Collapse Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
+        menu.item("Hide Tabs" if not self.folded else "Show Tabs", lambda: self.fold(not self.folded), "Ctrl+S")
         if not self.bar.get_visible():
             menu.item("Show the Address Bar", lambda: self.app.set_address_bar(True))
         menu.item("Group Tabs by Site", self.group_by_site, "Ctrl+Alt+S")

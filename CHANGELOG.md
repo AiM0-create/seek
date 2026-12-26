@@ -23,7 +23,17 @@
 - **Backspace gets past the first letter** in the search box: the address filled in no longer comes back as you delete it.
 - **Hidden tabs moved to another side** stay hidden there, instead of standing half out.
 - **Keep on Top** on the floating video opens the menu with Always on Top, in one press.
-- **The camera switched off is said,** with the switch, when a page asks for it.
+- **The camera switched off is said,** with the switch, when a page asks for it. **Restart Now** makes it count at once, and
+  your tabs come back.
+- **A finished download can be opened** from the notice, or shown in its folder.
+- **Save Page…** in the page's menu keeps a page with its photos, as one file. Drawings in the SVG format are left out: WebKit can't bring those back.
+- **Right-click on a page** offers Bookmark, Save to a Board, Find, Reading Mode, Save and Print; on chosen words, a search for them.
+- **Find marks where you are** in orange, among the yellow.
+- **Menus and hover tips are Seek's own greys,** and a tab's menu no longer hides its last line, Close.
+- **The address box opens in its place** in a new window, and stays there while the window's size changes.
+- **Peek opens under the address bar,** not across it.
+- **Tabs in a row have more room:** the site's name is in the address bar, so the row leaves it out.
+- **The welcome says Not Now** where going on brings nothing over.
 - **The screen stays on** while a video plays with sound.
 - **Separate the Two Pages** is in the main menu and the page's.
 - **A page's site card scrolls** where it's taller than the screen, instead of vanishing.

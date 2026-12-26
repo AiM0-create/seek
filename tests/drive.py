@@ -1127,7 +1127,7 @@ def lifecycle(app):
 
     # -- the field, toast and find bar stack above a Peek; keys act on the Peek
     order = overlay_children(w.card)
-    above = all(order.index(x) > order.index(peek) for x in (w.field, w.toast_label, w.find_bar))
+    above = all(order.index(x) > order.index(peek) for x in (w.field, w.toast_box, w.find_bar))
     w.peek(f"{BASE}/page2.html?stack", a)
     yield ("until", lambda: peek.tab is not None and loaded(peek.tab, "stack")(), 10)
     key(w, Gdk.KEY_l, C)
@@ -2807,7 +2807,7 @@ def field_phase(app):
     ok = yield ("until", loaded(t, "article"), 15)
     check("and goes there", ok and bar.forward.get_sensitive(), t.url)
     key(w, Gdk.KEY_l, C)
-    yield ("wait", 500)
+    yield ("until", lambda: all(abs(p - q) <= 3 for p, q in zip(bounds(bar.address, w.card)[:3], bounds(w.field.entry, w.card)[:3])), 5)
     a, f = bounds(bar.address, w.card), bounds(w.field.entry, w.card)
     check("Ctrl+L edits the address in its place", all(abs(p - q) <= 3 for p, q in zip(a[:3], f[:3])), f"{a} {f}")
     type_in(w, "exam")
@@ -2864,8 +2864,14 @@ def field_phase(app):
           and sum(n["title"] == "Brought" for n in marks.items()) == 1, panel.said.get_label())
 
     # The welcome.
+    record = import_page.RECORD.read_bytes()
+    import_page.RECORD.unlink()
     w.open_page("welcome")
     page = w.active.native
+    page.go(1)
+    check("welcome: going on without bringing says so", page.next.get_label() == "Not Now" and not page.skip.get_visible(), page.next.get_label())
+    import_page.RECORD.write_bytes(record)
+    page.go(0)
     for i, name in enumerate(("what", "bring", "look", "links")):
         yield ("wait", 600)
         shot(w, f"37-welcome-{name}")
@@ -5089,6 +5095,38 @@ def touches(app):
     still = w.link_label.get_visible()
     yield ("wait", 250)
     check("and goes a moment after", still and not w.link_label.get_visible())
+    w.show_link("https://example.com/somewhere")
+    w.select(a)
+    check("another tab in front takes it away at once", not w.link_label.get_visible())
+    w.select(b)
+
+    pressed = []
+    w.toast("Downloaded film.webm", ("Open", lambda: pressed.append("open")), ("Show in Folder", lambda: pressed.append("folder")))
+    b1 = w.toast_label.get_next_sibling()
+    offered = w.toast_box.get_visible() and w.toast_box.get_can_target() and b1.get_label() == "Open"
+    b1.emit("clicked")
+    check("a notice can be acted on", offered and pressed == ["open"] and not w.toast_box.get_visible(), pressed)
+    w.toast("Pinned")
+    check("a plain one lets clicks through", w.toast_label.get_next_sibling() is None and not w.toast_box.get_can_target())
+
+    menus, popup = [], Gtk.PopoverMenu.popup
+    Gtk.PopoverMenu.popup = lambda p: (menus.append(p), popup(p))
+    w.column._popup_menu(w.column.menu_button, a, 4, 4)
+    yield ("until", lambda: menus and menus[0].get_mapped(), 5)
+    yield ("wait", 500)
+    Gtk.PopoverMenu.popup = popup
+    scroller = menus[0].get_first_child().get_first_child()
+    adj = scroller.get_vadjustment()
+    check("a tab's menu shows its last line", adj.get_upper() <= adj.get_page_size() + 1, f"{adj.get_upper()} in {adj.get_page_size()}")
+    menus[0].popdown()
+    menus.clear()
+
+    app.ask_restart("The camera is switched on")
+    yield ("wait", 300)
+    d = w.get_visible_dialog()
+    check("a switch that needs a new start offers it", d is not None and d.get_response_label("yes") == "Restart Now"
+          and d.get_response_label("no") == "Later" and not app.again)
+    d.force_close()
 
     w.copy_clean("https://example.com/a?id=3&utm_source=x&fbclid=y")
     got = []

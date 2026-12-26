@@ -28,7 +28,7 @@ from . import covers, dusk, early, ease, groups, memory, news, passwords, screen
 from .archive import Archive  # noqa: E402
 from .ask import ask  # noqa: E402
 from .scalebin import cut  # noqa: E402
-from .downloads import Downloads  # noqa: E402
+from .downloads import UNDERWAY, Downloads  # noqa: E402
 from .loadqueue import LoadQueue, turns  # noqa: E402
 from .shield import Shield  # noqa: E402
 from .sleeper import Sleeper  # noqa: E402
@@ -115,6 +115,8 @@ class SeekApp(Adw.Application):
         self.content = Content(self)
         self.dusk = dusk.Dusk(self)
         self.screen = screen.Screen(self)
+        self.again = False  # start anew once it has quit
+        self._came_again = os.environ.pop("SEEK_AGAIN", None) is not None
         self._told_camera = set()  # the sites whose wish for the camera was told of
         self.passwords = passwords.Passwords(self)
         self._models = None  # llm.py, once somebody asks
@@ -309,7 +311,7 @@ class SeekApp(Adw.Application):
     # -- session ---------------------------------------------------------------
 
     def _restore(self):
-        if not self.settings["restore_session"]:
+        if not self.settings["restore_session"] and not self._came_again:
             return False
         windows = session.parse_session(storage.read_json(storage.SESSION_FILE, None))
         if not windows:
@@ -416,6 +418,19 @@ class SeekApp(Adw.Application):
         self.unfloat(bring_back=False)
         self._leave(lambda: True)
 
+    def restart(self):
+        """Quit, and start again with the same tabs (main)."""
+        self.again = True
+        self.quit_all()
+
+    def ask_restart(self, title, tab=None):
+        """For a setting that counts from the next start."""
+        gone = " Private windows close for good." if self.main_windows(private=True) else ""
+        if any(i.state == UNDERWAY for i in self.downloads.items):
+            gone += " The downloads under way stop."
+        ask(self._front_window(), title, f"It counts once Seek has started again. Your tabs come back.{gone}", "Later", "Restart Now",
+            lambda yes: yes and self.restart(), danger=False, tab=tab)
+
     def _leave(self, still):
         """Quit once the session cookies set last are written (jar.py), if
         `still` says so by then."""
@@ -475,10 +490,10 @@ class SeekApp(Adw.Application):
         def answered(yes):
             if yes:
                 self.settings["camera"] = True
-                w.toast("From the next start of Seek, sites can ask")
+                self.ask_restart("The camera is switched on")
 
         ask(w, "The camera is switched off", f"{host} asked for it, but Seek keeps it from every page. Switched on, each site has to ask you "
-            "first. It counts from the next start of Seek. Settings, Privacy changes it back.", "Leave It Off", "Switch It On", answered, danger=False, tab=tab)
+            "first. Settings, Privacy changes it back.", "Leave It Off", "Switch It On", answered, danger=False, tab=tab)
 
     def unhide(self, host, selector=None):
         """Bring back what was hidden on `host`: one selector, or all of them.
@@ -660,4 +675,7 @@ def _hidden(stored):
 def main():
     import sys
     app = SeekApp()
-    return app.run(sys.argv)
+    code = app.run(sys.argv)
+    if app.again:
+        os.execve(sys.executable, [sys.executable, "-P", "-m", "seek"], {**os.environ, "SEEK_AGAIN": "1"})
+    return code

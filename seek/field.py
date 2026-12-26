@@ -3,6 +3,7 @@
 Nothing typed here goes anywhere until Return: completions come only from
 your own history and open tabs."""
 
+import time
 import weakref
 
 import gi
@@ -83,6 +84,7 @@ class Field(Gtk.Box):
         self._box.append(self.list)
         self._box.append(self.home)
         self._erasing = False
+        self._placed, self._following = None, 0
         self._completing = False
         self._last_typed = ""
         self.set_visible(False)
@@ -100,6 +102,7 @@ class Field(Gtk.Box):
         self._completing = False
         self._last_typed = ""
         self._place()
+        self.follow()
         if not self.get_visible():
             self.set_visible(True)
             self._bin.come_in()
@@ -107,11 +110,31 @@ class Field(Gtk.Box):
         self.entry.select_region(0, -1)
         self._fill("")
 
+    def follow(self):
+        """Keep to the bar's address while the window settles: a new one has
+        no size yet, and the bar's buttons come and go."""
+        until = time.monotonic() + 1
+
+        def frame(_w, _clock):
+            spot = self._spot()
+            if spot != self._placed:
+                self._place()
+            on = self.get_visible() and time.monotonic() < until
+            if not on:
+                self._following = 0
+            return on
+
+        if not self._following:
+            self._following = self.add_tick_callback(frame)
+
+    def _spot(self):
+        on_nothing = self.mode == "new" and self.window.active is None  # no page behind it: no second box
+        return self.window.bar.address_spot() if self.mode == "go" or on_nothing else None
+
     def _place(self):
         """In the middle, near the top; or over the bar's own address, when
         that is what is being edited."""
-        on_nothing = self.mode == "new" and self.window.active is None  # no page behind it: no second box
-        spot = self.window.bar.address_spot() if self.mode == "go" or on_nothing else None
+        spot = self._placed = self._spot()
         if spot is None:
             self.remove_css_class("in-bar")
             self.set_halign(Gtk.Align.CENTER)
@@ -324,7 +347,7 @@ class Field(Gtk.Box):
                 found = hist[0][0] if cut == whole else address_for(cut, app.settings)[0]
                 if len(cut) > len(q) and address.parse(cut):
                     self._completing = True
-                    self.entry.set_text(text + cut[len(text):])
+                    self.entry.insert_text(cut[len(text):], len(text))
                     self.entry.select_region(len(text), -1)
                     self._completing = False
                     url, is_search = found, False
