@@ -54,7 +54,7 @@ def parse(text):
     if v6:
         return "http://" + text
     host, colon, port = head.partition(":")
-    if colon and not (port.isdigit() and int(port) <= 65535):
+    if colon and not (port.isascii() and port.isdigit() and int(port) <= 65535):
         return None
     if not is_host(host) and not (colon and _LABEL.match(host)):
         return None

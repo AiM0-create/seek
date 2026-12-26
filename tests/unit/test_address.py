@@ -19,7 +19,7 @@ class Addresses(unittest.TestCase):
 
     def test_words(self):
         for typed in ("", "cats", "two words", "example.com is down", "1.2.3", "3.14", "me@example.com", "-a.com",
-                      "a..com", "what?", "javascript:alert(1)", "ftp://a.com", "note:this", "a.com:99999", "300.1.1.1"):
+                      "a..com", "what?", "javascript:alert(1)", "ftp://a.com", "note:this", "a.com:99999", "nas:²", "300.1.1.1"):
             self.assertIsNone(A.parse(typed), typed)
 
     def test_local(self):
