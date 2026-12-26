@@ -30,6 +30,7 @@ from .scalebin import ScaleBin, cut  # noqa: E402
 from .names import display  # noqa: E402
 from .web import host_of  # noqa: E402
 
+LEAST = 340  # high, however small the window: it may reach outside it
 WIDTH = 320
 GAP_FROM_ANCHOR = 6
 
@@ -235,7 +236,12 @@ class SiteCard(Gtk.Popover):
         self.set_has_arrow(False)
         self.set_focusable(False)
         self.add_css_class("site-card")
-        self._bin = ScaleBin()
+        # With its lists open it can be taller than a small screen, and GTK
+        # closes a popover that has no room: it scrolls instead.
+        self._view = Gtk.Viewport(scroll_to_focus=True)
+        self._scroller = Gtk.ScrolledWindow(child=self._view, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                            propagate_natural_width=True)
+        self._bin = ScaleBin(self._scroller)
         self.set_child(self._bin)
         self.connect("closed", lambda *_: self._on_closed())
 
@@ -261,7 +267,11 @@ class SiteCard(Gtk.Popover):
         self.set_halign(Gtk.Align.START if position in (P.TOP, P.BOTTOM) else Gtk.Align.FILL)
         gap = GAP_FROM_ANCHOR
         self.set_offset(*{P.RIGHT: (gap, -6), P.LEFT: (-gap, -6), P.TOP: (0, -gap), P.BOTTOM: (0, gap)}[position])
+        tall, y = self.window.get_height(), rect.y
+        room = {P.BOTTOM: tall - y - rect.height, P.TOP: y}.get(position, tall) - 2 * gap - 16
+        self._scroller.set_max_content_height(max(LEAST, room))
         self.rebuild()
+        self._scroller.get_vadjustment().set_value(0)
         self.popup()
         self._bin.come_in()
 
@@ -345,8 +355,8 @@ class SiteCard(Gtk.Popover):
             if row is not None:
                 box.append(row)
                 self.sections[name] = row
-        old = self._bin.get_child()
-        self._bin.set_child(box)
+        old = self._view.get_child()
+        self._view.set_child(box)
         if old is not None:
             # After the click that may have asked for this has finished.
             GLib.idle_add(lambda: (cut(old), False)[1])

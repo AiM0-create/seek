@@ -5097,7 +5097,7 @@ def touches(app):
     d.force_close()
     from seek import news
     d = news.show(w)
-    yield ("wait", 500)
+    yield ("until", lambda: len(texts(d)) > 6, 6)
     check("this version has its news", len(texts(d)) > 6, str(texts(d)[:3]))
     shot(w, "51-news")
     d.force_close()
