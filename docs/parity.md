@@ -7,6 +7,8 @@ The Rust Seek is made on the branch `rust`, in `rust/`, and replaces the Python 
 
 What changes on `main` meanwhile comes in by merging it; a change to a ticked part shows as a difference in that test. Last merged: `a8f2508` (27 Dec 2026).
 
+To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~/.local/share/seek-rust`) and leaves the Seek in use alone.
+
 ## Done
 
 - [x] `address` (197 lines): What was typed: an address, words for a site, or a search. Same answers
@@ -18,6 +20,14 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 ## Begun
 
 - [ ] `groups` (164 lines): Groups: named runs of tabs in the column, under a heading that folds. Reading a stored row; moving tabs still to come
+- [ ] `app` (711 lines): Windows, the session kept and restored, theme, files and addresses opened. To come: private windows, first run, everything Seek's own pages need
+- [ ] `bar` (138 lines): Everything but the page's menu, the floating video and the site's card behind the lock
+- [ ] `column` (1296 lines): On the left only: rows, pins, highlight, the site at the foot. To come: the other sides, dragging, groups, spaces, players, width, a menu on a tab, the column over the page when folded
+- [ ] `field` (432 lines): Addresses, searches, sites by keyword, open tabs, history, the ending filled in. To come: bookmarks, Seek's own commands, the Home tiles, opening beside
+- [ ] `keys` (172 lines): Those of what is there so far
+- [ ] `tab` (1148 lines): A page, its row, its back/forward history kept, a page that failed. To come: https first, other apps' links, waiting its turn, sleeping, permissions, the page's menu
+- [ ] `web` (400 lines): Session, scripts, settings, addresses at rest. To come: private sessions, profiles, the ad lists, hidden parts. Its answers aren't in `tests/rust_parity.py` yet
+- [ ] `window` (1214 lines): Tabs opened, closed, reopened and switched, links in new tabs, downloads to the Downloads folder, folding the tabs, zoom
 
 ## Still to come, no window needed
 
@@ -33,15 +43,12 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 
 ## Still to come, needs GTK or WebKit
 
-- [ ] `app` (711 lines): Seek: a small, quiet web browser for Linux
 - [ ] `aside` (391 lines): The panel at the page's side: questions about the page, answered by the model somebody connected (llm.py)
 - [ ] `ask` (35 lines): The one question dialog: something to agree to, and a way to leave it
-- [ ] `bar` (138 lines): The row above the page: back, forward, reload, the address, and the site's card, and a menu for the page
 - [ ] `board_looks` (258 lines): How boards look: columns of cards, pictures that know their shape before they are read, and a board's folder
 - [ ] `boards_page` (522 lines): seek://boards: every board, and seek://boards/ID: one of them, its links, videos, pictures and notes in columns
 - [ ] `bookmarks_page` (170 lines): seek://bookmarks: every folder and what is in it, found by a word, and changed in place
 - [ ] `calls` (94 lines): Video calls: WebKitGTK as distributions build it can't make them (it has no WebRTC), so a call's link is offered to another browser on the computer
-- [ ] `column` (1296 lines): The tab column: window buttons, pins, the tabs, and the site at its foot; or the same in a strip along the top or the bottom
 - [ ] `compile` (48 lines): Compiles WebKit content rules in a process of its own
 - [ ] `covers` (94 lines): The picture over a tab that is waking, so its page doesn't come back as a blank
 - [ ] `dock` (59 lines): Ubuntu's dock, and Dash to Dock: where it is and how high, when it hides and comes out over the windows
@@ -51,7 +58,6 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 - [ ] `dusk` (124 lines): Dark pages for sites that have none (dusk.js, from Search)
 - [ ] `early` (142 lines): What Seek does first, before the rest of it is even imported
 - [ ] `ease` (119 lines): Seek made easier to see and to follow: colours moved apart for those who don't tell some of them from others, larger letters, lines under links, stronger greys, less motion
-- [ ] `field` (432 lines): The field: one place to type an address, a search, or an open tab's name
 - [ ] `findbar` (108 lines): Ctrl+F: a word looked for in the page in front, the Peek's while one is open
 - [ ] `folders` (82 lines): Which folder a download goes in: its site's, else its kind's inside the Downloads folder, else that folder itself
 - [ ] `folders_card` (86 lines): Choosing folders for downloads: a dialog with one for each site
@@ -62,7 +68,6 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 - [ ] `import_page` (172 lines): Bringing things over from another browser: the panel, in its own page (seek://import) and in the welcome
 - [ ] `importer` (338 lines): Bringing things over from Brave, and from Chrome, Edge and Chromium, which keep theirs the same way
 - [ ] `jar` (212 lines): Session cookies, kept from one run to the next
-- [ ] `keys` (172 lines): What the keys do in a window
 - [ ] `little` (99 lines): The little window: a link from another app, in a window of its own
 - [ ] `llm` (497 lines): Language models people bring themselves: one on their own computer (Ollama) or a service they have a key for
 - [ ] `marks` (384 lines): Bookmarks in the window: the card that keeps a page, a folder opened as a group, every tab kept in one, and the bar above the page (off until it is asked for)
@@ -94,12 +99,9 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 - [ ] `switcher` (162 lines): Ctrl+Tab: the tabs as cards, the last used first, for as long as Ctrl is held
 - [ ] `sync` (671 lines): Sync, through a folder that something else already carries between your computers (Drive, Dropbox, Nextcloud, Syncthing, a stick)
 - [ ] `sync_page` (162 lines): seek://sync: starting it, joining it from another computer, and what goes
-- [ ] `tab` (1148 lines): One tab: a web view kept alive while it's worth what it costs
 - [ ] `timer` (32 lines): One thing to do in a while
-- [ ] `web` (400 lines): Everything between Seek and WebKit 6.0: addresses, network sessions, user content, and the web settings every view shares
 - [ ] `weigh` (79 lines): What each tab's page holds in memory
 - [ ] `welcome` (141 lines): The first run: what Seek is, bringing things over, how it looks, and opening links from other apps
-- [ ] `window` (1214 lines): A browser window: the tab column, and the page on a rounded card
 - [ ] `window_page` (155 lines): What a window does with the page in front: reading mode, bookmarks, boards, the panel for questions, zoom, printing
 - [ ] `window_rows` (442 lines): What a window does with its tabs as a row: the spaces each with a row of its own, the groups and folders in one, and two tabs side by side
 
@@ -109,5 +111,5 @@ What changes on `main` meanwhile comes in by merging it; a change to a ticked pa
 - [ ] `adblock-compiler` and `page-helper`: Rust already, to join the workspace
 - [ ] `install.sh`, the launcher and updates
 - [ ] Every check of `tests/drive.py`, run on the Rust Seek
-- [ ] Memory and speed, measured against the Python one
+- [ ] Memory and speed, measured against the Python one. So far, 27 Dec, the same one page in each: Seek itself 71 MB, against 109 in Python; the pages' own processes are WebKit's in both. Fair only when the rest is in
 - [ ] A person's test of every feature
