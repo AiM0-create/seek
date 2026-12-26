@@ -131,7 +131,8 @@ def _outline(x, y, w, h, step, r, left):
 class Folder(Gtk.Widget):
     """A board's folder, its name on the front, in the skin chosen for it
     (skins.py). Two pictures are inside, out of sight, and come up a little
-    as `open` goes from 0 to 1."""
+    as `open` goes from 0 to 1. With Glass on, they show softly through the
+    front, whatever its colour and pattern."""
 
     __gtype_name__ = "SeekFolder"
     frees_its_own = True  # scalebin.cut()
@@ -139,12 +140,15 @@ class Folder(Gtk.Widget):
     BODY, HEIGHT = 216, 172     # the folder
     FRONT, STEP, ROUND = 126, 21, 16
     WIDE, TALL = 112, 84        # a picture inside
+    SOFT = 14                   # how soft they are behind the glass
     ROOM = 16                   # round it, for the shadow and the turned pictures
 
     open = GObject.Property(type=float, default=0.0)
 
-    def __init__(self, shapes, words, skin=("", "")):
+    def __init__(self, shapes, words, skin=("", ""), glass=lambda: 0.0):
+        """glass() is how strong the glass is, 0 to 1, asked as it's drawn."""
         super().__init__()
+        self.glass = glass
         self.words, self.inside = words, shapes[:2]
         self.colour, self.pattern = skins.rgba(skin[0]), skin[1]
         if self.colour is not None:
@@ -212,12 +216,23 @@ class Folder(Gtk.Widget):
         snapshot.push_fill(_outline(x, y, wide, self.HEIGHT, self.STEP + 1, self.ROUND, False), rule)
         snapshot.append_color(behind, all_of_it)
         snapshot.pop()
-        for s in reversed(self.inside):
-            self.snapshot_child(s, snapshot)
+        self._contents(snapshot)
 
         front = _outline(x, top, wide, self.FRONT, self.STEP, self.ROUND, True)
         snapshot.push_fill(front, rule)
-        snapshot.append_color(ground, all_of_it)
+        glass = self.glass()
+        if glass:
+            snapshot.append_color(behind, all_of_it)
+            snapshot.push_blur(self.SOFT)
+            snapshot.append_color(behind, all_of_it)
+            self._contents(snapshot)
+            snapshot.pop()
+        stops = []
+        for offset, tint in ((0, 0.6 - 0.5 * glass), (0.42, 0.8 - 0.4 * glass), (0.7, 0.94 - 0.2 * glass), (1, 0.97 - 0.1 * glass)):
+            stop = Gsk.ColorStop()
+            stop.offset, stop.color = offset, Gdk.RGBA(ground.red, ground.green, ground.blue, tint if glass else 1)
+            stops.append(stop)
+        snapshot.append_linear_gradient(rect(x, top, wide, self.FRONT), point(x, top), point(x, top + self.FRONT), stops)
         skins.pattern(snapshot, self.pattern, x, top, wide, self.FRONT, ink)
         snapshot.pop()
         edge = Gdk.RGBA(1, 1, 1, 0.8 if ground.red > 0.8 else 0.2)

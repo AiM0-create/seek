@@ -2582,6 +2582,36 @@ def pages_phase(app):
             shot(w, f"21-settings-{name.lower()}")
         check(f"settings: {name}", texts(s.body)[0] == name and s.chosen.get_margin_top() == i * (SP.ROW + 2),
               f"{texts(s.body)[:3]} pill at {s.chosen.get_margin_top()}")
+
+    # What Settings opens is in its tab, and Back returns to where it was.
+    s.go(4)
+    n, st = len(w.tabs), w.active
+    s.away("passwords")
+    yield ("wait", 300)
+    check("a page opened from Settings takes its tab", w.active is st and len(w.tabs) == n and st.url == "seek://passwords", st.url)
+    check("and Back is there", w.bar.back.get_sensitive() and not w.bar.forward.get_sensitive() and st.native.way.get_mapped())
+    key(w, Gdk.KEY_h, C)
+    yield ("wait", 300)
+    check("the next one too", w.active is st and len(w.tabs) == n and st.url == "seek://history", st.url)
+    w.bar.back.emit("clicked")
+    yield ("wait", 300)
+    check("Back goes to the one before", st.url == "seek://passwords" and w.bar.forward.get_sensitive(), st.url)
+    st.native.way.emit("clicked")
+    yield ("wait", 300)
+    check("the way to Settings goes to the section it was in", st.url == "seek://settings/privacy" and st.native.section == 4
+          and not w.bar.back.get_sensitive(), f"{st.url} {st.native.section}")
+    key(w, Gdk.KEY_Right, Gdk.ModifierType.ALT_MASK)
+    yield ("wait", 300)
+    check("Forward goes on again", st.url == "seek://passwords" and st.trail == ["seek://settings/privacy"], st.url)
+    st.load(f"{BASE}/page2.html?from-settings")
+    yield ("until", loaded(st, "from-settings"), 15)
+    check("a website after it has the way back", w.bar.back.get_sensitive() and st.view is not None)
+    st.back()
+    yield ("wait", 300)
+    check("from a website back to Seek's page", st.url == "seek://passwords" and st.view is None, st.url)
+    st.load("seek://settings")
+    yield ("wait", 300)
+    s = st.native
     s.find.set_text("cookies")
     yield ("wait", 400)
     seen = texts(s.body)

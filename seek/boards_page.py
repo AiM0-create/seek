@@ -99,7 +99,7 @@ class BoardsPage(plate.Page):
     def go(self, where=""):
         """To a board, or to all of them, in this tab."""
         tab = self.tab
-        GLib.idle_add(lambda: (tab.native is self and tab.load("seek://boards" + (f"/{where}" if where else "")), False)[1])
+        GLib.idle_add(lambda: (tab.native is self and tab.visit("seek://boards" + (f"/{where}" if where else "")), False)[1])
 
     # -- the pictures in sight ---------------------------------------------------------
 
@@ -164,10 +164,11 @@ class BoardsPage(plate.Page):
         words = plate.vbox("folder-words", 1)
         words.append(plate.label(board["title"], "plate-title", ellipsize=Pango.EllipsizeMode.END))
         words.append(plate.label("Empty" if not n else f"{n} item{'' if n == 1 else 's'}", "plate-detail"))
-        folder = Folder(shapes, words, board["skin"])
+        chosen = self.window.app.settings
+        folder = Folder(shapes, words, board["skin"], lambda: chosen["glass_strength"] / 100 if chosen["glass"] else 0.0)
         box = plate.vbox("board-tile")
         box.append(folder)
-        b = Gtk.Button(child=box, tooltip_text=board["title"])
+        b = Gtk.Button(child=box, tooltip_text=board["title"] if len(board["title"]) > 24 else None)  # its name is on it
         b.add_css_class("board-button")
         b.connect("clicked", lambda _b: self.go(board["id"]))
         over = Gtk.EventControllerMotion()

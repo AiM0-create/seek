@@ -9,6 +9,9 @@
 
 .plate { background: var(--ground); color: var(--ink); }
 .plate-column { padding: 44px 22px 40px 22px; }
+.plate button.plate-way { min-height: 26px; padding: 0 11px 0 7px; margin: 10px 0 0 14px; border-radius: 9px; background: none; color: var(--muted); font-size: 9.75pt; }
+.plate button.plate-way ~ scrolledwindow .plate-column { padding-top: 10px; }
+.plate button.plate-way:hover { background: var(--hover); color: var(--ink); }
 .plate-heading { font-size: 16.5pt; font-weight: 600; color: var(--ink); }
 .plate-group { font-size: 8.625pt; font-weight: 600; color: alpha(var(--ink), 0.62); margin: 0 2px; }
 .plate-card { border: 1px solid var(--hairline); border-radius: 11px; }

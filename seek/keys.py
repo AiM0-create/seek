@@ -22,8 +22,18 @@ def _with_page(fn):
     return act
 
 
-_back = _with_page(lambda v: v.go_back())
-_forward = _with_page(lambda v: v.go_forward())
+def _back(w):
+    tab = w.page_tab()
+    if tab is not None:
+        tab.back()
+
+
+def _forward(w):
+    tab = w.page_tab()
+    if tab is not None:
+        tab.forward()
+
+
 _reload = _with_page(lambda v: v.reload())
 _inspect = _with_page(lambda v: v.get_inspector().show())
 

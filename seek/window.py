@@ -624,11 +624,16 @@ class BrowserWindow(Rows, PageActions, Adw.ApplicationWindow):
         return tab
 
     def open_page(self, page):
-        """One of Seek's own pages ("history", or its address): the tab that
-        has it, or a new one. One of each in a window."""
+        """One of Seek's own pages ("history", or its address). From another of
+        them it opens in the same tab, and Back returns; else in the tab that
+        has it, or a new one."""
         url = page if page.startswith(pages.SCHEME) else pages.SCHEME + page
-        kind = pages.kind_of(url)
-        for t in self.tabs:
+        kind, here = pages.kind_of(url), self.active
+        if (here is not None and here.native is not None and not here.pinned and here in self.tabs
+                and kind not in ("welcome", pages.kind_of(here.url)) and pages.kind_of(here.url) != "welcome"):
+            here.visit(url)
+            return here
+        for t in sorted(self.tabs, key=lambda t: t is not here):
             if kind and pages.kind_of(t.url) == kind:
                 self.select(t)
                 return t

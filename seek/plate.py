@@ -168,6 +168,31 @@ class Page(Gtk.Box):
         self.tab = tab
         self.find = None  # the field Ctrl+F goes to
         self._watched = []
+        mouse = Gtk.GestureClick(button=0, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        mouse.connect("pressed", self._on_mouse)
+        self.add_controller(mouse)
+
+    def show_way(self):
+        """The way back to Settings, at the top."""
+        inside = Gtk.Box(spacing=5)
+        inside.append(Gtk.Image.new_from_icon_name("go-previous-symbolic"))
+        inside.append(Gtk.Label(label="Settings"))
+        self.way = Gtk.Button(child=inside, halign=Gtk.Align.START, tooltip_text="Back to Settings")
+        self.way.add_css_class("plate-way")
+        # Once the press is over: the button goes with the page.
+        self.way.connect("clicked", lambda _b: GLib.idle_add(lambda: self.tab.native is self and self.tab.visit("seek://settings") and False))
+        self.prepend(self.way)
+
+    def _on_mouse(self, gesture, *_):
+        """A mouse's own Back and Forward."""
+        go = {8: self.tab.back, 9: self.tab.forward}.get(gesture.get_current_button())
+        if go is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            GLib.idle_add(lambda: self.tab.native is self and go() and False)
+
+    def spot(self):
+        """The address that brings one back to where this page is now."""
+        return self.tab.url
 
     @property
     def window(self):

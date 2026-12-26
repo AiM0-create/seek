@@ -26,6 +26,9 @@ NAMES = {
     "welcome": ("Welcome", "starred-symbolic"),
 }
 
+# Opened from Settings, so each has the way there at its top.
+OF_SETTINGS = ("sync", "models", "import", "memory", "spaces", "closed", "passwords")
+
 
 def kind_of(url):
     """settings, history, downloads and so on; "" for a seek:// address that is none
@@ -69,7 +72,10 @@ def make(tab):
     if place is None:
         return NothingPage(tab)
     module, name = place
-    return getattr(import_module(f".{module}", __package__), name)(tab)
+    page = getattr(import_module(f".{module}", __package__), name)(tab)
+    if kind_of(tab.url) in OF_SETTINGS:
+        page.show_way()
+    return page
 
 
 class NothingPage(plate.Page):

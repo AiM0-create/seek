@@ -96,6 +96,7 @@ class Tab:
         self.panels = None  # and that of the panels in it, with the page's address
         self.view = None
         self.native = None  # one of Seek's own pages, in place of a view
+        self.trail, self.onward = [], []  # what Back and Forward go to where a page of Seek's own is on the way
         self.here = None  # the address of the page that is there; url may be one on its way
         self._asked = None  # the address you chose, until its page comes
         self._opened_by = None  # the tab (weak) whose link opened this one; a tab that only brought a file closes
@@ -280,6 +281,42 @@ class Tab:
         self.window.app.load_queue.done(id(self))
 
     def load(self, url):
+        if self.native is not None and url != self.url:
+            self.trail.append(self.native.spot())
+            self.onward = []
+        self._load(url)
+
+    def visit(self, url):
+        """One of Seek's own pages, in this tab. To the one it was come to
+        from, that is a step back."""
+        was = self.trail[-1] if self.trail else None
+        if was is not None and (was == url or url == "seek://settings" and pages.kind_of(was) == "settings"):  # in the section it was in
+            self.back()
+        else:
+            self.load(url)
+
+    def can_go(self, back):
+        if self.view is not None and (self.view.can_go_back() if back else self.view.can_go_forward()):
+            return True
+        return bool(self.trail) if back else self.native is not None and bool(self.onward)
+
+    def back(self):
+        if self.view is not None and self.view.can_go_back():
+            self.view.go_back()
+        elif self.trail:
+            self._step(self.trail, self.onward)
+
+    def forward(self):
+        if self.view is not None and self.view.can_go_forward():
+            self.view.go_forward()
+        elif self.native is not None and self.onward:
+            self._step(self.onward, self.trail)
+
+    def _step(self, there, here):
+        here.append(self.native.spot() if self.native is not None else self.url)
+        self._load(there.pop())
+
+    def _load(self, url):
         self.url = url
         self.reading = False
         if pages.kind_of(url) is not None:
@@ -1017,9 +1054,9 @@ class Tab:
         v = gesture.get_widget()
         button = gesture.get_current_button()
         if button == 8:
-            v.go_back()
+            self.back()
         elif button == 9:
-            v.go_forward()
+            self.forward()
         else:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)

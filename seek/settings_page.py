@@ -58,6 +58,13 @@ def toggle(key, then=None):
     return control
 
 
+def _calls(page):
+    def changed(on):
+        page.settings["calls"] = "ask" if on else "here"  # and "away" once the first was agreed to (calls.py)
+
+    return plate.switch(page.settings["calls"] != "here", changed)
+
+
 def choice(kind, key, options, then=None):
     def control(page):
         def changed(value):
@@ -194,23 +201,23 @@ SECTIONS = [
         ("Starting", [
             Row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 toggle("restore_session"), "restore session startup start reopen windows homepage home page"),
-            Row("Video calls", "Seek can't make them yet. Meet, Zoom, Teams and others can open in your other browser", choice(
-                plate.dropdown, "calls", [("ask", "Ask"), ("away", "In the other browser"), ("here", "Stay in Seek")]),
+            Row("Open video calls in your other browser", "Seek can't make calls yet, so a Meet, Zoom or Teams link goes there. It asks the first time",
+                _calls,
                 "google meet zoom teams webex camera microphone webrtc"),
             Row("Default browser", _default_detail, button("Make Default", _make_default), "links other apps open system"),
         ]),
         ("Coming from another browser", [
             Row("Bring things over", "Bookmarks, history and open tabs from Brave, Chrome, Edge or Chromium",
-                button("Open", lambda page: page.window.open_page("import")), "import bookmarks migrate transfer chrome brave edge"),
+                button("Open", lambda page: page.away("import")), "import bookmarks migrate transfer chrome brave edge"),
         ]),
         ("Your other computers", [
             Row("Sync", "Bookmarks, history and settings, through a folder you share between them already. Encrypted, with no "
-                "account", button("Open", lambda page: page.window.open_page("sync")),
+                "account", button("Open", lambda page: page.away("sync")),
                 "synchronise account google drive dropbox nextcloud syncthing devices profile cloud"),
         ]),
         ("Language models", [
             Row("Ask about a page", "Connect Ollama, Claude, OpenAI, Gemini or another model of your own. A page's ⋮ menu asks it (Ctrl+Shift+A)",
-                button("Open", lambda page: page.window.open_page("models")),
+                button("Open", lambda page: page.away("models")),
                 "ai llm chatgpt gpt claude gemini ollama assistant summarise api key subscription"),
         ]),
         ("Files", [
@@ -264,11 +271,11 @@ SECTIONS = [
             Row("Show a tab's memory", "Rest the pointer on a tab, and its name gives way to what its page holds",
                 toggle("tab_memory"), "ram usage hover megabytes"),
             Row("What each tab uses", "Every open page, the heaviest first, to put to sleep or close",
-                button("Open", lambda page: page.window.open_page("memory")), "ram usage task manager heavy"),
+                button("Open", lambda page: page.away("memory")), "ram usage task manager heavy"),
         ]),
         ("Spaces", [
             Row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways "
-                "over the tabs, or Ctrl+Alt+1 to 9", button("Open", lambda page: page.window.open_page("spaces")),
+                "over the tabs, or Ctrl+Alt+1 to 9", button("Open", lambda page: page.away("spaces")),
                 "profiles workspaces accounts containers work personal"),
         ]),
         ("Groups", [
@@ -281,7 +288,7 @@ SECTIONS = [
             Row("Close tabs left alone for", "Pinned tabs, tabs playing sound and tabs with something typed in them stay",
                 stepper("close_after_hours", CLOSE, hours), "archive auto close old unused"),
             Row("Closed tabs", "The ones Seek closed, kept for 30 days",
-                button("Open", lambda page: page.window.open_page("closed")), "archive reopen"),
+                button("Open", lambda page: page.away("closed")), "archive reopen"),
         ]),
     ]),
     ("Browsing", "web-browser-symbolic", [
@@ -317,7 +324,7 @@ SECTIONS = [
                 toggle("save_passwords"), "remember login keyring"),
             Row("Suggest strong passwords", "On sign-up forms. A password Seek makes is kept as you send the form, so it needs "
                 "the offer to save, above", toggle("suggest_passwords"), "generate random new sign up"),
-            Row("Your passwords", "Every account Seek keeps", button("Open", lambda page: page.window.open_page("passwords")),
+            Row("Your passwords", "Every account Seek keeps", button("Open", lambda page: page.away("passwords")),
                 "logins accounts manager"),
         ]),
         ("What Seek remembers", [
@@ -370,7 +377,8 @@ class SettingsPage(plate.Page):
     def __init__(self, tab):
         super().__init__(tab)
         self.settings = self.app.settings
-        self.section = 0
+        part = tab.url.rpartition("/")[2].lower()  # seek://settings/privacy
+        self.section = next((i for i, (name, *_) in enumerate(SECTIONS) if self._part(name) == part), 0)
         self.live = []  # [(Row, its widget, its control)] on show now
         self.index = [(i, group, row, row.words(name, group))
                       for i, (name, _icon, groups) in enumerate(SECTIONS) for group, rows in groups for row in rows]
@@ -383,6 +391,17 @@ class SettingsPage(plate.Page):
         self.connect("map", lambda *_: self.show_section(self.section) if not self.find.get_text() else self.search())
         self.app.shield.on_status = lambda _t: self.refresh() if self.get_mapped() else None
 
+    @staticmethod
+    def _part(name):
+        return "".join(c for c in name.lower() if c.isalpha())
+
+    def spot(self):
+        return f"seek://settings/{self._part(SECTIONS[self.section][0])}"
+
+    def away(self, page):
+        """To one of Seek's other pages, once the press is over: its button goes with this page."""
+        GLib.idle_add(lambda: self.tab.native is self and self.window.open_page(page) and False)
+
     def gone(self):
         self.app.shield.on_status = lambda _t: None
         super().gone()
@@ -394,7 +413,7 @@ class SettingsPage(plate.Page):
         rail.set_size_request(196, -1)
         self.find = plate.hunt("Find a setting", lambda _t: self.search())
         rail.append(self.find)
-        self.chosen = Gtk.Box(valign=Gtk.Align.START, height_request=ROW)
+        self.chosen = Gtk.Box(valign=Gtk.Align.START, height_request=ROW, margin_top=self.section * (ROW + 2))
         self.chosen.add_css_class("chosen")
         self.buttons, self.counts = [], []
         names = plate.vbox(spacing=2)

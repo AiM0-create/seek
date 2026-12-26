@@ -24,10 +24,10 @@ class AddressBar(Gtk.WindowHandle):
         self._window = weakref.ref(window)
         row = Gtk.Box(spacing=2)
         row.add_css_class("address-bar")
-        self.back = self._button("go-previous-symbolic", "Back (Alt+←)", lambda v: v.go_back())
-        self.forward = self._button("go-next-symbolic", "Forward (Alt+→)", lambda v: v.go_forward())
+        self.back = self._button("go-previous-symbolic", "Back (Alt+←)", lambda t: t.back())
+        self.forward = self._button("go-next-symbolic", "Forward (Alt+→)", lambda t: t.forward())
         self.reload = self._button("view-refresh-symbolic", "Reload (Ctrl+R)",
-                                   lambda v: v.stop_loading() if v.is_loading() else v.reload())
+                                   lambda t: t.view and (t.view.stop_loading() if t.view.is_loading() else t.view.reload()))
         self.label = Gtk.Label(xalign=0, hexpand=True)
         self.label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.address = Gtk.Button(child=self.label, hexpand=True, valign=Gtk.Align.CENTER, margin_start=6, margin_end=6)
@@ -60,8 +60,8 @@ class AddressBar(Gtk.WindowHandle):
 
         def clicked(_b):
             tab = self._window().active
-            if tab is not None and tab.view is not None:
-                act(tab.view)
+            if tab is not None:
+                act(tab)
 
         b.connect("clicked", clicked)
         return b
@@ -77,8 +77,8 @@ class AddressBar(Gtk.WindowHandle):
         if not self.get_visible():
             return
         view = tab.view if tab is not None else None
-        self.back.set_sensitive(view is not None and view.can_go_back())
-        self.forward.set_sensitive(view is not None and view.can_go_forward())
+        self.back.set_sensitive(tab is not None and tab.can_go(True))
+        self.forward.set_sensitive(tab is not None and tab.can_go(False))
         self.reload.set_sensitive(view is not None)
         self.more.set_sensitive(view is not None)
         floating = tab is not None and tab.floating
