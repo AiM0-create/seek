@@ -42,6 +42,9 @@
 - **A new window is as big as the one it's opened from.**
 - **A muted video isn't taken for sound:** no speaker on its tab, and it no longer keeps the screen on.
 - **The floating video has the video's own shape,** without black edges, and the page it left has Bring It Back to press.
+- **Float is a button now,** in the address bar while a page has a video, and in the video's right-click menu.
+- **YouTube's floating video sits straight,** with no black band above it and nothing cut off below.
+- **Spaces are there from the first one,** with + for the next, instead of showing up once there are two.
 - **The welcome says Not Now** where going on brings nothing over.
 - **The screen stays on** while a video plays with sound.
 - **Separate the Two Pages** is in the main menu and the page's.

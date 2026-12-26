@@ -490,6 +490,9 @@ class SeekApp(Adw.Application):
         elif msg.get("type") == "sound":
             for t in self.every_tab():  # it doesn't say whose it is
                 t.listen()
+        elif msg.get("type") == "film":
+            for t in self.every_tab():
+                t.look_for_film()
         elif msg.get("type") == "camera-off":
             self._camera_wanted(msg.get("host"))
 
@@ -565,6 +568,7 @@ class SeekApp(Adw.Application):
         tab.page.remove(view)
         tab._show_placeholder()
         tab.placeholder.set_markup(FLOAT_NOTE)
+        tab.window.tab_changed(tab)
         fw = Gtk.Window(title=tab.display_title)
         fw.set_default_size(*FLOAT_SIZE)
         fw.add_css_class("float")
@@ -642,6 +646,7 @@ class SeekApp(Adw.Application):
                 tab.placeholder.set_visible(False)
             tab.page.append(view)
             tab.run("__seek.float(false)")
+            tab.window.tab_changed(tab)
         if bring_back and tab.window in self.windows and tab in tab.window.all_tabs():
             tab.window.show_tab(tab)
             tab.window.present()

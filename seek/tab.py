@@ -119,6 +119,7 @@ class Tab:
         self.session = None  # the page's sessionStorage while asleep
         self.halted = False  # paused from the column's player
         self.quiet = False  # what plays in it is muted
+        self.film = False  # a video in it can be floated
         self.hushed = False  # muted by it, its sound being out of reach
         self.floating = False
         self.failed = self._failing = False  # what shows says that the page didn't come
@@ -609,6 +610,17 @@ class Tab:
 
         self.run("__seek.quiet()", said)
 
+    def look_for_film(self):
+        """Ask the page whether it has a video to float."""
+        def said(val):
+            film = bool(val is not None and val.to_boolean())
+            if self.view is not None and not self.floating and film != self.film:
+                self.film = film
+                self.window.tab_changed(self)
+
+        if self.view is not None and not self.floating:
+            self.run("__seek.floats()", said)
+
     def _on_sound(self, v, _):
         self.quiet = False
         self.listen()
@@ -653,7 +665,7 @@ class Tab:
             if self.here:
                 self.url = self.here
                 self.window.tab_changed(self)
-            self.reading = False
+            self.reading = self.film = False
             if self._leaving is None or v.get_uri() != self._leaving:
                 self.upgraded = self._leaving = None
             self._posting = False
@@ -1071,6 +1083,11 @@ class Tab:
                 A.OPEN_FRAME_IN_NEW_WINDOW,
             ):
                 menu.remove(item)
+        if hit.context_is_media() and self in self.window.tabs:
+            aloft = Gio.SimpleAction.new("float", None)
+            aloft.connect("activate", lambda *_: self.window.app.toggle_float(self))
+            menu.prepend(WebKit.ContextMenuItem.new_separator())
+            menu.prepend(WebKit.ContextMenuItem.new_from_gaction(aloft, "Float the Video", None))
         # Only what is the web's: not a file of yours a page points at.
         src = hit.get_image_uri() if hit.context_is_image() else ""
         link = hit.get_link_uri() if hit.context_is_link() else ""

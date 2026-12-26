@@ -313,8 +313,8 @@ class Column(Gtk.Box):
         body.append(self.players)
 
     def _build_spaces(self, body):
-        """The spaces, once there are two."""
-        self.dots = Gtk.Box(spacing=2, visible=False)
+        """The spaces, there from the first one so that a second is easy to find."""
+        self.dots = Gtk.Box(spacing=2, visible=False, valign=Gtk.Align.CENTER)
         self.dots.add_css_class("spaces")
         wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL |
                                           Gtk.EventControllerScrollFlags.DISCRETE)
@@ -1109,7 +1109,10 @@ class Column(Gtk.Box):
             if s.id == current:
                 b.add_css_class("current")
             b.space = s
-            b.connect("clicked", lambda _b, s=s: self.emit("space", s))
+            if len(self.spaces) > 1:
+                b.connect("clicked", lambda _b, s=s: self.emit("space", s))
+            else:  # nowhere to go: what can be done with it
+                b.connect("clicked", lambda b, s=s: self.emit("space-menu", s, b))
             menu = Gtk.GestureClick(button=3)
             menu.connect("pressed", lambda g, _n, _x, _y, s=s: self.emit("space-menu", s, g.get_widget()))
             b.add_controller(menu)
@@ -1149,7 +1152,7 @@ class Column(Gtk.Box):
 
     def _on_swipe(self, ctrl, dx, dy):
         go = self._swiped
-        if go is None or self.across or not self.spaces or ctrl.get_unit() != Gdk.ScrollUnit.SURFACE:
+        if go is None or self.across or len(self.spaces) < 2 or ctrl.get_unit() != Gdk.ScrollUnit.SURFACE:
             return False
         if go[2] is None:
             go[0] += dx

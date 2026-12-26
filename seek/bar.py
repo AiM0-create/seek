@@ -37,6 +37,9 @@ class AddressBar(Gtk.WindowHandle):
         self.lock = Gtk.Image()
         self.site = Gtk.Button(child=self.lock, valign=Gtk.Align.CENTER, tooltip_text="Site Information (Ctrl+I)")
         self.site.connect("clicked", lambda b: self._window().open_site_card(self._window().active, b))
+        self.film = Gtk.Button(label="Float", valign=Gtk.Align.CENTER, visible=False)
+        self.film.add_css_class("film")
+        self.film.connect("clicked", lambda _b: self._window().app.toggle_float())
         self.tabs = Gtk.Button(icon_name="sidebar-show-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Show the Tabs (Ctrl+S)",
                                visible=False)  # while they are collapsed
         self.tabs.connect("clicked", lambda _b: self._window().fold(False))
@@ -46,7 +49,7 @@ class AddressBar(Gtk.WindowHandle):
         me = weakref.ref(self)  # held by C, where a strong one would keep a closed window
         self.more.set_create_popup_func(lambda _b: me()._fill())
         self.row = row
-        for w in (self.tabs, self.back, self.forward, self.reload, self.address, self.site, self.more):
+        for w in (self.tabs, self.back, self.forward, self.reload, self.address, self.film, self.site, self.more):
             row.append(w)
         self.set_child(row)
 
@@ -78,6 +81,10 @@ class AddressBar(Gtk.WindowHandle):
         self.forward.set_sensitive(view is not None and view.can_go_forward())
         self.reload.set_sensitive(view is not None)
         self.more.set_sensitive(view is not None)
+        floating = tab is not None and tab.floating
+        self.film.set_visible(floating or tab is not None and tab.film and view is not None)
+        self.film.set_label("Bring Back" if floating else "Float")
+        self.film.set_tooltip_text("Bring the Video Back (Ctrl+Shift+P)" if floating else "Float the Video (Ctrl+Shift+P)")
         loading = tab is not None and tab.loading
         self.reload.set_icon_name("process-stop-symbolic" if loading else "view-refresh-symbolic")
         self.reload.set_tooltip_text("Stop (Esc)" if loading else "Reload (Ctrl+R)")

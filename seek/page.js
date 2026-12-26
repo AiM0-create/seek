@@ -167,19 +167,31 @@
   let wasQuiet = null;
   const again = () => { const q = quiet(); if (q !== wasQuiet) { wasQuiet = q; post({ type: "sound" }); } };
   for (const e of ["volumechange", "playing", "pause", "ended"]) document.addEventListener(e, again, true);
+  // Whether there is a video here to float, playing or paused: one that was
+  // started, of some size, and not a silent picture going round behind a page.
+  const floats = () => [...document.querySelectorAll("video")].some((v) => v.readyState > 0 && (!v.paused || v.currentTime > 0)
+    && v.clientWidth >= 200 && v.clientHeight >= 110 && !(v.muted && v.loop && !v.controls));
+  let could = false;
+  const look = () => { const f = floats(); if (f !== could) { could = f; post({ type: "film" }); } };
+  for (const e of ["playing", "pause", "ended", "emptied", "loadeddata", "volumechange"])
+    document.addEventListener(e, () => { look(); setTimeout(look, 600); }, true);  // its size may come after it
   const shape = () => { const v = bestVideo(); return v && v.videoWidth ? v.videoHeight / v.videoWidth : 0; };
   document.addEventListener("seek-camera-off", () =>
     webkit.messageHandlers.seek.postMessage(JSON.stringify({ type: "camera-off", host: location.hostname })));
 
   function float(on) {
-    document.querySelectorAll("[data-seek-float]").forEach((v) => v.removeAttribute("data-seek-float"));
+    for (const a of ["data-seek-float", "data-seek-around"]) document.querySelectorAll(`[${a}]`).forEach((v) => v.removeAttribute(a));
     if (!on) { css("seek-float-style", ""); return true; }
     const v = bestVideo();
     if (!v) return false;
     v.setAttribute("data-seek-float", "");
+    // What a site does to a box around the video (YouTube: transform, contain) would
+    // make "fixed" mean that box, not the window, and the video would sit askew.
+    for (let p = v.parentElement; p; p = p.parentElement) p.setAttribute("data-seek-around", "");
     css("seek-float-style", `
       html,body{overflow:hidden!important}
       html *{visibility:hidden!important}
+      [data-seek-around]{transform:none!important;translate:none!important;scale:none!important;rotate:none!important;perspective:none!important;filter:none!important;backdrop-filter:none!important;contain:none!important;container-type:normal!important;content-visibility:visible!important;will-change:auto!important;clip-path:none!important;opacity:1!important}
       video[data-seek-float]{visibility:visible!important;position:fixed!important;inset:0!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;transform:none!important;margin:0!important}`);
     if (v.paused) v.play().catch(() => {});
     return true;
@@ -303,6 +315,7 @@
     unhide,
     float,
     film,
+    floats,
     quiet: () => quiet() === true,
     shape,
     hasVideo: () => !!bestVideo(),

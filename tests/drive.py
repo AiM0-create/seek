@@ -1614,6 +1614,24 @@ def layout_phase(app):
     yield ("until", lambda: app.float_window is not None, 5)
     check("video floats into its own window", app.float_window is not None and vt.floating)
     app.unfloat()
+    yield ("wait", 300)
+    askew = w.open_tab(f"{BASE}/askew.html", select=True)
+    yield ("until", loaded(askew, "Askew"), 15)
+    yield ("until", lambda: w.bar.film.get_visible(), 8)
+    check("a page with a video has a button to float it", w.bar.film.get_visible())
+    w.bar.film.emit("clicked")
+    yield ("until", lambda: app.float_window is not None, 5)
+    yield ("wait", 1200)
+    spot = []
+    askew.run("const r = document.querySelector('video').getBoundingClientRect(); [r.x, r.y, r.width - innerWidth, r.height - innerHeight].join()",
+              lambda v: spot.append(v.to_string() if v is not None else None))
+    yield ("until", lambda: spot, 5)
+    check("the floating video fills its window, whatever the site put around it", bool(spot and spot[0]) and all(abs(float(n)) < 1 for n in spot[0].split(",")), str(spot))
+    shot(app.float_window, "05-askew")
+    check("the button brings it back", w.bar.film.get_visible() and "Back" in w.bar.film.get_tooltip_text())
+    w.bar.film.emit("clicked")
+    yield ("wait", 300)
+    check("the video is home again", app.float_window is None and not askew.floating)
     t = w.open_tab(f"{BASE}/page2.html", select=True)
     yield ("until", loaded(t), 15)
     key(w, Gdk.KEY_f, C)
@@ -3189,7 +3207,8 @@ def spaces_phase(app):
     home = app.spaces.list[0]
     a = w.open_tab(page)
     yield ("until", loaded(a, "article"), 15)
-    check("one space shows nothing about spaces", not w.column.dots.get_visible() and w.space == "home")
+    check("one space is there with the way to a second", w.column.dots.get_visible() and w.space == "home"
+          and w.column.dots.get_last_child().has_css_class("add"))
     yield ("until", ask(a, "document.cookie = 'who=home; max-age=999'; localStorage.who = 'home'; return document.cookie"), 5)
     app.bookmarks.add("Mine", "https://mine.example/")
 

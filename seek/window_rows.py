@@ -106,6 +106,7 @@ class Rows:
         pop.item("Edit…", lambda: spaces_page.edit(self, space))
         if self.app.spaces.several:
             pop.item("Delete…", lambda: spaces_page.delete(self, space))
+        pop.item("New Space…", self.new_space)
         pop.item("All Spaces", lambda: self.open_page("spaces"))
         pop.set_parent(button)
         pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
@@ -114,7 +115,7 @@ class Rows:
     def _spaces_changed(self):
         """The buttons at the column's foot, and the colour of the chrome."""
         spaces = self.app.spaces
-        self.column.set_spaces(spaces.list if spaces.several else [], self.space)
+        self.column.set_spaces(spaces.list, self.space)
         if self.marks_bar is not None and self.marks_bar.get_visible():
             self.marks_bar.follow(self.profile.bookmarks)
         here = spaces.get(self.space)

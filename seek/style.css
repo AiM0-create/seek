@@ -348,6 +348,8 @@ button.home-tile:hover { background: @hairline; }
 .address-bar button:disabled:hover { background: none; color: @muted; }
 .address-bar button.address { padding: 0 10px; border-radius: 9px; background: @hover; font-size: 9pt; font-weight: normal; }
 .address-bar button.address:hover { background: @wash; }
+.address-bar button.film { padding: 0 11px; margin: 0 4px 0 0; border-radius: 9px; background: @hover; font-size: 9pt; font-weight: normal; }
+.address-bar button.film:hover { background: @wash; }
 .address-bar image.safe { color: @safe; }
 .address-bar image.unsafe { color: @unsafe; }
 
@@ -360,8 +362,8 @@ button.home-tile:hover { background: @hairline; }
 .dark .address-bar { background: @ground_dark; border-color: @hairline_dark; }
 .dark .address-bar button { color: @muted_dark; }
 .dark .address-bar button:hover { background: @hover_dark; color: @ink_dark; }
-.dark .address-bar button.address { background: @hover_dark; }
-.dark .address-bar button.address:hover { background: @wash_dark; }
+.dark .address-bar button.address, .dark .address-bar button.film { background: @hover_dark; }
+.dark .address-bar button.address:hover, .dark .address-bar button.film:hover { background: @wash_dark; }
 .dark .address-bar image.safe { color: @safe_dark; }
 .dark .address-bar image.unsafe { color: @unsafe_dark; }
 
