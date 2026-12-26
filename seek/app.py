@@ -24,7 +24,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import covers, dusk, early, ease, groups, memory, news, passwords, screen, session, storage  # noqa: E402
+from . import calling, covers, dusk, early, ease, groups, memory, news, passwords, screen, session, storage  # noqa: E402
 from .archive import Archive  # noqa: E402
 from .ask import ask  # noqa: E402
 from .scalebin import cut  # noqa: E402
@@ -112,6 +112,7 @@ class SeekApp(Adw.Application):
         self.hidden = _hidden(storage.read_json(storage.HIDDEN_FILE, {}))
         self.shield = Shield(self.settings)
         self.shield.on_status = lambda _t: None
+        self.calling = calling.Calling()
         self.content = Content(self)
         self.dusk = dusk.Dusk(self)
         self.screen = screen.Screen(self)

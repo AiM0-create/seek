@@ -365,6 +365,11 @@ class Content:
         if not camera:
             ucm.add_script(WebKit.UserScript.new(
                 (HERE / "camera-off.js").read_text(), WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
+        # Video calls: Seek's side listens before the page's side knocks.
+        F, T = WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserScriptInjectionTime.START
+        self.app.calling.attach(ucm, WORLD)
+        ucm.add_script(WebKit.UserScript.new_for_world((HERE / "rtc-door.js").read_text(), F, T, WORLD, None, None))
+        ucm.add_script(WebKit.UserScript.new((HERE / "rtc.js").read_text(), F, T, None, None))
         ucm.register_script_message_handler("seek", WORLD)
         ucm.connect("script-message-received::seek", self.app.on_script_message)
         return ucm

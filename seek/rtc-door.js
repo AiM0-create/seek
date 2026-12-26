@@ -1,0 +1,39 @@
+// In Seek's own world: between a page's rtc.js and Seek (calling.py). What
+// comes back is fetched by a question that Seek answers once there is
+// something, so it works in frames too and stops with the page.
+(function () {
+  'use strict';
+  const page = crypto.randomUUID(), seek = webkit.messageHandlers.calling, SOME = 0x8000;
+  const pack = (buffer) => {
+    const b = new Uint8Array(buffer);
+    let s = "";
+    for (let i = 0; i < b.length; i += SOME) s += String.fromCharCode.apply(null, b.subarray(i, i + SOME));
+    return btoa(s);
+  };
+  const unpack = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
+  document.addEventListener("seek-call-door", ({ ports: [port] }) => {
+    let listening = false;
+    const listen = async () => {
+      listening = true;
+      for (;;) {
+        let news;
+        try { news = JSON.parse(await seek.postMessage(JSON.stringify({ page, hear: true }))); } catch (e) { break; }
+        if (!news) break; // no call of this page's is left
+        for (const m of news) {
+          const data = "d" in m ? unpack(m.d) : null;
+          delete m.d;
+          if (data) port.postMessage({ ...m, data }, [data]);
+          else port.postMessage(m);
+        }
+      }
+      listening = false;
+    };
+    port.onmessage = ({ data: m }) => {
+      const { data, ...rest } = m;
+      if (data) rest.d = pack(data);
+      seek.postMessage(JSON.stringify({ page, tell: rest })).then(() => { if (!listening) listen(); }, () => {});
+    };
+    addEventListener("pagehide", () => seek.postMessage(JSON.stringify({ page, bye: true })).catch(() => {}));
+  }, { once: true });
+  document.dispatchEvent(new Event("seek-call-ready"));
+})();
