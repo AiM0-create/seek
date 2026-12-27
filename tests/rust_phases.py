@@ -10,6 +10,7 @@ from pathlib import Path
 
 import contextlib
 import shutil
+import ssl
 import struct
 import subprocess
 
@@ -3481,3 +3482,92 @@ def calls(s):
     s.page("settings")
     s.text(s.one(type="GtkSearchEntry", of=s.one(css="plate")), "video call")
     check("calls elsewhere is a setting", s.until(lambda: s.says("Open video calls in your other browser"), 5))
+
+
+# -- links pressed with keys held, certificates, loads put off ----------------------------------------------------------------------------------------
+
+def bad_certificate():
+    """A site of its own on https, whose certificate nobody vouches for."""
+    folder = Path(tempfile.mkdtemp(prefix="seek-tls-"))
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                    "-keyout", folder / "k", "-out", folder / "c"], check=True, capture_output=True)
+
+    class Says(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<title>Unproven</title>here")
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Says)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "c", folder / "k")
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"https://127.0.0.1:{server.server_port}/"
+
+
+@phase()
+def links(s):
+    s.key("Escape")
+    t = s.open(f"{BASE}/popup.html")
+    time.sleep(0.5)
+
+    def click(mods=0, button=1):
+        s.ask("select", tab=t)
+        time.sleep(0.3)
+        x, y, w, h = s.js(t, "(r => [r.x, r.y, r.width, r.height])(document.getElementById('pop').getBoundingClientRect())")
+        at = s.one(type="WebKitWebView").box
+        dx, dy = s.win().shift
+        s.pointer.move(at[0] + x + w / 2 + dx, at[1] + y + h / 2 + dy)
+        time.sleep(0.2)
+        before = {x.id for x in s.tabs()}
+        s.pointer._mouse(3, mods, button)
+        s.pointer._mouse(4, mods | 128 << button, button)
+        time.sleep(1.2)
+        return [x for x in s.tabs() if x.id not in before]
+
+    new = click()
+    check("a link to a new window opens in front", len(new) == 1 and s.win().active == new[0].id, new)
+    new = click(4)
+    check("with Ctrl, behind", len(new) == 1 and s.win().active == t, new)
+    new = click(0, 2)
+    check("the middle button too", len(new) == 1 and s.win().active == t, new)
+    new = click(5)
+    check("Ctrl+Shift, in front", len(new) == 1 and s.win().active == new[0].id, new)
+    new = click(1)
+    check("Shift peeks", not new and s.win().peek and "page2" in s.win().peek.url, (new, s.win().peek))
+    s.key("Escape")
+    s.until(lambda: not s.win().peek, 2)
+
+    # A page from a Peek can reach the one that opened it, which stays as a tab.
+    s.ask("peek", tab=t, url=f"{BASE}/popup.html?opener")
+    s.until(lambda: s.win().peek and s.win().peek.title, 10)
+    peeked, before = s.win().peek.id, {x.id for x in s.tabs()}
+    s.js(peeked, "document.getElementById('open').click()")
+    s.until(lambda: len(s.tabs()) == len(before) + 2, 5)
+    new = [x for x in s.tabs() if x.id not in before and x.id != peeked]
+    s.loaded(new[0].id, "opener")
+    check("a page opened from a Peek keeps its opener", len(new) == 1 and s.js(new[0].id, "!!window.opener") and any(x.id == peeked for x in s.tabs()), new)
+
+    # A certificate nobody vouches for.
+    url = bad_certificate()
+    bad = s.ask("open", url=url, select=True)
+    check("a bad certificate asks", s.until(lambda: s.win().dialog, 8) and s.says("isn't proving who it is"), s.texts())
+    s.snap("45-certificate")
+    check("nothing of it has loaded", "Unproven" not in (s.tab(bad).title or ""))
+    s.ask("close", tab=bad)
+    check("its question goes with the tab", s.until(lambda: not s.win().dialog, 3))
+    bad = s.ask("open", url=url, select=True)
+    s.until(lambda: s.win().dialog, 8)
+    s.ask("answer", value="no")
+    time.sleep(0.6)
+    check("Go Back loads nothing", "Unproven" not in (s.tab(bad).title or "") if s.tab(bad) else True)
+    bad = s.ask("open", url=url, select=True)
+    s.until(lambda: s.win().dialog, 8)
+    s.ask("answer", value="yes")
+    check("Continue Anyway does", s.until(lambda: s.tab(bad).title == "Unproven", 8), s.tab(bad))
+    check("and it is never called safe", s.until(lambda: any("unsafe" in x.css for x in s.tree() if x.shown), 3), [x.css for x in s.tree() if "lock" in " ".join(x.css)])
