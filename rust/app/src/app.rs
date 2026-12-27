@@ -16,6 +16,9 @@ use crate::downloads::Downloads;
 use crate::engine::{host_of, Engine};
 use crate::field::Mode;
 use crate::held::Held;
+use crate::boards::Shelf;
+use crate::news;
+use crate::passwords::Passwords;
 use crate::cookies::last_look;
 use crate::dusk::Dusk;
 use crate::float::Floating;
@@ -48,6 +51,8 @@ pub struct App {
     pub private: Held<Option<Rc<Profile>>>,
     pub floating: Held<Option<Floating>>,
     pub dusk: Dusk,
+    boards: OnceCell<Rc<Shelf>>,
+    passwords: OnceCell<Rc<Passwords>>,
     /// What you've hidden: site to selectors.
     pub hidden: Held<BTreeMap<String, Vec<String>>>,
     /// The tab in which something to hide is being picked.
@@ -124,6 +129,8 @@ impl App {
             private: Held::default(),
             floating: Held::default(),
             dusk: Dusk::default(),
+            boards: OnceCell::new(),
+            passwords: OnceCell::new(),
             hidden: Held::new(hidden_from(store.read(&folders.data.join("hidden.json")))),
             picking: Cell::new(None),
             told_camera: Held::default(),
@@ -152,7 +159,9 @@ impl App {
         self.clear_gone();
         self.read_downloads();
         self.engine.content.heard.set(Some(Rc::new(clone!(#[weak] app, move |said: &str| app.heard(said)))));
-        for key in ["theme", "colour_help", "strong_contrast", "underline_links", "glass", "darken_pages"] {
+        let own = Rc::downgrade(self);
+        adw::StyleManager::default().connect_dark_notify(move |_| if let Some(app) = own.upgrade() { app.dusk.refresh(&app) });
+        for key in ["theme", "colour_help", "strong_contrast", "underline_links", "glass"] {
             self.setting_came(key);
         }
         if self.is_on("less_motion") {
@@ -168,6 +177,14 @@ impl App {
             let (app, text) = (self, text.to_string());
             crate::actions::later(clone!(#[weak] app, move || app.toast(&text)));
         }
+    }
+
+    pub fn boards(self: &Rc<Self>) -> Rc<Shelf> {
+        self.boards.get_or_init(|| Shelf::new(self)).clone()
+    }
+
+    pub fn passwords(self: &Rc<Self>) -> Rc<Passwords> {
+        self.passwords.get_or_init(|| Passwords::new(self)).clone()
     }
 
     pub fn empty_covers(&self) {
@@ -271,6 +288,7 @@ impl App {
             }
         }
         let app = self;
+        glib::timeout_add_local_once(Duration::from_secs(3), crate::early::shown);
         glib::timeout_add_local_once(Duration::from_millis(1500), clone!(#[weak] app, move || app.tell_news()));
         glib::timeout_add_local_once(Duration::from_secs(3), clone!(#[weak] app, move || app.wake_sync()));
     }
@@ -449,7 +467,13 @@ impl App {
         self.all_tabs().into_iter().find(|(_, t)| t.id == id)
     }
 
-    fn tell_news(self: &Rc<Self>) {}
+    fn tell_news(self: &Rc<Self>) {
+        if let Some(w) = self.main_windows(false).last() {
+            if news::due(self) {
+                news::show(&w.win);
+            }
+        }
+    }
     fn wake_sync(self: &Rc<Self>) {}
 
     pub fn search_name(&self) -> String {

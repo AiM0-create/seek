@@ -169,9 +169,9 @@ impl Spaces {
                 plate::door(icon, tip, clone!(#[strong(rename_to = here)] self.here, move || here.with(|w, _| act(w, &id))))
             };
             if several {
-                let up = door("go-up-symbolic", "Earlier", |w, id| drop(w.app.change_spaces(|all| all.step(id, false))));
+                let up = door("go-up-symbolic", "Earlier", |w, id| { w.app.change_spaces(|all| all.step(id, false)); });
                 up.set_sensitive(i > 0);
-                let down = door("go-down-symbolic", "Later", |w, id| drop(w.app.change_spaces(|all| all.step(id, true))));
+                let down = door("go-down-symbolic", "Later", |w, id| { w.app.change_spaces(|all| all.step(id, true)); });
                 down.set_sensitive(i + 1 < spaces.len());
                 line = line.end(&up).end(&down);
             }

@@ -407,7 +407,7 @@ impl Column {
         wheel.connect_scroll(clone!(#[weak] column, #[upgrade_or] glib::Propagation::Proceed, move |_, _, dy| {
             column.with(|w| {
                 let w = w.clone();
-                later(move || drop(w.step_space(if dy > 0.0 { 1 } else { -1 })));
+                later(move || { w.step_space(if dy > 0.0 { 1 } else { -1 }); });
             });
             glib::Propagation::Stop
         }));
@@ -1201,7 +1201,7 @@ impl Column {
                 self.swiped.set(Some((x, y, Swipe::Done)));
                 self.with(|w| {
                     let w = w.clone();
-                    later(move || drop(w.step_space(if on { 1 } else { -1 })));
+                    later(move || { w.step_space(if on { 1 } else { -1 }); });
                 });
                 return true;
             }

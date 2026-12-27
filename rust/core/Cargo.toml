@@ -6,8 +6,13 @@ license = "GPL-3.0-or-later"
 description = "What Seek knows and keeps: no window, no web engine"
 
 [dependencies]
+aes = "0.9.4"
+aes-gcm = "0.11.1"
+hmac = "0.13"
 libc = "0.2"
 rusqlite = "0.32"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha1 = "0.11"
+sha2 = "0.11.3"
 unicode-normalization = "0.1"

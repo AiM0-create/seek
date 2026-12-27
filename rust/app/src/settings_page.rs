@@ -22,6 +22,7 @@ const RECENT: &[i64] = &[0, 200, 300, 500, 1000, 2000, 4000];
 const SHARE: &[i64] = &[0, 10, 15, 25, 50];
 const REFRESH: &[i64] = &[1, 2, 4, 7, 14];
 const CLOSE: &[i64] = &[0, 12, 24, 168, 720];
+const STRENGTH: &[i64] = &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const SMALLEST: &[i64] = &[0, 10, 12, 14, 16, 18, 20, 24]; // px
 
 #[derive(Clone, Copy)]
@@ -80,7 +81,6 @@ impl Row {
 type Group = (&'static str, &'static [Row]);
 const BLOCKING: &str = "Only while ads are blocked";
 
-// The rows of what isn't in the Rust Seek yet are missing: docs/parity.md.
 const SECTIONS: &[(&str, &str, &[Group])] = &[
     ("General", "preferences-system-symbolic", &[
         ("Search", &[
@@ -92,6 +92,18 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
             row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 Control::Switch("restore_session"), "restore session startup start reopen windows homepage home page"),
             now("Default browser", default_detail, Control::Button("Make Default", make_default), "links other apps open system"),
+        ]),
+        ("Coming from another browser", &[
+            row("Bring things over", "Bookmarks, history, passwords and open tabs from Brave, Chrome, Edge or Chromium", Control::Open("import"),
+                "import bookmarks migrate transfer chrome brave edge"),
+        ]),
+        ("Your other computers", &[
+            row("Sync", "Bookmarks, history and settings, through a folder you share between them already. Encrypted, with no account",
+                Control::Open("sync"), "synchronise account google drive dropbox nextcloud syncthing devices profile cloud"),
+        ]),
+        ("Language models", &[
+            row("Ask about a page", "Connect Ollama, Claude, OpenAI, Gemini or another model of your own. A page's ⋮ menu asks it (Ctrl+Shift+A)",
+                Control::Open("models"), "ai llm chatgpt gpt claude gemini ollama assistant summarise api key subscription"),
         ]),
         ("Files", &[
             now("Save downloads in", |app| folders::short(&app.downloads_folder().to_string_lossy()), Control::Button("Choose…", choose_folder),
@@ -106,9 +118,20 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
         ("Look", &[
             row("Theme", "Light or dark, or whichever the desktop uses",
                 Control::Segments("theme", &[("system", "Auto"), ("light", "Light"), ("dark", "Dark")]), "colour color light dark night mode system"),
+            row("Glass", "The frame round the page is frosted glass, with your wallpaper soft behind it", Control::Switch("glass"),
+                "liquid frosted transparent translucent blur mica"),
+            row("Glass strength", "How much of the wallpaper comes through", Control::Steps("glass_strength", STRENGTH, percent),
+                "liquid frosted transparent translucent blur opacity").needs("glass", "Turn on Glass first"),
+            row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. Ctrl+Shift+L switches the site \
+                 you're on", Control::Switch("darken_pages"), "dark mode night dusk black websites"),
+            row("Tab position", "Ctrl+S hides the tabs",
+                Control::Segments("sidebar_side", &[("left", "Left"), ("right", "Right"), ("top", "Top"), ("bottom", "Bottom")]),
+                "where the tabs are bar sidebar column move side left right top bottom strip vertical horizontal fold hide collapse"),
             row("Address bar above the page", "Back, forward, reload, the address and the page's menu. Off, Ctrl+L or Ctrl+T brings the \
                  address, and the main menu brings the bar back", Control::Switch("show_address"),
                 "search bar toolbar url navigation back forward reload refresh buttons top"),
+            row("Bookmarks bar above the page", "The bookmarks in no folder, and the folders. Ctrl+Shift+B", Control::Switch("bookmarks_bar"),
+                "favourites favorites toolbar"),
         ]),
         ("Advanced", &[
             row("Smooth wheel scrolling", "Each notch of a mouse wheel glides. Uses more of the processor", Control::Switch("smooth_scrolling"),
@@ -126,8 +149,20 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
             row("Memory open pages may use", "Past it, the tabs unused longest sleep early, until the rest fit. A tab used in the last 5 \
                  minutes stays, and so does any the row above keeps awake", Control::Steps("pages_memory_percent", SHARE, share),
                 "limit ram cap gigabytes"),
+            row("Show a tab's memory", "Rest the pointer on a tab, and its name gives way to what its page holds",
+                Control::Switch("tab_memory"), "ram usage hover megabytes"),
             row("What each tab uses", "Every open page, the heaviest first, to put to sleep or close", Control::Open("memory"),
                 "ram usage task manager heavy"),
+        ]),
+        ("Spaces", &[
+            row("Spaces", "Rows of tabs that take turns in the column, each with its own sign-ins if you like. Swipe sideways over the tabs, \
+                 or Ctrl+Alt+1 to 9", Control::Open("spaces"), "profiles workspaces accounts containers work personal"),
+        ]),
+        ("Groups", &[
+            row("Group links with their page", "A link opened behind the page you're on goes in a group with it, named after the site",
+                Control::Switch("group_links"), "ctrl click middle tab groups automatic"),
+            row("Group tabs by site", "Once, for the tabs open now. Also in the menu, or Ctrl+Alt+S",
+                Control::Button("Group", |_, w| w.group_by_site()), "sort organise organize tidy smart automatic"),
         ]),
         ("Tidying up", &[
             row("Close tabs left alone for", "Pinned tabs, tabs playing sound and tabs with something typed in them stay",
@@ -137,8 +172,12 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
     ]),
     ("Browsing", "web-browser-symbolic", &[
         ("Links", &[
+            row("Links from other apps in a small window", "Keep moves the page to the main window. Off, they open as tabs",
+                Control::Switch("little_window"), "little external mail popup"),
             row("Show where a link goes", "At the foot of the page, while the pointer is on it", Control::Switch("status_line"),
                 "status bar hover url preview"),
+            row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front", Control::Switch("peek"),
+                "preview panel"),
         ]),
     ]),
     ("Privacy", "security-high-symbolic", &[
@@ -155,6 +194,15 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
                  Counts once Seek has started again", Control::Switch("camera"), "webcam video permission microphone photo"),
             row("Block third-party cookies", "Cookies from sites other than the one you're on", Control::Switch("block_third_party_cookies"),
                 "tracking"),
+        ]),
+        ("Passwords", &[
+            row("Offer your accounts in sign-in forms", "Nothing is filled until you pick one", Control::Switch("fill_passwords"),
+                "autofill login username"),
+            row("Offer to save passwords", "Kept in the desktop's keyring. Never asked in a private window", Control::Switch("save_passwords"),
+                "remember login keyring"),
+            row("Suggest strong passwords", "On sign-up forms. A password Seek makes is kept as you send the form, so it needs the offer to \
+                 save, above", Control::Switch("suggest_passwords"), "generate random new sign up"),
+            row("Your passwords", "Every account Seek keeps", Control::Open("passwords"), "logins accounts manager"),
         ]),
         ("What Seek remembers", &[
             row("History", "Kept on this computer only", Control::Button("Clear…", clear_history), "clear delete erase forget browsing visited"),
@@ -191,7 +239,8 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
     ]),
     ("About", "help-about-symbolic", &[
         ("Seek", &[
-            row(concat!("Seek ", env!("CARGO_PKG_VERSION")), "A small browser for Linux, on WebKitGTK", Control::Nothing, "version update release"),
+            row(concat!("Seek ", env!("CARGO_PKG_VERSION")), "A small browser for Linux, on WebKitGTK",
+                Control::Button("What's New", |_, w| crate::news::show(&w.win)), "version update release"),
             row("Made from", "Search by Office Commun (MIT), Brave's adblock-rust (MPL 2.0) and the EasyList and uBlock Origin filter lists",
                 Control::Nothing, "licence license credits open source"),
         ]),
@@ -216,6 +265,10 @@ fn recent(n: i64) -> String {
 
 fn smallest(n: i64) -> String {
     if n == 0 { "As the page has it".into() } else { format!("{n} px") }
+}
+
+fn percent(n: i64) -> String {
+    format!("{n}%")
 }
 
 fn share(n: i64) -> String {
@@ -322,11 +375,8 @@ pub fn named(typed: &str) -> Vec<&'static str> {
     settings_index::named(&names, typed, 2).into_iter().map(|i| rows[i].title).collect()
 }
 
-pub fn make(here: Here) -> Page {
-    let asked = here.url.rsplit('/').next().unwrap_or("").to_lowercase(); // seek://settings/privacy
-    let section = SECTIONS.iter().position(|s| part(s.0) == asked).unwrap_or(0);
-    let split = gtk::Box::builder().vexpand(true).build();
-    let page = Rc::new_cyclic(|page: &Weak<Settings>| {
+fn settings(here: &Here, section: usize, split: &gtk::Box) -> Rc<Settings> {
+    Rc::new_cyclic(|page: &Weak<Settings>| {
         let rail = plate::vbox("plate-rail", 0);
         rail.set_width_request(196);
         let find = plate::hunt("Find a setting", clone!(#[strong] page, move || if let Some(page) = page.upgrade() { page.search() }));
@@ -373,7 +423,23 @@ pub fn make(here: Here) -> Page {
             index,
             texts,
         }
-    });
+    })
+}
+
+/// These rows alone, for another page: what keeps them, and their card.
+pub fn some_rows(here: &Here, titles: &[&str]) -> (Rc<dyn std::any::Any>, gtk::Box) {
+    let page = settings(here, 0, &gtk::Box::default());
+    let all = || SECTIONS.iter().flat_map(|s| s.2).flat_map(|g| g.1);
+    let card = page.group("", titles.iter().filter_map(|t| all().find(|r| r.title == *t)));
+    page.refresh();
+    (page, card)
+}
+
+pub fn make(here: Here) -> Page {
+    let asked = here.url.rsplit('/').next().unwrap_or("").to_lowercase(); // seek://settings/privacy
+    let section = SECTIONS.iter().position(|s| part(s.0) == asked).unwrap_or(0);
+    let split = gtk::Box::builder().vexpand(true).build();
+    let page = settings(&here, section, &split);
     split.connect_map(clone!(#[weak] page, move |_| if page.find.text().is_empty() { page.show_section(page.section.get()) } else { page.search() }));
     if let Some(app) = here.app() {
         let page = Rc::downgrade(&page);

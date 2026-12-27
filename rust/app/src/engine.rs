@@ -98,10 +98,7 @@ pub fn address_for(text: &str, settings: &storage::Settings) -> (String, bool) {
     }
 }
 
-pub fn host_of(address: &str) -> String {
-    let host = url::split(address).and_then(|s| s.host()).unwrap_or_default();
-    host.strip_prefix("www.").map(Into::into).unwrap_or(host)
-}
+pub use seek_core::url::host_of;
 
 /// The part of an address a page can't change without another page coming.
 pub fn origin(address: &str) -> Option<(String, String)> {

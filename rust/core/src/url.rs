@@ -69,6 +69,11 @@ impl Split<'_> {
     }
 }
 
+pub fn host_of(address: &str) -> String {
+    let host = split(address).and_then(|s| s.host()).unwrap_or_default();
+    host.strip_prefix("www.").map(Into::into).unwrap_or(host)
+}
+
 pub fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {

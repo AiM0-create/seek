@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub const KINDS: [&str; 4] = ["link", "video", "picture", "note"];
-const SMALL: &str = ".small";
+pub const SMALL: &str = ".small";
 /// A folder's colours and patterns, with their names. "": Seek's own grey, plain.
 pub const COLOURS: [(&str, &str); 9] = [
     ("", "Grey"), ("blue", "Blue"), ("indigo", "Indigo"), ("purple", "Purple"), ("pink", "Pink"), ("red", "Red"),

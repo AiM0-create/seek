@@ -14,7 +14,9 @@ use webkit::prelude::*;
 
 use crate::group::Group;
 use crate::held::Held;
+use crate::dusk::Shade;
 use crate::pages::Page;
+use crate::passwords::Forms;
 use crate::profile::Profile;
 use crate::split::Pair;
 use crate::window::Window;
@@ -108,6 +110,10 @@ pub struct Tab {
     pub stuck: Held<Option<adw::AlertDialog>>,
     /// A form is on its way: not to be asked for again.
     pub posting: Cell<bool>,
+    /// How its page is darkened.
+    pub shade: Shade,
+    /// Its page's sign-in.
+    pub forms: Forms,
     placeholder: gtk::Label,
 }
 
@@ -175,6 +181,8 @@ impl Tab {
             apps: Cell::new(None),
             stuck: Held::default(),
             posting: Cell::new(false),
+            shade: Shade::default(),
+            forms: Forms::default(),
             placeholder,
         });
         tab.page.append(&tab.placeholder);

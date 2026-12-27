@@ -5,6 +5,10 @@ mod app;
 mod ask;
 mod aside;
 mod bar;
+mod boards;
+mod board_looks;
+mod boards_page;
+mod bookmarks_page;
 mod column;
 mod content;
 mod context;
@@ -16,6 +20,7 @@ mod downloads;
 mod downloads_page;
 mod dusk;
 mod ease;
+mod early;
 mod engine;
 mod extras;
 mod field;
@@ -24,18 +29,23 @@ mod float;
 mod folders_card;
 mod folding;
 mod glass;
+mod grab;
 mod group;
 mod group_edit;
 mod held;
 mod history_page;
+mod import_page;
 mod keys;
 mod little;
 mod marks;
 mod memory_page;
 mod menu;
 mod motion;
+mod news;
 mod page;
 mod pages;
+mod passwords;
+mod passwords_page;
 mod peek;
 mod permissions;
 mod pictures;
@@ -50,6 +60,7 @@ mod shield;
 mod shortcuts;
 mod signin;
 mod sitecard;
+mod skins;
 mod sleeper;
 mod slots;
 mod spaces_page;
@@ -60,6 +71,7 @@ mod tabs;
 mod timer;
 mod watchers;
 mod weigh;
+mod welcome;
 mod window;
 
 fn main() -> gtk::glib::ExitCode {
@@ -71,5 +83,6 @@ fn main() -> gtk::glib::ExitCode {
     if std::env::var_os("SEEK_PROFILE").is_none() {
         std::env::set_var("SEEK_PROFILE", gtk::glib::user_data_dir().join("seek-rust"));
     }
+    early::start();
     app::run()
 }

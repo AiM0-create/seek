@@ -10,30 +10,43 @@ const SHORTCUTS: [&[Group]; 2] = [
     &[
         ("Tabs", &[
             ("New tab", "Ctrl T"), ("Close tab", "Ctrl W"), ("Reopen closed tab", "Ctrl Shift T"), ("Find an open tab", "Ctrl K"),
-            ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"), ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"),
-            ("Pin or unpin", "Ctrl D"), ("Hide or show the tabs", "Ctrl S"),
+            ("Back to the last used tab, or hold for all", "Ctrl Tab"), ("Next / previous tab", "Ctrl PgDn / Ctrl PgUp"),
+            ("Open a page beside this one", "Ctrl Alt N"), ("Go to tab 1–8, last", "Ctrl 1–8 / Ctrl 9"),
+            ("Move tab", "Ctrl Shift PgUp / PgDn"), ("Pin or unpin", "Ctrl D"), ("Put in a new group", "Ctrl Alt G"),
+            ("Group tabs by site", "Ctrl Alt S"), ("Hide or show the tabs", "Ctrl S"),
         ]),
         ("Links", &[
-            ("Open in the background", "Ctrl click / Middle click"), ("From the address field", "Alt Enter / Ctrl Enter"),
+            ("Peek at it", "Shift click"), ("Open in the background", "Ctrl click / Middle click"), ("Open in front", "Ctrl Shift click"),
+            ("Open beside this page", "Alt click"), ("From the address field", "Alt Enter / Ctrl Enter"),
         ]),
-        ("Windows", &[("New window", "Ctrl N"), ("Full screen", "F11"), ("Quit", "Ctrl Q")]),
+        ("Windows", &[
+            ("New window", "Ctrl N"), ("New private window", "Ctrl Shift N"), ("Full screen", "F11"), ("Quit", "Ctrl Q"),
+        ]),
     ],
     &[
         ("Getting around", &[
             ("Address field", "Ctrl L"), ("Back / forward", "Alt ← / Alt →"), ("Reload", "Ctrl R / F5"),
-            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"),
+            ("Copy the address", "Ctrl Shift C"), ("Copy it without trackers", "Ctrl Alt C"), ("Bookmark this page", "Ctrl Shift D"),
+            ("Save it to a board", "Ctrl Shift S"),
         ]),
         ("On the page", &[
-            ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"), ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"),
-            ("Reading mode", "Ctrl Shift R"), ("Hide elements", "Ctrl Shift H"), ("Site information", "Ctrl I"), ("Print", "Ctrl P"),
-            ("Web inspector", "F12"),
+            ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"), ("Ask a model about it", "Ctrl Shift A"),
+            ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"), ("Hide elements", "Ctrl Shift H"),
+            ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"), ("Site information", "Ctrl I"),
+            ("Print", "Ctrl P"), ("Web inspector", "F12"),
         ]),
-        ("Seek", &[("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Settings", "Ctrl ,"), ("This list", "Ctrl ?")]),
+        ("Spaces", &[
+            ("Go to space 1 … 9", "Ctrl Alt 1…9"), ("Next / previous", "Ctrl Alt K / Ctrl Alt J"),
+        ]),
+        ("Seek", &[
+            ("History", "Ctrl H"), ("Downloads", "Ctrl J"), ("Bookmarks", "Ctrl Shift O"), ("Bookmarks bar", "Ctrl Shift B"),
+            ("Boards", "Ctrl Shift E"), ("Settings", "Ctrl ,"), ("This list", "Ctrl ?"),
+        ]),
     ],
 ];
 
 /// "Ctrl G / Ctrl Shift G" as keycaps, with a slash between the two.
-fn caps(keys: &str) -> gtk::Box {
+pub fn caps(keys: &str) -> gtk::Box {
     let all = gtk::Box::builder().spacing(3).valign(Align::Center).build();
     for key in keys.split_whitespace() {
         all.append(&gtk::Label::builder().label(key).css_classes([if key == "/" { "shortcuts-or" } else { "keycap" }]).build());

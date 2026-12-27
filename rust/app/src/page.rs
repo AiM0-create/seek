@@ -3,9 +3,8 @@
 
 use adw::prelude::*;
 use gtk::{gdk, glib, glib::clone};
-use seek_core::history::bare;
 use seek_core::address::is_local;
-use seek_core::{names, url as links};
+use seek_core::url as links;
 use serde_json::{json, Value};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -136,6 +135,7 @@ impl Window {
             if !uri.is_empty() && origin(&uri) == origin(&tab.here.get()) {
                 tab.here.set(uri.to_string());
                 tab.url.set(uri.into());
+                w.app.dusk.moved(&tab);
                 w.changed(&tab);
             }
         }));
@@ -387,12 +387,15 @@ impl Window {
                 if !uri.is_empty() {
                     tab.url.set(uri.into());
                 }
+                self.app.dusk.page_came(&self.app, tab);
+                self.app.passwords().page_came(tab);
                 self.page_came(tab, covers::AFTER_COMMIT_MS);
             }
             webkit::LoadEvent::Finished => {
                 self.app.engine.content.given(v);
                 self.app.release(tab);
                 self.page_came(tab, 0);
+                self.app.passwords().page_done(tab);
                 if !tab.failed.get() && !tab.profile.private {
                     tab.profile.history().borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
                 }
@@ -573,7 +576,7 @@ impl Window {
             return file;
         }
         let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|d| d.navigation_action());
-        let Some(mut action) = action else { return false };
+        let Some(action) = action else { return false };
         let Some(request) = action.request() else { return false };
         let uri = request.uri().unwrap_or_default();
         let scheme = uri.split(':').next().unwrap_or("").to_lowercase();
@@ -583,7 +586,7 @@ impl Window {
         }
         tab.posting.set(request.http_method().is_some_and(|m| m == "POST"));
         if tab.posting.get() || action.navigation_type() == webkit::NavigationType::FormSubmitted {
-            self.form_sent(tab);
+            self.app.passwords().form_sent(tab);
         }
         if !WEB.contains(&scheme.as_str()) {
             self.ask_outside(tab, &uri, &scheme, action.is_user_gesture());

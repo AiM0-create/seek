@@ -452,7 +452,7 @@ fn commands(w: &Rc<Window>, typed: &str) -> (Vec<Row>, Vec<Row>) {
         ("New Space", |w| w.new_space()),
         ("New Window", |w| drop(w.app.new_window(false))),
         ("New Private Window", |w| drop(w.app.new_window(true))),
-        ("Keyboard Shortcuts", |w| drop(crate::shortcuts::show(&w.win))),
+        ("Keyboard Shortcuts", |w| crate::shortcuts::show(&w.win)),
     ];
     named.extend(others.into_iter().map(|(name, f)| act(name.into(), Rc::new(f))));
     named.extend(settings_page::sections().map(|(name, at)| act(format!("Settings › {name}"), Rc::new(move |w| w.open_page(&at)))));

@@ -125,7 +125,7 @@ pub fn let_go(w: &Rc<Window>, id: &str) {
     let Some(was) = marks.change(|all| all.remove(id)) else { return };
     let said = if was.node.is_folder() { "Folder removed" } else { "Bookmark removed" };
     let was = Cell::new(Some(was));
-    let undo = move || if let Some(was) = was.take() { drop(marks.change(|all| all.put_back(was))) };
+    let undo = move || if let Some(was) = was.take() { marks.change(|all| all.put_back(was)); };
     w.toast_with(said, vec![("Undo", Box::new(undo))]);
 }
 

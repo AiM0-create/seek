@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use crate::app::App;
 use crate::tab::Tab;
 use crate::window::Window;
-use crate::{downloads_page, history_page, memory_page, plate, settings_page};
+use crate::{boards_page, bookmarks_page, downloads_page, history_page, import_page, memory_page, passwords_page, plate, settings_page, spaces_page, welcome};
 
 pub const SCHEME: &str = "seek://";
 
@@ -17,10 +17,16 @@ type Make = fn(Here) -> Page;
 
 /// name, title, icon, whether it is opened from Settings (so has the way there
 /// at its top), and what makes it.
-const PAGES: [(&str, &str, &str, bool, Make); 5] = [
+const PAGES: [(&str, &str, &str, bool, Make); 11] = [
     ("settings", "Settings", "preferences-system-symbolic", false, settings_page::make),
     ("history", "History", "document-open-recent-symbolic", false, history_page::make),
     ("downloads", "Downloads", "folder-download-symbolic", false, downloads_page::make),
+    ("bookmarks", "Bookmarks", "user-bookmarks-symbolic", false, bookmarks_page::make),
+    ("boards", "Boards", "view-paged-symbolic", false, boards_page::make),
+    ("passwords", "Passwords", "dialog-password-symbolic", true, passwords_page::make),
+    ("import", "Bring Things Over", "document-send-symbolic", true, import_page::make),
+    ("welcome", "Welcome", "starred-symbolic", false, welcome::make),
+    ("spaces", "Spaces", "view-grid-symbolic", true, spaces_page::make),
     ("memory", "Tab Memory", "power-profile-performance-symbolic", true, memory_page::make),
     ("closed", "Closed Tabs", "user-trash-symbolic", true, history_page::make_closed),
 ];
@@ -106,6 +112,22 @@ impl Page {
         Self { root, scroller: Some(scroller.clone()), find: Some(find.clone()), spot: Box::new(move || url.clone()), _own: Some(own) }
     }
 
+    /// One with nothing to look for in it.
+    pub fn plain(here: &Here, own: Rc<dyn Any>, scroller: &gtk::ScrolledWindow) -> Self {
+        let url = here.url.clone();
+        let root = plate::vbox("plate", 0);
+        root.append(scroller);
+        Self { root, scroller: Some(scroller.clone()), find: None, spot: Box::new(move || url.clone()), _own: Some(own) }
+    }
+
+    /// One that doesn't scroll as a whole.
+    pub fn whole(here: &Here, own: Rc<dyn Any>, content: &impl IsA<gtk::Widget>) -> Self {
+        let url = here.url.clone();
+        let root = plate::vbox("plate", 0);
+        root.append(content);
+        Self { root, scroller: None, find: None, spot: Box::new(move || url.clone()), _own: Some(own) }
+    }
+
     pub fn at(mut self, spot: impl Fn() -> String + 'static) -> Self {
         self.spot = Box::new(spot);
         self
@@ -155,7 +177,7 @@ pub fn make(w: &Rc<Window>, tab: &Rc<Tab>) -> Rc<Page> {
             page
         }
         None => {
-            let names: Vec<_> = PAGES.iter().map(|p| format!("{SCHEME}{}", p.0)).collect();
+            let names: Vec<_> = PAGES.iter().filter(|p| p.0 != "welcome").map(|p| format!("{SCHEME}{}", p.0)).collect();
             let root = plate::vbox("plate", 0);
             let said = plate::words(&format!("Seek has no page here. It has {}.", names.join(", ")), "plate-nothing");
             said.set_halign(gtk::Align::Center);

@@ -103,6 +103,7 @@ impl Window {
         self.drop_native(tab);
         tab.state.set(None);
         tab.failed.set(false);
+        tab.say(None);
         tab.title.set(pages::title_of(&tab.url.get()).into());
         let page = pages::make(self, tab);
         tab.page.append(&page.root);
@@ -161,6 +162,7 @@ impl Window {
         view.evaluate_javascript(include_str!("../../../seek/reader.js"), Some(WORLD), None, none, clone!(#[weak(rename_to = w)] self, #[weak] tab, move |said| {
             if said.is_ok_and(|v| v.to_boolean()) {
                 tab.reading.set(true);
+                w.app.dusk.let_go(&tab); // the reader has a dark look of its own
             } else {
                 w.toast("Couldn't find an article on this page");
             }

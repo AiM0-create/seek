@@ -358,7 +358,7 @@ fn escape(text: &str) -> String {
 }
 
 /// &amp; and its like, and letters by number: what browsers write in the file.
-fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
     while let Some(i) = rest.find('&') {
         out += &rest[..i];
@@ -413,7 +413,7 @@ fn href(tag: &str) -> Option<String> {
 }
 
 /// Where a tag ends: a ">" that isn't inside quotes.
-fn tag_end(text: &str) -> Option<usize> {
+pub fn tag_end(text: &str) -> Option<usize> {
     let mut quote = None;
     for (i, c) in text.char_indices() {
         match (quote, c) {

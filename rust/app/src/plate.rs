@@ -152,6 +152,25 @@ pub fn form(
     d
 }
 
+/// What an import says it brought.
+pub fn came(new: usize, had: usize, what: &str) -> String {
+    let there = if had > 0 { format!(", {} already here", grouped(had)) } else { String::new() };
+    format!("{} new {what}{}{there}", grouped(new), if new == 1 { "" } else { "s" })
+}
+
+/// 12,345
+pub fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A row of a card: a title, a quieter line under it, what goes at its end.
 #[derive(Clone)]
 pub struct Line {

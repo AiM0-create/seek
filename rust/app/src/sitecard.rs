@@ -212,6 +212,7 @@ impl SiteCard {
         self.zoom(&all, &w, &tab);
         if site {
             self.blocking(&all, &w, &host);
+            self.dusk(&all, &w, &tab);
             self.awake(&all, &w, &host);
             self.folder(&all, &w, &host);
         }
@@ -296,6 +297,17 @@ impl SiteCard {
         let on = !w.app.shield.is_allowed(host);
         let blocks = switch(on, clone!(#[weak] w, #[to_owned] host, move |on| if w.app.shield.is_allowed(&host) == on { w.set_blocking(&host, on) }));
         line.append(&blocks);
+        all.append(&line);
+    }
+
+    /// Dark pages, for this site.
+    fn dusk(&self, all: &gtk::Box, w: &Rc<Window>, tab: &Rc<Tab>) {
+        if !w.app.dusk.active(&w.app) || tab.reading.get() {
+            return;
+        }
+        let line = row("card-dusk", false, 8);
+        line.append(&label("Darken this site", "card-text"));
+        line.append(&switch(tab.shade.darkened.get(), clone!(#[weak] w, #[weak] tab, move |on| w.app.dusk.choose(&w.app, &tab, on))));
         all.append(&line);
     }
 

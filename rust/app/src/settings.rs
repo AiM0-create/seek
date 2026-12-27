@@ -217,7 +217,7 @@ impl App {
             }
             Some("picker-done") => self.picking.set(None),
             Some("dusk") => self.dusk.heard(self, &said),
-            Some("forms") => self.forms_heard(&said),
+            Some("forms") => self.passwords().heard(&said),
             // They don't say whose they are.
             Some("sound") => self.all_tabs().iter().for_each(|(w, t)| w.listen_to(t)),
             Some("film") => self.all_tabs().iter().for_each(|(w, t)| w.look_for_film(t)),
