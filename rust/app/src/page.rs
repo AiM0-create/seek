@@ -4,13 +4,17 @@
 use adw::prelude::*;
 use gtk::{gdk, glib, glib::clone};
 use seek_core::history::bare;
-use seek_core::names;
+use seek_core::address::is_local;
+use seek_core::{names, url as links};
 use serde_json::{json, Value};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 use webkit::prelude::*;
 
+use crate::ask::ask;
 use crate::engine::{host_of, origin, WORLD};
+use crate::pages;
+use crate::permissions;
 use crate::tab::{now, Tab};
 use crate::window::Window;
 
@@ -18,6 +22,7 @@ const SENDING: Duration = Duration::from_secs(60 * 60); // an upload not over by
 const TRACK_S: f64 = 5.0; // a page that blips as it loads has no place in a track to lose
 const SETTLED_S: f64 = 10.0; // since it was left: a title until then is still the page's coming
 const STIRRED_S: f64 = 10.0 * 60.0; // a page that changed its title with nobody looking is at something
+const HTTPS_WAIT: Duration = Duration::from_secs(4); // for a site that never answers over https
 const CRASHES: usize = 2; // a page that stops more often than this in CRASH_WINDOW isn't loaded again
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const STOPPED: &str = r#"<!doctype html><meta name="color-scheme" content="light dark"><title>This page keeps stopping</title>
@@ -28,13 +33,24 @@ impl Window {
     /// Its page, if it has none yet: as it was left, or its address. In turn,
     /// unless somebody is looking.
     pub fn wake(self: &Rc<Self>, tab: &Rc<Tab>) {
-        if tab.view.get().is_none() {
+        if !tab.asleep() {
+            return;
+        }
+        if pages::kind_of(&tab.url.get()).is_some() {
+            self.show_native(tab);
+        } else {
             self.ask_to_load(tab);
         }
     }
 
-    pub fn load(self: &Rc<Self>, tab: &Rc<Tab>, url: &str) {
+    /// To an address, as a page of Seek's own or a website's.
+    pub fn go(self: &Rc<Self>, tab: &Rc<Tab>, url: &str) {
         tab.url.set(url.into());
+        tab.reading.set(false);
+        if pages::kind_of(url).is_some() {
+            return self.show_native(tab);
+        }
+        self.drop_native(tab);
         tab.state.set(None);
         tab.asked.set(Some(url.into()));
         tab.wanted.set(true);
@@ -125,8 +141,16 @@ impl Window {
         view.connect_is_loading_notify(clone!(#[weak] w, #[weak] tab, move |_| w.changed(&tab)));
         view.connect_estimated_load_progress_notify(clone!(#[weak] w, move |_| w.show_progress()));
         view.connect_load_changed(clone!(#[weak] w, #[weak] tab, move |v, event| if tab.has(v) { w.load_changed(&tab, v, event) }));
-        view.connect_load_failed(clone!(#[weak] tab, #[upgrade_or] false, move |v, _, uri, error| {
+        view.connect_load_failed(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |v, _, uri, error| {
+            match tab.upgraded.get() {
+                Some(plain) if uri.starts_with("https:") && w.plain_http(&tab, v, &plain) => return true,
+                Some(plain) if plain == uri => return true, // stopped by try_https: https is on its way
+                _ => {}
+            }
             if error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) {
+                if !v.is_loading() {
+                    w.stay(&tab); // stopped, or it became a download
+                }
                 return false;
             }
             tab.failed.set(true);
@@ -135,6 +159,18 @@ impl Window {
             v.load_alternate_html(&crate::app::failed(uri, error.message()), uri, None);
             true
         }));
+        view.connect_load_failed_with_tls_errors(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |v, uri, certificate, _| {
+            w.not_proven(&tab, v, uri, certificate);
+            true
+        }));
+        view.connect_permission_request(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |_, request| {
+            permissions::asked(&w, &tab, request);
+            true
+        }));
+        if let Some(found) = view.find_controller() {
+            found.connect_counted_matches(clone!(#[weak] w, move |_, n| w.find.counted(n)));
+            found.connect_failed_to_find_text(clone!(#[weak] w, move |_| w.find.counted(0)));
+        }
         view.connect_web_process_terminated(clone!(#[weak] tab, move |v, reason| {
             if reason != webkit::WebProcessTerminationReason::TerminatedByApi && tab.has(v) {
                 tab.crashed(v);
@@ -154,9 +190,10 @@ impl Window {
             });
         });
         view.connect_mouse_target_changed(clone!(#[weak] w, move |_, hit, _| {
-            let uri = hit.link_uri().filter(|_| hit.context_is_link());
+            let uri = hit.link_uri().filter(|_| hit.context_is_link() && w.app.is_on("status_line"));
             if let Some(uri) = &uri {
-                w.link.set_label(bare(&names::address(uri)));
+                let short: String = uri.chars().take(400).collect();
+                w.link.set_label(bare(&names::address(&short)));
             }
             w.link.set_visible(uri.is_some());
         }));
@@ -178,7 +215,7 @@ impl Window {
         match event {
             webkit::LoadEvent::Started => {
                 tab.failed.set(tab.failing.take()); // the first to start after a failure is what says so
-                if self.other_way(tab, v, &uri) {
+                if self.other_way(tab, v, &uri) || self.try_https(tab, v, &uri) {
                     return;
                 }
                 // A page you chose may show its address at once; one the page there
@@ -193,7 +230,14 @@ impl Window {
             }
             webkit::LoadEvent::Committed => {
                 tab.asked.set(None);
+                tab.upgraded.set(None);
+                tab.reading.set(false);
+                tab.close_dialogs();
                 tab.here.set(uri.to_string());
+                let zoom = self.app.zoom_of(&host_of(&uri));
+                if (v.zoom_level() - zoom).abs() > 1e-3 {
+                    v.set_zoom_level(zoom);
+                }
                 tab.heard.set(0.0);
                 tab.stirred.set(0.0);
                 tab.began.set(None);
@@ -238,19 +282,114 @@ impl Window {
         }
         v.stop_loading();
         glib::idle_add_local_once(clone!(#[weak(rename_to = w)] self, #[weak] tab, #[weak] v, #[to_owned(rename_to = uri)] uri, move || {
-            if tab.has(&v) && w.app.find(tab.id).is_some() {
-                let state = tab.state_now();
-                w.drop_view(&tab);
-                tab.url.set(uri.clone());
-                let view = w.app.engine.view(None, &w.app.engine.content.for_host(&host_of(&uri)));
-                w.adopt(&tab, &view);
-                if let Some(state) = state {
-                    view.restore_session_state(&webkit::WebViewSessionState::new(&glib::Bytes::from_owned(glib::base64_decode(&state))));
-                }
-                view.load_uri(&uri);
+            w.rebuild(&tab, &v, &uri);
+        }));
+        true
+    }
+
+    /// A new view for `uri` in the place of `v`, with its history.
+    pub fn rebuild(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str) {
+        if !tab.has(v) || self.app.find(tab.id).is_none() {
+            return;
+        }
+        let state = tab.state_now();
+        self.drop_view(tab);
+        tab.url.set(uri.into());
+        let view = self.app.engine.view(None, &self.app.engine.content.for_host(&host_of(uri)));
+        self.adopt(tab, &view);
+        if let Some(state) = state {
+            view.restore_session_state(&webkit::WebViewSessionState::new(&glib::Bytes::from_owned(glib::base64_decode(&state))));
+        }
+        // The page it was at is there already: loaded anew it would be there twice.
+        match view.back_forward_list().and_then(|l| l.current_item()).filter(|i| i.uri().as_deref() == Some(uri)) {
+            Some(item) => view.go_to_back_forward_list_item(&item),
+            None => view.load_uri(uri),
+        }
+    }
+
+    /// An http page is asked for over https first (Settings). plain_http goes back
+    /// to http when the site has none.
+    fn try_https(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str) -> bool {
+        let Some(parts) = links::split(uri).filter(|p| p.scheme == "http") else { return false };
+        let host = parts.host().unwrap_or_default();
+        let usual = matches!(parts.port(), Ok(None | Some(80)));
+        if !usual || !self.app.is_on("https_first") || is_local(&host) || self.app.http_only.get().contains(&host) {
+            return false;
+        }
+        let rest = uri.split_once("://").map_or("", |s| s.1);
+        let site = rest.find(['/', '?', '#']).map_or(rest, |i| &rest[..i]);
+        let secure = format!("https://{}{}", site.strip_suffix(":80").unwrap_or(site), &rest[site.len()..]);
+        tab.upgraded.set(Some(uri.into()));
+        v.stop_loading();
+        glib::idle_add_local_once(clone!(#[weak(rename_to = w)] self, #[weak] tab, #[weak] v, #[to_owned] uri, move || {
+            if tab.has(&v) && tab.upgraded.get().as_deref() == Some(&uri) {
+                v.load_uri(&secure);
+                glib::timeout_add_local_once(HTTPS_WAIT, move || if v.is_loading() { w.plain_http(&tab, &v, &uri); });
             }
         }));
         true
+    }
+
+    /// https didn't work out for `uri`: it failed, or took too long.
+    fn plain_http(&self, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str) -> bool {
+        if !tab.has(v) || tab.upgraded.get().as_deref() != Some(uri) {
+            return false;
+        }
+        tab.upgraded.set(None);
+        self.app.http_only.update(|all| all.insert(links::split(uri).and_then(|p| p.host()).unwrap_or_default()));
+        v.load_uri(uri);
+        true
+    }
+
+    /// The page that is there is still the one.
+    fn stay(&self, tab: &Rc<Tab>) {
+        tab.asked.set(None);
+        let here = tab.here.get();
+        if !here.is_empty() && here != tab.url.get() {
+            tab.url.set(here);
+        }
+        self.app.release(tab);
+        self.changed(tab);
+    }
+
+    /// A certificate that isn't valid: nothing loads until somebody says so.
+    fn not_proven(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str, certificate: &gtk::gio::TlsCertificate) {
+        if tab.upgraded.get().is_some_and(|plain| self.plain_http(tab, v, &plain)) {
+            return; // http was asked for, not this
+        }
+        let host = links::split(uri).and_then(|p| p.host()).unwrap_or_else(|| uri.into());
+        v.stop_loading();
+        let number = tab.dialogs.get().iter().map(|d| d.0 + 1).max().unwrap_or(0);
+        let answered = clone!(#[weak(rename_to = w)] self, #[weak] tab, #[weak] v, #[strong] certificate, #[strong] host, #[to_owned] uri, move |yes| {
+            tab.dialogs.update(|all| all.retain(|d| d.0 != number));
+            if !tab.has(&v) {
+                return;
+            }
+            if yes == Some(true) {
+                w.app.engine.session.allow_tls_certificate_for_host(&certificate, &host);
+                tab.asked.set(Some(uri.clone()));
+                tab.url.set(uri.clone());
+                v.load_uri(&uri);
+            } else {
+                w.stay(&tab);
+            }
+        });
+        let text = "Its certificate isn't valid, so someone could be reading or changing what you send it. Continue only if you know this \
+                    site, like a device on your own network.";
+        let d = ask(&self.win, &format!("{host} isn't proving who it is"), Some(text), "Go Back", "Continue Anyway", false, answered);
+        tab.dialogs.update(|all| all.push((number, d)));
+    }
+
+    /// The link that opened this tab was a file, which is being written: back to
+    /// where it was. Any sooner, and the download would go with the tab.
+    pub fn only_a_download(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(opener) = tab.tied.get() else { return };
+        if tab.here.get() == "about:blank" {
+            if let Some(opener) = opener.upgrade().filter(|_| self.on_screen(tab)) {
+                self.select(&opener);
+            }
+            self.close_without_trace(tab);
+        }
     }
 
     /// The page `opener` opens a tab: its process is the new page's too.
@@ -302,6 +441,11 @@ impl Window {
         false
     }
 
+    /// Somebody said so.
+    pub async fn put_to_sleep(self: Rc<Self>, tab: Rc<Tab>) {
+        self.sleep(tab, false).await;
+    }
+
     // -- sleeping and going -------------------------------------------------------------
 
     /// Whether this tab can't be put to sleep by itself: waking it couldn't give
@@ -314,8 +458,8 @@ impl Window {
         let host = host_of(&tab.url.get());
         let sending = |since: &Option<Instant>| since.is_some_and(|s| s.elapsed() < SENDING);
         self.on_screen(tab)
-            || tab.pinned
-            || self.app.settings.borrow().values["awake_sites"].as_array().is_some_and(|s| s.iter().any(|x| x == &host))
+            || tab.pinned.get()
+            || self.app.kept_awake(&host)
             || v.is_playing_audio()
             || captures.iter().any(|state| *state != off)
             || v.is_loading()
@@ -356,6 +500,7 @@ impl Window {
     /// the other too.
     pub fn drop_view(&self, tab: &Rc<Tab>) {
         self.app.release(tab);
+        tab.close_dialogs();
         let Some(view) = tab.view.take() else { return };
         tab.going.set(Default::default());
         tab.began.set(None);
@@ -408,6 +553,6 @@ impl Tab {
     }
 }
 
-fn run(view: &webkit::WebView, script: &str) {
+pub fn run(view: &webkit::WebView, script: &str) {
     view.evaluate_javascript(script, Some(WORLD), None, None::<&gtk::gio::Cancellable>, |_| {});
 }

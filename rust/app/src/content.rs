@@ -3,9 +3,10 @@
 //! script.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use webkit::prelude::*;
-use webkit::{UserContentInjectedFrames as Frames, UserContentManager, UserScript, UserScriptInjectionTime as Time};
+use webkit::{UserContentInjectedFrames as Frames, UserContentManager, UserScript, UserScriptInjectionTime as Time, UserStyleLevel, UserStyleSheet};
 
 use crate::engine::WORLD;
 use crate::held::Held;
@@ -28,13 +29,45 @@ pub struct Content {
     blocking: UserContentManager,
     plain: UserContentManager,
     own: Held<Vec<Own>>,
+    looks: Held<Looks>,
+    /// Told what page.js says.
+    pub heard: Heard,
 }
+
+/// What you have hidden on each site, what of it is shown for a moment, and
+/// whether every link is underlined.
+type Looks = (BTreeMap<String, Vec<String>>, Option<(String, String)>, bool);
+type Heard = Rc<Held<Option<Rc<dyn Fn(&str)>>>>;
 
 impl Content {
     pub fn new(shield: Rc<Shield>, block_ads: bool, camera: bool) -> Self {
-        let blocking = make(&shield, true, camera);
-        let plain = make(&shield, false, camera);
-        Self { shield, camera, block_ads: Cell::new(block_ads), blocking, plain, own: Held::default() }
+        let heard = Heard::default();
+        let blocking = make(&shield, true, camera, &heard);
+        let plain = make(&shield, false, camera, &heard);
+        Self { shield, camera, block_ads: Cell::new(block_ads), blocking, plain, own: Held::default(), looks: Held::default(), heard }
+    }
+
+    pub fn hide(&self, hidden: BTreeMap<String, Vec<String>>, reveal: Option<(String, String)>, underline: bool) {
+        self.looks.set((hidden, reveal, underline));
+        for manager in [self.blocking.clone(), self.plain.clone()].into_iter().chain(self.own.get().into_iter().map(|o| o.manager)) {
+            self.dress(&manager);
+        }
+    }
+
+    /// The style sheets of what is hidden.
+    fn dress(&self, manager: &UserContentManager) {
+        let (hidden, reveal, underline) = self.looks.get();
+        manager.remove_all_style_sheets();
+        if underline {
+            let css = "a[href] { text-decoration-line: underline !important; }";
+            manager.add_style_sheet(&UserStyleSheet::new(css, Frames::AllFrames, UserStyleLevel::User, &[], &[]));
+        }
+        for (host, sel) in hidden.iter().flat_map(|(host, all)| all.iter().map(move |sel| (host, sel))) {
+            if reveal.as_ref().is_none_or(|(h, s)| h != host || s != sel) {
+                let (css, bare, under) = (format!("{sel} {{ display: none !important; }}"), format!("*://{host}/*"), format!("*://*.{host}/*"));
+                manager.add_style_sheet(&UserStyleSheet::new(&css, Frames::TopFrame, UserStyleLevel::User, &[&bare, &under], &[]));
+            }
+        }
     }
 
     /// Whether ads are blocked on this site.
@@ -59,7 +92,8 @@ impl Content {
     /// would reach the site's other tabs too.
     pub fn giving(&self, host: &str, session: &str) -> UserContentManager {
         let blocks = self.blocks(host);
-        let manager = make(&self.shield, blocks, self.camera);
+        let manager = make(&self.shield, blocks, self.camera, &self.heard);
+        self.dress(&manager);
         let text = format!(
             "try {{
               const [origin, items] = {session};
@@ -91,7 +125,7 @@ impl Content {
     }
 }
 
-fn make(shield: &Shield, blocks: bool, camera: bool) -> UserContentManager {
+fn make(shield: &Shield, blocks: bool, camera: bool, heard: &Heard) -> UserContentManager {
     let manager = UserContentManager::new();
     let own = |source, frames, sites: &[&str]| UserScript::for_world(source, frames, Time::Start, WORLD, sites, &[]);
     manager.add_script(&own(include_str!("../../../seek/page.js"), Frames::TopFrame, &[]));
@@ -99,6 +133,8 @@ fn make(shield: &Shield, blocks: bool, camera: bool) -> UserContentManager {
         manager.add_script(&UserScript::new(include_str!("../../../seek/camera-off.js"), Frames::TopFrame, Time::Start, &[], &[]));
     }
     manager.register_script_message_handler("seek", Some(WORLD));
+    let heard = heard.clone();
+    manager.connect_script_message_received(Some("seek"), move |_, said| if let Some(heard) = heard.get() { heard(&said.to_str()) });
     if blocks {
         shield.attach(&manager);
         // YouTube serves its ads itself, so no rule can stop them.

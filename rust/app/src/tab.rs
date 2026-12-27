@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use webkit::prelude::*;
 
-use crate::{engine, held::Held};
+use crate::{engine, held::Held, pages, pages::Page};
 
 /// What a page is asking for now, and since when, if it sends something.
 pub type Going = Rc<RefCell<HashMap<u64, Option<Instant>>>>;
@@ -27,8 +27,8 @@ pub struct Tab {
     pub id: u64,
     pub url: Held<String>,
     pub title: Held<String>,
-    pub pinned: bool,
-    pub home: Option<String>,
+    pub pinned: Cell<bool>,
+    pub home: Held<Option<String>>,
     /// The back/forward history, while there is no page.
     pub state: Held<Option<String>>,
     pub view: Held<Option<webkit::WebView>>,
@@ -60,12 +60,23 @@ pub struct Tab {
     pub kin: Held<Vec<Weak<Tab>>>,
     /// The tab that opened this one, while its page can still reach it.
     pub tied: Held<Option<Weak<Tab>>>,
+    /// One of Seek's own pages, instead of a view.
+    pub native: Held<Option<Rc<Page>>>,
+    /// Seek's pages come from, and gone back from; and where each was scrolled.
+    pub trail: Held<Vec<String>>,
+    pub onward: Held<Vec<String>>,
+    pub depths: Held<HashMap<String, f64>>,
+    pub reading: Cell<bool>,
+    /// The http address being tried over https.
+    pub upgraded: Held<Option<String>>,
+    /// What its page is asking.
+    pub dialogs: Held<Vec<(usize, adw::AlertDialog)>>,
     pub icon: gtk::Box,
     pub label: gtk::Label,
     pub sound: gtk::Image,
     pub close: gtk::Button,
     /// The row, or the square of a pin.
-    pub row: gtk::Widget,
+    pub row: Held<gtk::Widget>,
 }
 
 impl Tab {
@@ -78,21 +89,12 @@ impl Tab {
         let sound = gtk::Image::builder().icon_name("audio-volume-high-symbolic").pixel_size(12).visible(false).css_classes(["audio"]).build();
         let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).tooltip_text("Close Tab");
         let close = close.css_classes(["tab-close"]).build();
-        let row: gtk::Widget = if pinned {
-            gtk::Button::builder().child(&icon).css_classes(["pin"]).width_request(30).height_request(30).build().upcast()
-        } else {
-            let row = gtk::Box::builder().spacing(8).css_classes(["tab-row"]).height_request(crate::column::ROW).build();
-            for w in [icon.upcast_ref::<gtk::Widget>(), label.upcast_ref(), sound.upcast_ref(), close.upcast_ref()] {
-                row.append(w);
-            }
-            row.upcast()
-        };
         let tab = Self {
             id: MADE.fetch_add(1, Ordering::Relaxed),
             url: Held::new(text("url").unwrap_or_default()),
             title: Held::new(text("title").unwrap_or_default()),
-            pinned,
-            home: text("home"),
+            pinned: Cell::new(pinned),
+            home: Held::new(text("home")),
             state: Held::new(text("state")),
             view: Held::default(),
             page: gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["page"]).build(),
@@ -113,14 +115,58 @@ impl Tab {
             panels: Held::default(),
             kin: Held::default(),
             tied: Held::default(),
+            native: Held::default(),
+            trail: Held::default(),
+            onward: Held::default(),
+            depths: Held::default(),
+            reading: Cell::new(false),
+            upgraded: Held::default(),
+            dialogs: Held::default(),
             icon,
             label,
             sound,
             close,
-            row,
+            row: Held::new(gtk::Box::default().upcast()),
         };
-        tab.show();
+        tab.dress(pinned);
         tab
+    }
+
+    /// A row of its own, or the square of a pin, from the same parts.
+    pub fn dress(&self, pinned: bool) {
+        self.pinned.set(pinned);
+        if let Some(old) = self.icon.parent() {
+            match old.downcast_ref::<gtk::Button>() {
+                Some(pin) => pin.set_child(None::<&gtk::Widget>),
+                None => while let Some(part) = old.first_child() {
+                    part.unparent();
+                },
+            }
+        }
+        self.row.set(if pinned {
+            gtk::Button::builder().child(&self.icon).css_classes(["pin"]).width_request(30).height_request(30).build().upcast()
+        } else {
+            let row = gtk::Box::builder().spacing(8).css_classes(["tab-row"]).height_request(crate::column::ROW).build();
+            for w in [self.icon.upcast_ref::<gtk::Widget>(), self.label.upcast_ref(), self.sound.upcast_ref(), self.close.upcast_ref()] {
+                row.append(w);
+            }
+            row.upcast()
+        });
+        self.show();
+    }
+
+    /// Whether its page was put away, or has not come yet.
+    pub fn asleep(&self) -> bool {
+        self.view.get().is_none() && self.native.get().is_none()
+    }
+
+    pub fn can_step(&self, back: bool) -> bool {
+        let view = self.view();
+        if back {
+            view.is_some_and(|v| v.can_go_back()) || !self.trail.get().is_empty()
+        } else {
+            view.is_some_and(|v| v.can_go_forward()) || self.native.get().is_some() && !self.onward.get().is_empty()
+        }
     }
 
     pub fn view(&self) -> Option<webkit::WebView> {
@@ -147,27 +193,30 @@ impl Tab {
     pub fn show(&self) {
         let title = self.shown_title();
         self.label.set_label(&title);
-        if self.pinned {
-            self.row.set_tooltip_text(Some(&title));
+        let (row, pinned) = (self.row.get(), self.pinned.get());
+        if pinned {
+            row.set_tooltip_text(Some(&title));
         }
-        if self.view.get().is_none() {
-            self.row.add_css_class("asleep");
+        if self.asleep() {
+            row.add_css_class("asleep");
         } else {
-            self.row.remove_css_class("asleep");
+            row.remove_css_class("asleep");
         }
         while let Some(old) = self.icon.first_child() {
             self.icon.remove(&old);
         }
-        if let Some(picture) = self.view().and_then(|v| v.favicon()) {
+        if let Some(name) = pages::icon_of(&self.url.get()) {
+            self.icon.append(&gtk::Image::builder().icon_name(name).pixel_size(16).build());
+        } else if let Some(picture) = self.view().and_then(|v| v.favicon()) {
             let image = gtk::Image::from_paintable(Some(&picture));
             image.set_pixel_size(16);
             self.icon.append(&image);
         } else if let Some(letter) = engine::letter(&self.url.get(), &self.title.get()) {
-            let label = gtk::Label::builder().label(letter).css_classes([if self.pinned { "pin-letter" } else { "letter" }]);
+            let label = gtk::Label::builder().label(letter).css_classes([if pinned { "pin-letter" } else { "letter" }]);
             self.icon.append(&label.width_request(16).height_request(16).build());
         } else {
             let globe = gtk::Image::builder().icon_name("network-workgroup-symbolic").pixel_size(16);
-            self.icon.append(&globe.css_classes([if self.pinned { "pin-globe" } else { "letter-globe" }]).build());
+            self.icon.append(&globe.css_classes([if pinned { "pin-globe" } else { "letter-globe" }]).build());
         }
     }
 
@@ -180,7 +229,7 @@ impl Tab {
     pub fn record(&self, on_screen: bool) -> Value {
         let state = self.state_now().or_else(|| self.state.get());
         let left = if on_screen { now() } else { self.last_active.get() } as i64;
-        json!({"url": self.url.get(), "title": self.title.get(), "pinned": self.pinned, "home": self.home,
+        json!({"url": self.url.get(), "title": self.title.get(), "pinned": self.pinned.get(), "home": self.home.get(),
                "state": state, "left": left, "group": null})
     }
 }

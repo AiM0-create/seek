@@ -340,7 +340,7 @@ impl Field {
         self.close();
         match target {
             Target::Tab(tab) => w.select(&tab),
-            Target::Url(url) => match w.active().filter(|t| self.mode.get() == Mode::Here && !t.pinned) {
+            Target::Url(url) => match w.active().filter(|t| self.mode.get() == Mode::Here && !t.pinned.get()) {
                 Some(tab) => w.load(&tab, &url),
                 None => drop(w.open_tab(&url, !behind)),
             },

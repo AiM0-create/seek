@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp())
 os.environ["SEEK_PROFILE"] = str(TMP / "profile")
-from seek import address, groups, history, loadqueue, memory, names, session, storage  # noqa: E402
+from seek import address, archive, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, storage  # noqa: E402
 
 R = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
 rust = subprocess.Popen([ROOT / "rust/target/release/examples/parity"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -240,6 +240,54 @@ for _ in range(2000):
     same("turns", [started, len(q.running)], at, most, pick, steps)
 for percent in (1, 25, 60):
     same("allowed", memory.allowed_mb(percent), percent)
+
+# -- finding a setting, by the words Settings really has
+from seek import settings_page  # noqa: E402
+TEXTS = [row.words(section, group) for section, _i, groups_ in settings_page.SECTIONS for group, rows_ in groups_ for row in rows_]
+ASKED = ["how do i move the tabs to the bottom", "colour blind", "ram", "make text bigger", "a", "s", "", "  ", "é", "ctrl+i", "don't", "the", "ads youtube"]
+SAID = sorted({w for t in TEXTS for w in t.split()})
+for i in range(4000):
+    asked_ = ASKED[i] if i < len(ASKED) else " ".join(slip(R.choice(SAID)) if R.random() < 0.3 else R.choice(SAID)[:R.randrange(1, 12)] for _ in range(R.randrange(4)))
+    names_ = [(t.split(" ")[0], t) for t in TEXTS]
+    same("find_setting", [settings_index.find(TEXTS, asked_), settings_index.named(names_, asked_), settings_index.core(asked_)], TEXTS, asked_)
+
+# -- the closed tabs, downloads and their folders
+for _ in range(2000):
+    data = R.choice([anything(), [R.choice([["https://a.com", "A", now - R.randrange(60 * 86400)], anything()]) for _ in range(5)]])
+    (TMP / "archive.json").write_text(json.dumps(data))
+    same("archive", archive.Archive(TMP / "archive.json").items, data, time.time())
+    data = R.choice([anything(), [record({"url": lambda _: "https://a.com/x", "name": lambda _: "x", "path": lambda _: "/x", "size": lambda _: 5,
+                                          "state": lambda _: R.choice(["done", "failed", "underway"]), "when": lambda _: R.choice([1700000000.5, 7]),
+                                          "profile": lambda _: "p", "site": lambda _: "a.com"}) for _ in range(5)]])
+    odd = lambda r: isinstance(r, dict) and any(isinstance(r.get(k), bool) or r.get(k) in (0, 1e12) for k in ("size", "when"))  # nobody writes these
+    data = [r for r in data if not odd(r)] if isinstance(data, list) else data
+    same("downloads", [i.record() for i in downloads.parse(data)], data)
+    n = R.randrange(10 ** R.randrange(1, 12))
+    same("size", downloads.size_text(n), n)
+    sites = R.choice([anything(), {R.choice(["google.com", "a.b.com", "b.com", ""]): R.choice([str(TMP), "/nowhere", "x", 5]) for _ in range(3)}])
+    settings_ = {"downloads_sites": sites, "downloads_folder": R.choice(["", str(folder), "/nowhere"]), "downloads_by_kind": R.random() < 0.5}
+    hosts, kind = [R.choice(["drive.google.com", "google.com", "a.b.com", "x.b.com", "c.org", ""]) for _ in range(R.randrange(3))], R.choice(folders.KINDS + ("",))
+    folders.kind_of, was = lambda *_: kind, folders.kind_of
+    where, missing = folders.place(settings_, hosts, "x")
+    folders.kind_of = was
+    host, after = hosts[0] if hosts else "", dict(settings_)
+    folders.set_site(after, host, "/x")
+    less = dict(settings_)
+    folders.set_site(less, host, None)
+    same("folders", [str(where), missing, folders.site_for(settings_, host), after["downloads_sites"], dict(sorted(less["downloads_sites"].items()))],
+         settings_, hosts, kind, str(folders.general({"downloads_folder": ""})))
+
+# -- the words on a site's card
+CSS = ["div", "span", "h2", "x-ad", ".", "#", ".promo", "#top", " > ", " ", "+", "~", ":nth-of-type(2)", "[a='b c']", "[", "(", ")", "\\31 23", "\\:", "\\", "é", "*", "IMG", "_a", "-b"]
+for i in range(6000):
+    sel = "".join(R.choice(CSS) for _ in range(R.randrange(7)))
+    same("describe", sitecard.describe_selector(sel), sel)
+    t, title, bad_ = mess(), R.choice(["", " ", "A title "]), R.random() < 0.5
+    same("connection", sitecard.connection(t, bad_), t, bad_)
+    if "\t" not in t and t == t.strip() and not t.startswith("//"):  # as a page's address is
+        same("heading", sitecard.heading(t, title), t, title)
+for t in ("file:///a/b.txt", "file:///", "file:", "file:///a//b/", "file:///%20x/y", "file:a/b", "https://www.A.com:80/x", "https://u@h.com"):
+    same("heading", sitecard.heading(t, ""), t, "")
 
 # -- how fast
 for i in range(2000):

@@ -12,7 +12,7 @@
 
 use adw::prelude::*;
 use gtk::{gio, glib, glib::clone};
-use seek_core::{memory, storage::Store};
+use seek_core::{memory, sitecard::thousands, storage::Store};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -25,6 +25,7 @@ use soup::prelude::*;
 
 use crate::held::Held;
 use crate::motion;
+use crate::watchers::Watchers;
 
 const LISTS: [(&str, &str); 10] = [
     ("easylist", "https://easylist.to/easylist/easylist.txt"),
@@ -55,6 +56,9 @@ pub struct Shield {
     ready: Cell<bool>,
     waiting: RefCell<Vec<Waiting>>,
     refreshing: Cell<bool>,
+    /// What went wrong the last time.
+    trouble: Held<Option<String>>,
+    pub watchers: Watchers,
 }
 
 impl Shield {
@@ -66,10 +70,7 @@ impl Shield {
         }
         let allowed = store.read(&root.join("allowed-sites.json")).unwrap_or_default();
         let allowed: BTreeSet<_> = allowed.as_array().into_iter().flatten().filter_map(|h| h.as_str().map(String::from)).collect();
-        // Where the lists' scripts don't run, for the helper in each page.
-        let off = if on { allowed.iter().cloned().collect::<Vec<_>>().join("\n") } else { "*".into() };
-        keep(&root.join("pages/off"), off.as_bytes())?;
-        Ok(Rc::new(Self {
+        let shield = Rc::new(Self {
             store: webkit::UserContentFilterStore::new(&root.join("compiled").to_string_lossy()),
             root,
             filters: Held::default(),
@@ -78,7 +79,52 @@ impl Shield {
             ready: Cell::new(false),
             waiting: RefCell::default(),
             refreshing: Cell::new(false),
-        }))
+            trouble: Held::default(),
+            watchers: Watchers::default(),
+        });
+        shield.tell_pages(on);
+        Ok(shield)
+    }
+
+    /// Where the lists' scripts don't run, for the helper in each page.
+    pub fn tell_pages(&self, on: bool) {
+        let off = if on { self.allowed.get().into_iter().collect::<Vec<_>>().join("\n") } else { "*".into() };
+        if let Err(e) = keep(&self.pages().join("off"), off.as_bytes()) {
+            eprintln!("seek: the pages can't be told where not to block: {e}");
+        }
+    }
+
+    pub fn set_allowed(&self, host: &str, allowed: bool, on: bool) {
+        let host = host.strip_prefix("www.").unwrap_or(host).to_string();
+        if host.is_empty() {
+            return;
+        }
+        let sites = self.allowed.update(|all| {
+            if allowed { all.insert(host) } else { all.remove(&host) };
+            all.clone()
+        });
+        let text = serde_json::to_vec_pretty(&sites).unwrap_or_default();
+        if let Err(e) = keep(&self.root.join("allowed-sites.json"), &text) {
+            eprintln!("seek: the sites without blocking couldn't be kept: {e}");
+        }
+        self.tell_pages(on);
+    }
+
+    fn rules_made(&self) -> Option<u64> {
+        self.stamp().map(|s| s.1).filter(|_| !self.filters.get().is_empty())
+    }
+
+    /// How things are, for Settings.
+    pub fn status(&self) -> String {
+        match (self.refreshing.get(), self.trouble.get(), self.rules_made()) {
+            (_, _, Some(rules)) => format!("On · {} rules", thousands(rules)),
+            (false, Some(trouble), _) => trouble,
+            _ => "Downloading filter lists…".into(),
+        }
+    }
+
+    pub fn in_short(&self) -> String {
+        self.rules_made().map_or_else(|| self.status(), |rules| format!("{} rules", thousands(rules)))
     }
 
     /// Whether it was turned off for this site.
@@ -170,10 +216,14 @@ impl Shield {
         if self.refreshing.replace(true) {
             return;
         }
-        if let Err(e) = self.make().await {
+        self.watchers.tell("lists");
+        let made = self.make().await.map_err(|e| e.to_string());
+        if let Err(e) = &made {
             eprintln!("seek: the filter rules could not be made: {e}");
         }
+        self.trouble.set(made.err().map(|e| format!("The lists weren't updated: {e}")));
         self.refreshing.set(false);
+        self.watchers.tell("lists");
     }
 
     async fn make(&self) -> Result<(), Box<dyn std::error::Error>> {

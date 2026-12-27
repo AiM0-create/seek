@@ -31,10 +31,11 @@ pub struct Column {
 
 impl Column {
     pub fn new(width: i32) -> Self {
+        let width = width.clamp(176, 440);
         let down = |classes: &[&str]| gtk::Box::builder().orientation(Orientation::Vertical).css_classes(classes.to_vec()).build();
         let root = down(&["column"]);
         root.set_hexpand(false);
-        root.set_width_request(width.clamp(176, 440));
+        root.set_width_request(width);
 
         // Window buttons and pins; the empty area drags the window.
         let top = down(&["column-top"]);
@@ -48,7 +49,7 @@ impl Column {
         buttons.append(&fold);
         top.append(&buttons);
         let pins = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(6).row_spacing(6);
-        let pins = pins.min_children_per_line(1).max_children_per_line(12).halign(Align::Start).visible(false).css_classes(["pins"]).build();
+        let pins = pins.min_children_per_line(1).max_children_per_line(((width - 2 * INSET + 6) / 36).max(1) as u32).halign(Align::Start).visible(false).css_classes(["pins"]).build();
         top.append(&pins);
         root.append(&gtk::WindowHandle::builder().child(&top).build());
 
@@ -96,28 +97,28 @@ impl Column {
         let was = self.shown.take();
         self.shown.set(tabs.to_vec());
         for t in was.iter().filter(|t| !tabs.iter().any(|x| Rc::ptr_eq(x, t))) {
-            if t.pinned {
-                self.pins.remove(&t.row);
+            if t.pinned.get() {
+                self.pins.remove(&t.row.get());
             } else {
-                self.rows.remove(&t.row);
+                self.rows.remove(&t.row.get());
             }
         }
-        let mut last: Option<&gtk::Widget> = None;
+        let mut last: Option<gtk::Widget> = None;
         for t in tabs {
-            if t.pinned {
-                if t.row.parent().is_none() {
-                    self.pins.append(&t.row);
+            if t.pinned.get() {
+                if t.row.get().parent().is_none() {
+                    self.pins.append(&t.row.get());
                 }
                 continue;
             }
-            if t.row.parent().is_none() {
-                self.rows.insert_child_after(&t.row, last);
+            if t.row.get().parent().is_none() {
+                self.rows.insert_child_after(&t.row.get(), last.as_ref());
             } else {
-                self.rows.reorder_child_after(&t.row, last);
+                self.rows.reorder_child_after(&t.row.get(), last.as_ref());
             }
-            last = Some(&t.row);
+            last = Some(t.row.get());
         }
-        self.pins.set_visible(tabs.iter().any(|t| t.pinned));
+        self.pins.set_visible(tabs.iter().any(|t| t.pinned.get()));
         self.select(active);
     }
 
@@ -126,10 +127,10 @@ impl Column {
         let shown = self.shown.get();
         for t in shown.iter() {
             let on = active.is_some_and(|a| Rc::ptr_eq(a, t));
-            let class = if t.pinned { "active" } else { "selected" };
-            if on { t.row.add_css_class(class) } else { t.row.remove_css_class(class) }
+            let class = if t.pinned.get() { "active" } else { "selected" };
+            if on { t.row.get().add_css_class(class) } else { t.row.get().remove_css_class(class) }
         }
-        let place = shown.iter().filter(|t| !t.pinned).position(|t| active.is_some_and(|a| Rc::ptr_eq(a, t)));
+        let place = shown.iter().filter(|t| !t.pinned.get()).position(|t| active.is_some_and(|a| Rc::ptr_eq(a, t)));
         let Some(place) = place else { return self.highlight.set_opacity(0.0) };
         let to = TOP + place as i32 * (ROW + GAP);
         let from = f64::from(self.highlight.margin_top());

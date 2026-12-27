@@ -1,6 +1,8 @@
 //! Asked by tests/rust_parity.py: one JSON question a line, one JSON answer.
 
-use seek_core::{address, groups, history, loadqueue, memory, names, session, storage, url};
+use seek_core::{
+    address, archive, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, storage, url,
+};
 use serde_json::{json, Value};
 use std::io::{stdin, stdout, BufRead, Write};
 use std::path::Path;
@@ -83,6 +85,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 json!([started, queue.running()])
             }
+            "find_setting" => {
+                let texts: Vec<String> = serde_json::from_value(q[1].clone())?;
+                let names: Vec<_> = texts.iter().map(|t| (t.split(' ').next().unwrap_or("").to_string(), t.clone())).collect();
+                json!([settings_index::find(&texts, s(2)), settings_index::named(&names, s(2), 2), settings_index::core(s(2))])
+            }
+            "archive" => json!(archive::record(&archive::fresh(&archive::parse(Some(&q[1])), f(2)))),
+            "downloads" => json!(downloads::parse(Some(&q[1])).iter().map(|i| i.record()).collect::<Vec<_>>()),
+            "size" => json!(downloads::size_text(f(1))),
+            "folders" => {
+                let settings = q[1].as_object().cloned().unwrap_or_default();
+                let hosts: Vec<String> = serde_json::from_value(q[2].clone())?;
+                let (folder, missing) = folders::place(&settings, Path::new(s(4)), &hosts, s(3));
+                let host = hosts.first().map_or("", |h| h.as_str());
+                json!([folder, missing, folders::site_for(&settings, host), folders::with_site(&settings, host, Some("/x")),
+                       folders::with_site(&settings, host, None)])
+            }
+            "connection" => json!(sitecard::connection(s(1), q[2] == json!(true))),
+            "heading" => json!(sitecard::heading(s(1), s(2))),
+            "describe" => json!(sitecard::describe_selector(s(1))),
             "display" => json!(names::display(s(1))),
             "shown" => json!(names::address(s(1))),
             "groups" => json!(groups::parse(Some(&q[1]))),

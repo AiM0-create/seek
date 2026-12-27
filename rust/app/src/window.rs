@@ -8,12 +8,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 use webkit::prelude::*;
 
+use crate::actions::later;
 use crate::app::App;
 use crate::bar::Bar;
 use crate::column::Column;
+use crate::ease::Lens;
 use crate::field::{Field, Mode};
+use crate::findbar::FindBar;
 use crate::held::Held;
+use crate::menu::Menu;
+use crate::sitecard::SiteCard;
 use crate::tab::{now, Tab};
+use crate::timer::Timer;
 
 const GAP: i32 = 8; // around the card
 
@@ -23,14 +29,19 @@ pub struct Window {
     pub tabs: Held<Vec<Rc<Tab>>>,
     active: Held<Option<Rc<Tab>>>,
     closed: Held<Vec<(Value, usize)>>, // for Ctrl+Shift+T
-    folded: Cell<bool>,
-    column: Column,
+    pub folded: Cell<bool>,
+    pub column: Column,
     pub bar: Bar,
     pub card: gtk::Overlay,
     stack: gtk::Stack,
     progress: gtk::ProgressBar,
     pub link: gtk::Label,
     pub field: Rc<Field>,
+    pub find: Rc<FindBar>,
+    pub toast: gtk::Box,
+    pub toast_timer: Timer,
+    pub site_card: Rc<SiteCard>,
+    all: gtk::Box,
 }
 
 impl Window {
@@ -52,12 +63,17 @@ impl Window {
         let link = gtk::Label::builder().halign(Align::Start).valign(Align::End).can_target(false).visible(false).max_width_chars(90);
         let link = link.ellipsize(pango::EllipsizeMode::Middle).css_classes(["status-line"]).build();
         card.add_overlay(&link);
+        let toast = gtk::Box::builder().spacing(8).halign(Align::Center).valign(Align::End).margin_bottom(28).visible(false);
+        let toast = toast.css_classes(["toast"]).build();
+        card.add_overlay(&toast);
+        let find = FindBar::new();
+        card.add_overlay(&find.root);
         let field = Field::new();
         card.add_overlay(&field.root);
         let all = gtk::Box::default();
         all.append(&column.root);
         all.append(&card);
-        win.set_content(Some(&all));
+        win.set_content(Some(&Lens::new(&all)));
 
         let w = Rc::new(Self {
             app: app.clone(),
@@ -73,9 +89,17 @@ impl Window {
             progress,
             link,
             field,
+            find,
+            toast,
+            toast_timer: Timer::default(),
+            site_card: SiteCard::new(),
+            all,
         });
         w.field.belongs_to(&w);
+        w.find.belongs_to(&w);
+        w.site_card.belongs_to(&w);
         w.listen();
+        w.show_bar();
         w.refresh();
         w
     }
@@ -90,14 +114,29 @@ impl Window {
         style.connect_dark_notify(follow);
         w.column.fold.connect_clicked(clone!(#[weak] w, move |_| w.fold(true)));
         w.bar.tabs.connect_clicked(clone!(#[weak] w, move |_| w.fold(false)));
-        w.bar.back.connect_clicked(clone!(#[weak] w, move |_| w.with_view(|v| v.go_back())));
-        w.bar.forward.connect_clicked(clone!(#[weak] w, move |_| w.with_view(|v| v.go_forward())));
+        w.bar.back.connect_clicked(clone!(#[weak] w, move |_| w.step_active(true)));
+        w.bar.forward.connect_clicked(clone!(#[weak] w, move |_| w.step_active(false)));
         w.bar.reload.connect_clicked(clone!(#[weak] w, move |_| w.with_view(|v| if v.is_loading() { v.stop_loading() } else { v.reload() })));
         w.bar.address.connect_clicked(clone!(#[weak] w, move |_| w.field.open(Mode::Here)));
         let press = gtk::GestureClick::new();
         press.connect_released(clone!(#[weak] w, move |_, _, _, _| w.field.open(Mode::New)));
         w.column.new_tab.add_controller(press);
-        w.column.menu.set_popover(Some(&w.menu()));
+        let menu = Menu::new();
+        menu.popover.add_css_class("menu");
+        w.column.menu.set_popover(Some(&menu.popover));
+        w.column.menu.set_create_popup_func(clone!(#[weak] w, move |_| w.fill_menu(&menu)));
+        for site in [&w.column.site, &w.bar.site] {
+            site.connect_clicked(clone!(#[weak] w, move |b| if let Some(tab) = w.active() { w.open_site_card(&tab, Some(b.clone().upcast())) }));
+        }
+        // A click anywhere else puts the site card away.
+        let away = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        away.connect_pressed(clone!(#[weak] w, move |g, _, x, y| {
+            let own = g.current_event().and_then(|e| e.surface()) == w.win.surface();
+            if own && w.site_card.is_open() && !w.site_card.hangs_from(w.win.pick(x, y, gtk::PickFlags::DEFAULT).as_ref()) {
+                w.site_card.close();
+            }
+        }));
+        w.win.add_controller(away);
 
         let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         keys.connect_key_pressed(clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_, key, _, held| {
@@ -106,32 +145,15 @@ impl Window {
         w.win.add_controller(keys);
         w.win.connect_default_width_notify(clone!(#[weak] w, move |_| w.field.place(&w)));
         w.win.connect_close_request(clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_| {
+            w.site_card.end();
             w.app.closing(&w);
             glib::Propagation::Proceed
         }));
     }
 
-    fn menu(self: &Rc<Self>) -> gtk::Popover {
-        let w = self;
-        let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["menu-box"]).build();
-        let popover = gtk::Popover::builder().child(&all).css_classes(["menu"]).has_arrow(false).build();
-        let item = |label: &str, key: &str, act: fn(&Rc<Window>)| {
-            let line = gtk::Box::builder().spacing(12).build();
-            line.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build());
-            line.append(&gtk::Label::builder().label(key).css_classes(["dim"]).build());
-            let b = gtk::Button::builder().child(&line).css_classes(["flat", "menu-item"]).build();
-            b.connect_clicked(clone!(#[weak] w, #[weak] popover, move |_| {
-                popover.popdown();
-                act(&w);
-            }));
-            all.append(&b);
-        };
-        item("New Tab", "Ctrl+T", |w| w.field.open(Mode::New));
-        item("New Window", "Ctrl+N", |w| w.app.fresh_window());
-        item("Reopen Closed Tab", "Ctrl+Shift+T", |w| w.reopen());
-        item("Find a Tab", "Ctrl+K", |w| w.field.open(Mode::Tabs));
-        item("Quit", "Ctrl+Q", |w| w.app.quit());
-        popover
+    /// What the window shows, under the lens.
+    pub fn all(&self) -> &gtk::Widget {
+        self.all.upcast_ref()
     }
 
     // -- tabs ------------------------------------------------------------------------
@@ -150,8 +172,18 @@ impl Window {
         }
     }
 
+    fn step_active(self: &Rc<Self>, back: bool) {
+        if let Some(tab) = self.active() {
+            self.step(&tab, back);
+        }
+    }
+
     pub fn open_tab(self: &Rc<Self>, url: &str, select: bool) -> Rc<Tab> {
-        let tab = self.add(&json!({"url": url, "title": "", "pinned": false}), None);
+        self.open_at(url, None, select)
+    }
+
+    pub fn open_at(self: &Rc<Self>, url: &str, at: Option<usize>, select: bool) -> Rc<Tab> {
+        let tab = self.add(&json!({"url": url, "title": "", "pinned": false}), at);
         if select {
             self.select(&tab);
         } else {
@@ -163,35 +195,41 @@ impl Window {
     /// A tab from a record, asleep, at a place or the end.
     pub fn add(self: &Rc<Self>, record: &Value, at: Option<usize>) -> Rc<Tab> {
         let (w, tab) = (self, Rc::new(Tab::new(record)));
-        if tab.pinned {
-            if let Some(pin) = tab.row.downcast_ref::<gtk::Button>() {
-                pin.connect_clicked(clone!(#[weak] w, #[weak] tab, move |_| w.select(&tab)));
-            }
-        }
-        let click = gtk::GestureClick::builder().button(0).build();
-        click.connect_pressed(clone!(#[weak] w, #[weak] tab, move |g, _, _, _| match g.current_button() {
-            1 => w.select(&tab),
-            2 => w.close_tab(&tab),
-            _ => {}
-        }));
-        tab.row.add_controller(click);
+        self.wire(&tab);
         tab.close.connect_clicked(clone!(#[weak] w, #[weak] tab, move |_| {
             // The button goes with its row, so not while GTK is still at it.
             glib::idle_add_local_once(move || w.close_tab(&tab));
         }));
         self.stack.add_child(&tab.page);
         let tabs = self.tabs.get();
-        let pins = tabs.iter().filter(|t| t.pinned).count();
-        let at = if tab.pinned { pins } else { at.unwrap_or(tabs.len()).clamp(pins, tabs.len()) };
+        let pins = tabs.iter().filter(|t| t.pinned.get()).count();
+        let at = if tab.pinned.get() { pins } else { at.unwrap_or(tabs.len()).clamp(pins, tabs.len()) };
         self.tabs.update(|tabs| tabs.insert(at, tab.clone()));
         self.refresh();
         tab
+    }
+
+    /// What a press on its row does.
+    pub fn wire(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let (w, row) = (self, tab.row.get());
+        if let Some(pin) = row.downcast_ref::<gtk::Button>() {
+            pin.connect_clicked(clone!(#[weak] w, #[weak] tab, move |_| w.select(&tab)));
+        }
+        let click = gtk::GestureClick::builder().button(0).build();
+        click.connect_pressed(clone!(#[weak] w, #[weak] tab, move |g, _, _, _| match g.current_button() {
+            1 => w.select(&tab),
+            2 => later(move || w.close_tab(&tab)),
+            3 => later(move || w.open_site_card(&tab, None)),
+            _ => {}
+        }));
+        row.add_controller(click);
     }
 
     pub fn select(self: &Rc<Self>, tab: &Rc<Tab>) {
         if let Some(left) = self.active.get().filter(|a| !Rc::ptr_eq(a, tab)) {
             left.last_active.set(now()); // from here on it's idle
         }
+        self.site_card.close();
         self.active.set(Some(tab.clone()));
         tab.last_active.set(now());
         tab.ahead.set(None);
@@ -200,6 +238,7 @@ impl Window {
         self.column.select(Some(tab));
         self.show();
         self.link.set_visible(false);
+        self.find.again();
         if !self.field.root.is_visible() {
             if let Some(view) = tab.view() {
                 view.grab_focus();
@@ -209,29 +248,42 @@ impl Window {
     }
 
     pub fn close_tab(self: &Rc<Self>, tab: &Rc<Tab>) {
+        self.close(tab, true);
+    }
+
+    /// Not to be opened again with Ctrl+Shift+T.
+    pub fn close_without_trace(self: &Rc<Self>, tab: &Rc<Tab>) {
+        self.close(tab, false);
+    }
+
+    fn close(self: &Rc<Self>, tab: &Rc<Tab>, traced: bool) {
         let Some(at) = self.tabs.get().iter().position(|t| Rc::ptr_eq(t, tab)) else { return };
-        if tab.pinned {
+        if tab.pinned.get() {
             // A pin isn't closed: it's put down, and goes home next time.
             self.drop_view(tab);
-            tab.url.set(tab.home.clone().unwrap_or_else(|| tab.url.get()));
+            self.drop_native(tab);
+            tab.url.set(tab.home.get().unwrap_or_else(|| tab.url.get()));
             tab.show();
         } else {
-            let record = tab.record(self.on_screen(tab));
-            self.closed.update(|closed| {
-                closed.push((record, at));
-                if closed.len() > 30 {
-                    closed.remove(0);
-                }
-            });
+            if traced {
+                let record = tab.record(self.on_screen(tab));
+                self.closed.update(|closed| {
+                    closed.push((record, at));
+                    if closed.len() > 30 {
+                        closed.remove(0);
+                    }
+                });
+            }
             self.tabs.update(|tabs| tabs.remove(at));
             self.drop_view(tab);
+            self.drop_native(tab);
             self.stack.remove(&tab.page);
         }
         if self.on_screen(tab) {
             self.active.take();
             let next = {
                 let tabs = self.tabs.get();
-                let loose = |t: &&Rc<Tab>| !t.pinned;
+                let loose = |t: &&Rc<Tab>| !t.pinned.get();
                 tabs.get(at).filter(loose).or_else(|| tabs.iter().rfind(loose)).cloned()
             };
             match next {
@@ -243,7 +295,11 @@ impl Window {
         self.app.save_soon();
     }
 
-    fn reopen(self: &Rc<Self>) {
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.get().is_empty()
+    }
+
+    pub fn reopen(self: &Rc<Self>) {
         let last = self.closed.update(|closed| closed.pop());
         if let Some((record, at)) = last {
             let tab = self.add(&record, Some(at));
@@ -261,7 +317,7 @@ impl Window {
 
     // -- what shows --------------------------------------------------------------------
 
-    fn refresh(&self) {
+    pub fn refresh(&self) {
         self.column.set_tabs(&self.tabs.get(), self.active.get().as_ref());
         self.show();
     }
@@ -288,20 +344,41 @@ impl Window {
         self.win.set_title(Some(&title));
     }
 
-    fn fold(&self, on: bool) {
+    pub fn fold(&self, on: bool) {
+        self.site_card.close();
         self.folded.set(on);
         self.column.root.set_visible(!on);
         self.bar.tabs.set_visible(on);
     }
 
-    fn zoom(&self, by: f64) {
-        self.with_view(|v| v.set_zoom_level(if by == 0.0 { 1.0 } else { seek_core::storage::Zoom::clamp(v.zoom_level() + by) }));
+    pub fn show_bar(&self) {
+        self.bar.root.set_visible(self.app.is_on("show_address"));
+    }
+
+    fn zoom_active(&self, by: f64) {
+        if let Some(tab) = self.active() {
+            self.zoom(by, &tab);
+        }
+    }
+
+    fn with_tab(&self, act: impl FnOnce(&Rc<Tab>)) {
+        if let Some(tab) = self.active() {
+            act(&tab);
+        }
     }
 
     fn key(self: &Rc<Self>, key: gdk::Key, held: gdk::ModifierType) -> bool {
         use gdk::{Key as K, ModifierType as M};
+        if self.win.visible_dialog().is_some() {
+            return false; // the dialog has the keys; nothing acts behind it
+        }
         let held = held & gtk::accelerator_get_default_mod_mask();
+        if key == K::Escape && held.is_empty() && self.site_card.is_open() {
+            self.site_card.close(); // first, wherever the caret is
+            return true;
+        }
         let (ctrl, alt) = (held == M::CONTROL_MASK, held == M::ALT_MASK);
+        let both = held == M::CONTROL_MASK | M::SHIFT_MASK;
         let low = key.to_lower();
         if let Some(n) = low.to_unicode().and_then(|c| c.to_digit(10)).filter(|n| *n > 0 && (ctrl || alt)) {
             let tab = {
@@ -316,14 +393,22 @@ impl Window {
         match low {
             K::F5 if held.is_empty() => self.with_view(|v| v.reload()),
             K::F6 if held.is_empty() => self.field.open(Mode::Here),
-            K::F11 if held.is_empty() => if self.win.is_fullscreen() { self.win.unfullscreen() } else { self.win.fullscreen() },
+            K::F11 if held.is_empty() => self.toggle_fullscreen(),
+            K::F12 if held.is_empty() => self.inspect(),
             K::Escape if held.is_empty() => {
                 self.with_view(|v| if v.is_loading() { v.stop_loading() });
                 return false;
             }
-            K::Left if alt => self.with_view(|v| v.go_back()),
-            K::Right if alt => self.with_view(|v| v.go_forward()),
-            K::t if held == M::CONTROL_MASK | M::SHIFT_MASK => self.reopen(),
+            K::Left if alt => self.step_active(true),
+            K::Right if alt => self.step_active(false),
+            K::question if held.contains(M::CONTROL_MASK) => crate::shortcuts::show(&self.win),
+            K::c if held == M::CONTROL_MASK | M::ALT_MASK => self.copy_clean(),
+            K::t if both => self.reopen(),
+            K::r if both => self.with_tab(|t| self.toggle_reader(t)),
+            K::h if both => self.with_tab(|t| self.start_hiding(t)),
+            K::c if both => self.with_tab(|t| self.copy_url(t)),
+            K::g if both => self.find.step(-1),
+            K::i if both => self.inspect(),
             K::ISO_Left_Tab if held.contains(M::CONTROL_MASK) => self.cycle(-1),
             _ if !ctrl => return false,
             K::t => self.field.open(Mode::New),
@@ -336,9 +421,20 @@ impl Window {
             K::q => self.app.quit(),
             K::Tab | K::Page_Down => self.cycle(1),
             K::Page_Up => self.cycle(-1),
-            K::plus | K::equal | K::KP_Add => self.zoom(0.1),
-            K::minus | K::KP_Subtract => self.zoom(-0.1),
-            K::_0 => self.zoom(0.0),
+            K::plus | K::equal | K::KP_Add => self.zoom_active(0.1),
+            K::minus | K::KP_Subtract => self.zoom_active(-0.1),
+            K::_0 => self.zoom_active(0.0),
+            K::f => self.open_find(),
+            K::g => self.find.step(1),
+            K::i => self.with_tab(|t| self.open_site_card(t, None)),
+            K::h => self.open_page("history"),
+            K::j => self.open_page("downloads"),
+            K::comma => self.open_page("settings"),
+            K::p => self.with_tab(|t| self.print_page(t)),
+            K::d => self.with_tab(|t| self.toggle_pin(t)),
+            K::bracketleft => self.step_active(true),
+            K::bracketright => self.step_active(false),
+            K::slash => crate::shortcuts::show(&self.win),
             _ => return false,
         }
         true

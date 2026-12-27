@@ -1,17 +1,37 @@
 //! Seek: a small, quiet web browser for Linux.
 
+mod actions;
 mod app;
+mod ask;
 mod bar;
 mod column;
 mod content;
+mod downloads;
+mod downloads_page;
+mod ease;
 mod engine;
 mod field;
+mod findbar;
+mod folders_card;
 mod held;
+mod history_page;
+mod memory_page;
+mod menu;
 mod motion;
 mod page;
+mod pages;
+mod permissions;
+mod plate;
+mod settings;
+mod settings_page;
 mod shield;
+mod shortcuts;
+mod sitecard;
 mod sleeper;
 mod tab;
+mod timer;
+mod watchers;
+mod weigh;
 mod window;
 
 fn main() -> gtk::glib::ExitCode {

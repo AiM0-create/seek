@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::App;
+use crate::engine::host_of;
 use crate::tab::{now, Tab};
 use crate::window::Window;
 
@@ -45,6 +46,7 @@ impl App {
                 some |= app.fit_recent().await;
                 some
             });
+            glib::spawn_future_local(clone!(#[weak] app, async move { app.close_old().await }));
             glib::ControlFlow::Continue
         }));
         let monitor = gio::MemoryMonitor::dup_default();
@@ -113,6 +115,42 @@ impl App {
         };
         let limit = self.number("pages_recent_mb");
         limit > 0.0 && self.until(limit, idle, true).await
+    }
+
+    /// The tabs left alone for as long as Settings says (off at first) close, and
+    /// their addresses are kept. One that's awake is put to sleep first and closes
+    /// the next time round: that way whatever keeps a tab awake, such as words
+    /// typed in it, also keeps it open.
+    async fn close_old(self: &Rc<Self>) {
+        let wait = self.number("close_after_hours") * 3600.0;
+        if wait <= 0.0 {
+            return;
+        }
+        for w in self.windows.get() {
+            let mut closed = 0;
+            for tab in w.tabs.get() {
+                let kept = w.on_screen(&tab) || tab.pinned.get() || self.kept_awake(&host_of(&tab.url.get()));
+                if kept || tab.last_active.get() > now() - wait {
+                    continue;
+                }
+                if tab.view().is_some() {
+                    sleep((w.clone(), tab), false).await;
+                    continue;
+                }
+                let url = tab.url.get();
+                if ["http://", "https://", "file://"].iter().any(|s| url.starts_with(s)) {
+                    let mut all = self.archive();
+                    all.insert(0, (url, tab.title.get(), now()));
+                    self.set_archive(all);
+                }
+                w.close_without_trace(&tab);
+                closed += 1;
+            }
+            if closed > 0 {
+                let see = clone!(#[weak] w, move || w.open_page("closed"));
+                w.toast_with(&format!("{closed} old tab{} closed", if closed > 1 { "s" } else { "" }), vec![("See Them", Box::new(see))]);
+            }
+        }
     }
 
     async fn each(&self, tabs: Vec<Both>) -> bool {

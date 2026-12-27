@@ -3,16 +3,21 @@
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, glib::clone};
 use seek_core::history::History;
-use seek_core::storage::{Folders, Settings, Store};
+use seek_core::storage::{Folders, Settings, Store, Zoom};
 use seek_core::{address, loadqueue, memory, session};
 use serde_json::Value;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::process::CommandExt;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::downloads::Downloads;
 use crate::engine::{host_of, Engine};
 use crate::field::Mode;
 use crate::held::Held;
+use crate::permissions::Permissions;
+use crate::settings::{hidden_from, zooms_from};
 use crate::shield::Shield;
 use crate::tab::Tab;
 use crate::window::Window;
@@ -30,9 +35,21 @@ pub struct App {
     pub looking: Cell<bool>,
     /// Tabs are being put to sleep.
     pub at_it: Cell<bool>,
-    store: RefCell<Store>,
-    folders: Folders,
-    windows: Held<Vec<Rc<Window>>>,
+    pub downloads: Downloads,
+    pub permissions: Permissions,
+    /// What you've hidden: site to selectors.
+    pub hidden: Held<BTreeMap<String, Vec<String>>>,
+    pub zooms: RefCell<Zoom>,
+    /// The tab in which something to hide is being picked.
+    pub picking: Cell<Option<u64>>,
+    pub told_camera: Held<BTreeSet<String>>,
+    /// Hosts found to have no https, until Seek quits.
+    pub http_only: Held<BTreeSet<String>>,
+    pub store: RefCell<Store>,
+    pub folders: Folders,
+    pub windows: Held<Vec<Rc<Window>>>,
+    /// Start again once it has quit.
+    pub again: Cell<bool>,
     saving: Cell<bool>,
     quitting: Cell<bool>,
 }
@@ -45,6 +62,7 @@ pub fn run() -> glib::ExitCode {
             let new = Rc::new(new);
             new.shield.start(new.number("adblock_refresh_days"));
             new.watch_memory();
+            new.begin();
             let _ = app.set(new);
         }
         Err(e) => {
@@ -54,7 +72,14 @@ pub fn run() -> glib::ExitCode {
     }));
     gtk.connect_activate(clone!(#[strong] app, move |_| if let Some(app) = app.get() { app.activate() }));
     gtk.connect_open(clone!(#[strong] app, move |_, files, _| if let Some(app) = app.get() { app.open(files) }));
-    gtk.run()
+    let code = gtk.run();
+    if app.get().is_some_and(|app| app.again.get()) {
+        if let Ok(seek) = std::env::current_exe() {
+            let trouble = std::process::Command::new(seek).exec(); // comes back only if it fails
+            eprintln!("seek: couldn't start again: {trouble}");
+        }
+    }
+    code
 }
 
 impl App {
@@ -63,12 +88,6 @@ impl App {
         let folders = Folders::new()?;
         let store = Store::default();
         let settings = Settings::parse(store.read(&folders.config.join("settings.json")));
-        let theme = match settings.values["theme"].as_str() {
-            Some("light") => adw::ColorScheme::ForceLight,
-            Some("dark") => adw::ColorScheme::ForceDark,
-            _ => adw::ColorScheme::Default,
-        };
-        adw::StyleManager::default().set_color_scheme(theme);
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../../../seek/style.css"));
         if let Some(display) = gdk::Display::default() {
@@ -84,12 +103,34 @@ impl App {
             looking: Cell::new(false),
             at_it: Cell::new(false),
             settings: RefCell::new(settings),
+            downloads: Downloads::default(),
+            permissions: Permissions::default(),
+            hidden: Held::new(hidden_from(store.read(&folders.data.join("hidden.json")))),
+            zooms: RefCell::new(zooms_from(store.read(&folders.data.join("zoom.json")))),
+            picking: Cell::new(None),
+            told_camera: Held::default(),
+            http_only: Held::default(),
+            again: Cell::new(false),
             store: RefCell::new(store),
             folders,
             windows: Held::default(),
             saving: Cell::new(false),
             quitting: Cell::new(false),
         })
+    }
+
+    /// What it hears, and the settings that are at work from the start.
+    fn begin(self: &Rc<Self>) {
+        let app = self;
+        self.read_downloads();
+        self.engine.session.connect_download_started(clone!(#[weak] app, move |_, download| app.download_started(download, false)));
+        self.engine.content.heard.set(Some(Rc::new(clone!(#[weak] app, move |said: &str| app.heard(said)))));
+        for key in ["theme", "colour_help", "strong_contrast", "underline_links"] {
+            self.setting_came(key);
+        }
+        if self.is_on("less_motion") {
+            self.setting_came("less_motion");
+        }
     }
 
     fn activate(self: &Rc<Self>) {
@@ -109,7 +150,7 @@ impl App {
         w.win.present();
     }
 
-    fn front(&self) -> Option<Rc<Window>> {
+    pub fn front(&self) -> Option<Rc<Window>> {
         let windows = self.windows.get();
         windows.iter().find(|w| w.win.is_active()).or(windows.last()).cloned()
     }

@@ -18,7 +18,7 @@ pub struct Bar {
     pub reload: gtk::Button,
     pub address: gtk::Button,
     label: gtk::Label,
-    site: gtk::Button,
+    pub site: gtk::Button,
     lock: gtk::Image,
 }
 
@@ -51,8 +51,8 @@ impl Bar {
     /// What the row says about the tab in front.
     pub fn show(&self, tab: Option<&Rc<Tab>>) {
         let view = tab.and_then(|t| t.view());
-        self.back.set_sensitive(view.as_ref().is_some_and(|v| v.can_go_back()));
-        self.forward.set_sensitive(view.as_ref().is_some_and(|v| v.can_go_forward()));
+        self.back.set_sensitive(tab.is_some_and(|t| t.can_step(true)));
+        self.forward.set_sensitive(tab.is_some_and(|t| t.can_step(false)));
         self.reload.set_sensitive(view.is_some());
         let loading = view.is_some_and(|v| v.is_loading());
         self.reload.set_icon_name(if loading { "process-stop-symbolic" } else { "view-refresh-symbolic" });

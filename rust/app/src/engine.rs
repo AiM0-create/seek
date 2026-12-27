@@ -17,9 +17,9 @@ const PAGE_MEMORY_MB: u32 = 512;
 
 pub struct Engine {
     context: webkit::WebContext,
-    session: webkit::NetworkSession,
+    pub session: webkit::NetworkSession,
     pub content: Content,
-    settings: webkit::Settings,
+    pub settings: webkit::Settings,
 }
 
 impl Engine {
@@ -45,20 +45,7 @@ impl Engine {
         }
         if let Some(cookies) = session.cookie_manager() {
             cookies.set_persistent_storage(&text(folders.data.join("cookies.sqlite")), webkit::CookiePersistentStorage::Sqlite);
-            cookies.set_accept_policy(if on("block_third_party_cookies") {
-                webkit::CookieAcceptPolicy::NoThirdParty
-            } else {
-                webkit::CookieAcceptPolicy::Always
-            });
         }
-        session.connect_download_started(|_, download| {
-            download.connect_decide_destination(|d, name| {
-                let folder = glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
-                d.set_destination(&storage::download_path(&folder, name).to_string_lossy());
-                true
-            });
-        });
-
         let shared = webkit::Settings::new();
         shared.set_enable_developer_extras(true);
         shared.set_enable_smooth_scrolling(on("smooth_scrolling"));
@@ -70,7 +57,16 @@ impl Engine {
         shared.set_media_playback_requires_user_gesture(false);
         shared.set_minimum_font_size(settings.values.get("smallest_text").and_then(|n| n.as_u64()).unwrap_or(0) as u32);
         let content = Content::new(shield, on("block_ads"), on("camera"));
-        Self { context, session, content, settings: shared }
+        let engine = Self { context, session, content, settings: shared };
+        engine.set_cookies(on("block_third_party_cookies"));
+        engine
+    }
+
+    pub fn set_cookies(&self, block_third_party: bool) {
+        use webkit::CookieAcceptPolicy::{Always, NoThirdParty};
+        if let Some(cookies) = self.session.cookie_manager() {
+            cookies.set_accept_policy(if block_third_party { NoThirdParty } else { Always });
+        }
     }
 
     /// `related`: the page that opens this one, whose session and process it shares.
