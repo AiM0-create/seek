@@ -8,6 +8,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import contextlib
+import shutil
+import struct
+import subprocess
+
 from rust_drive import A, BASE, Bag, C, PORT, S, check, phase  # noqa: F401
 
 
@@ -678,6 +683,8 @@ def lifecycle(s):
     both = s.win().field and bool(s.win().peek)
     s.key("Escape")
     kept = bool(s.win().peek)
+    check("which goes", not s.win().field)
+    s.key("t", C)
     n = len(s.tabs())
     go(s, f"{BASE}/page2.html?fromfield")
     s.until(lambda: "fromfield" in s.tab().url and not s.tab().loading, 10)
@@ -1868,3 +1875,1552 @@ def groups(s):
     s.ask("watch", win=1)
     s.ask("shut", win=1)
     check("a closed window is freed", s.until(lambda: not s.ask("watched"), 6), s.ask("watched"))
+
+
+# -- what was open last time ------------------------------------------------------------------------------
+
+@phase()
+def restore(s):
+    s.key("Escape")
+    a = s.open(f"{BASE}/article.html")
+    s.key("d", C)
+    b = s.open(f"{BASE}/article.html?two")
+    s.ask("load", tab=b, url=f"{BASE}/page2.html")
+    s.loaded(b, "page2")
+    c = s.open(f"{BASE}/video.html")
+    s.until(lambda: all(t.title for t in s.tabs()))
+    s.key("s", C)
+    time.sleep(0.6)
+    s.ask("select", tab=b)
+    s.quit()
+    s.start()
+    s.until(lambda: s.tab() and s.tab().title and not s.tab().loading, 10)
+    tabs = s.tabs()
+    check("session restored", [t.url.rsplit("/", 1)[-1] for t in tabs] == ["article.html", "page2.html", "video.html"], tabs)
+    check("pin restored as a pin", tabs[0].pinned and not tabs[1].pinned)
+    check("folded tabs stay folded", s.win().folded and not s.win().field)
+    check("only the front tab loads at launch", [t.asleep for t in tabs] == [True, False, True], [t.asleep for t in tabs])
+    check("restored tab keeps its history", s.tab().back)
+    s.ask("step", tab=s.tab().id, back=True)
+    check("and goes back in it", s.loaded(s.tab().id, "two"), s.tab().url)
+    s.app.kill()  # as a crash, or the power going
+    s.app.wait()
+    s.start()
+    check("after being killed, the tabs are there too", len(s.tabs()) == 3, s.tabs())
+
+
+def old_session():
+    """tests/site/gtk3-session.json, for a site at an address as long as the one in it."""
+    import base64
+    import functools
+    from rust_drive import Quiet
+    old, new = b"127.0.0.1:8765", b"127.0.0.1:8769"
+    server = ThreadingHTTPServer(("127.0.0.1", 8769), functools.partial(Quiet, directory=os.path.join(os.path.dirname(__file__), "site")))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    d = json.loads(Path(__file__).with_name("site").joinpath("gtk3-session.json").read_text().replace(old.decode(), new.decode()))
+    for t in (t for w in d["windows"] for t in w["tabs"] if t.get("state")):
+        t["state"] = base64.b64encode(base64.b64decode(t["state"]).replace(old, new)).decode()
+    return {"data/session.json": d}
+
+
+@phase(files=old_session)
+def gtk3(s):
+    ok = s.until(lambda: s.tab().title and not s.tab().loading and "article.html" in s.tab().url, 15)
+    tabs = s.tabs()
+    check("a session of Seek's first days opens", ok and len(tabs) == 6 and tabs[0].pinned and tabs[0].title == "The Quiet Article"
+          and s.win().active == tabs[0].id and [t.asleep for t in tabs] == [False] + [True] * 5, tabs)
+    check("with where its pages had been", tabs[0].back or tabs[0].forward, tabs[0])
+
+
+# -- reading mode -----------------------------------------------------------------------------------------------
+
+@phase()
+def reader(s):
+    s.key("Escape")
+
+    def ask(tab, script):
+        return s.js(tab, "(() => { const q = (s) => document.querySelector('#seek-reader ' + s); const css = (s, p) => "
+                         "getComputedStyle(typeof s === 'string' ? q(s) : s)[p]; const text = document.body.innerText; " + script + " })()")
+
+    def read(name):
+        tab = s.open(f"{BASE}/reader/{name}.html")
+        time.sleep(0.3)
+        t0 = time.monotonic()
+        s.key("r", C | S)
+        s.until(lambda: s.tab(tab).reading, 4)
+        return tab, time.monotonic() - t0
+
+    def one(name, words, script, want):
+        tab, _t = read(name)
+        s.until(lambda: ask(tab, script) == want, 5)
+        got = ask(tab, script)
+        check(words, got == want, got)
+
+    one("comments", "the article, without its comments or the links beside it",
+        "return [text.includes('article 7'), text.includes('Nice, thanks'), text.includes('Rail'), q('h1').textContent]", [True, False, False, "With comments"])
+    one("cited", "an article full of sources is still the article", "return [text.includes('cited 7'), text.includes('stray')]", [True, False])
+    one("plain", "a page that is all text", "return [text.includes('bare 3'), document.querySelectorAll('h1').length]", [True, 1])
+    one("breaks", "an old page with line breaks for paragraphs", "return [text.includes('broken 0'), text.includes('broken 8'), text.includes('Essays')]", [True, True, False])
+    one("docs", "first paragraphs outside the box come, a site's own buttons don't", "return [text.includes('opening.'), text.includes('noted.'), "
+        "!!q('copy-button, my-note'), text.includes('all link'), q('p:not([class])').innerText.slice(0, 8)]", [True, True, False, False, "opening."])
+    tab, _t = read("none")
+    check("a page of links has no article, and is left alone", not s.tab(tab).reading)
+    tab, took = read("deep")
+    check("a deep page is quick", s.tab(tab).reading and took < 1.5, f"{took:.2f} s")
+    tab, _t = read("news")
+    time.sleep(0.5)
+    r = ask(tab, """return {
+        order: [...document.querySelectorAll('#seek-reader > *')].slice(0, 5).map((e) => e.className || e.tagName),
+        lead: !!q('#lead') && q('#lead').naturalWidth, h1: document.querySelectorAll('h1').length,
+        has: ['A. Writer', 'comes down to', 'A caption', 'story 2', 'rest of it', 'boxed 1', 'last.'].filter((x) => !text.includes(x)),
+        not: ['The Paper', 'Not shown', 'screen reader', 'Skip this', 'Sign up', 'aside', 'Foot'].filter((x) => document.body.textContent.includes(x)),
+        list: css('#list', 'listStyleType'), size: css('p:not([class])', 'fontSize'), ground: css(document.body, 'backgroundColor'),
+        wide: document.documentElement.scrollWidth <= innerWidth, pressed: !!q('#pressed') && !q('button'), late: q('#late').naturalWidth,
+        gone: ['#broken', '#ad', '#fake', 'form', 'input', 'style'].filter((s) => q(s)), film: q('#film') && q('#film').src,
+        table: q('#t').parentNode.className, link: q('#link').href}""")
+    check("the title, byline, subheading, then the picture", r.order[:2] == ["H1", "seek-from"] and "seek-above" in r.order[2] and r.lead > 100 and r.h1 == 1, r)
+    check("nothing of the article is missing, and nothing around it is there", r.has == [] and r["not"] == [], r)
+    check("the site's styles are gone and Seek's apply, where the site allows no others",
+          r.list == "disc" and r.size == "18px" and r.ground in ("rgb(255, 255, 255)", "rgb(28, 28, 28)") and r.wide, r)
+    check("pictures: in a button, not loaded yet, broken", r.pressed and r.late > 100 and r.gone == [], r)
+    check("a film stays, an ad's frame doesn't", (r.film or "").endswith("/embed/none") and r.table == "seek-wide" and r.link.endswith("page2.html"), r)
+    s.snap("70-reader")
+    for theme, ground in (("dark", "rgb(28, 28, 28)"), ("light", "rgb(255, 255, 255)")):
+        s.set("theme", theme)
+        check(f"it follows the window: {theme}", s.until(lambda: ask(tab, "return css(document.body, 'backgroundColor')") == ground, 5))
+        s.snap(f"71-reader-{theme}")
+    s.key("r", C | S)
+    s.until(lambda: not s.tab(tab).reading, 4)
+    s.loaded(tab, "news")
+    check("and the page is back as it was", s.until(lambda: ask(tab, "return [!!document.getElementById('seek-reader'), !!document.querySelector('aside')]") == [False, True], 5))
+
+
+# -- what a page can't do ------------------------------------------------------------------------------------------
+
+def an_app():
+    """An app for testapp: links, in a folder of its own: it only writes that it was opened."""
+    share = Path(tempfile.mkdtemp(prefix="seek-app-"))
+    (share / "applications").mkdir()
+    (share / "applications/testapp.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Test App\nExec=sh -c \"echo $0 >> {share}/opened\" %u\nMimeType=x-scheme-handler/testapp;\n")
+    (share / "applications/mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/testapp=testapp.desktop\n")
+    (share / "applications/mimeinfo.cache").write_text("[MIME Cache]\nx-scheme-handler/testapp=testapp.desktop;\n")
+    return {"XDG_DATA_HOME": str(share)}
+
+
+@phase(env=an_app)
+def guard(s):
+    import signal
+    import socket
+    s.key("Escape")
+    dead = socket.create_server(("127.0.0.1", 0))  # takes a connection and never answers
+    slow = f"http://localhost:{dead.getsockname()[1]}/bank"
+    page = f"{BASE}/page2.html"
+
+    def shown():
+        return (s.find(css="host") or [{"text": ""}])[0]["text"]
+
+    a = s.open(page)
+    s.js(a, f"location.href = '{slow}'; 1")
+    s.until(lambda: s.tab(a).loading, 5)
+    time.sleep(0.5)
+    s.js(a, "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1")
+    asked = s.until(lambda: [t for t in s.texts() if "wants to know your location" in t], 4)
+    s.ask("answer", value="dismiss")
+    check("a page going to a slow site keeps its own name", s.tab(a).url == page and s.says("127.0.0.1", s.one(css="address")) and not s.says("localhost"),
+          (s.tab(a).url, s.texts(s.one(css="address"))))
+    check("and asks for the location in its own", asked == ["127.0.0.1 wants to know your location"], asked)
+    s.until(lambda: not s.win().dialog, 3)
+    s.key("Escape")
+    time.sleep(0.4)
+    check("stopped, it is still there", s.tab(a).url == page and not s.tab(a).loading, s.tab(a).url)
+    s.ask("load", tab=a, url=slow)
+    time.sleep(0.5)
+    typed = s.tab(a).url
+    s.js(a, f"location.href = '{BASE}/article.html'; 1")
+    s.loaded(a, "article")
+    check("an address you typed shows at once", typed == slow and s.tab(a).url.endswith("article.html"), (typed, s.tab(a).url))
+    s.js(a, "history.pushState({}, '', '/elsewhere'); 1")
+    time.sleep(0.4)
+    check("a page's own steps show", s.tab(a).url == f"{BASE}/elsewhere", s.tab(a).url)
+    gone = socket.create_server(("127.0.0.1", 0))
+    nowhere = f"http://127.0.0.1:{gone.getsockname()[1]}/"
+    gone.close()  # nothing listens there
+    s.ask("load", tab=a, url=nowhere)
+    time.sleep(1.2)
+    check("a page that can't be had says its own address", s.tab(a).url == nowhere and s.tab(a).failed, s.tab(a))
+    s.ask("load", tab=a, url=page)
+    s.loaded(a, "page2")
+
+    s.js(a, f"window.pop = window.open('{slow}'); 1")
+    s.until(lambda: len(s.tabs()) == 2, 5)
+    time.sleep(0.5)
+    pop = s.tab()
+    check("a popup has no name before its page", pop.id != a and pop.url == "about:blank" and not s.says("localhost"), (pop, s.texts()))
+    s.ask("close", tab=pop.id)
+    s.ask("select", tab=a)
+
+    # Links other apps open.
+    opened = Path(s.env["XDG_DATA_HOME"]) / "opened"
+    s.ask("load", tab=a, url=f"{BASE}/guard.html")  # by itself, not clicked: smb, then twice an app
+    s.loaded(a, "guard")
+    time.sleep(0.6)
+    quiet = not s.win().dialog
+    s.until(lambda: s.win().dialog, 5)
+    time.sleep(0.3)
+    words = s.texts()
+    s.ask("answer", value="no")
+    time.sleep(5)
+    check("another app opens only when you say so", quiet and "Open Test App?" in words and any("127.0.0.1 wants to open a link in it" in x for x in words)
+          and not opened.exists() and not s.win().dialog, (quiet, words[-6:], opened.exists(), s.win().dialog))
+    # A page that stops as often as it's loaded: its process is ended, really.
+    s.ask("load", tab=a, url=page)
+    s.loaded(a, "page2")
+    for _ in range(5):
+        for pid in web_pids(s):
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(1.2)
+        if s.tab(a).title == "This page keeps stopping":
+            break
+    check("a page that keeps stopping isn't loaded for ever", s.until(lambda: s.tab(a).title == "This page keeps stopping", 5) and s.tab(a).url == page, s.tab(a))
+
+    # A page that hangs: the window goes on, and offers to stop it.
+    s.ask("load", tab=a, url=page)
+    s.loaded(a, "page2")
+    b = s.open(f"{BASE}/article.html")
+    s.ask("select", tab=a)
+    s.js(a, "setTimeout(() => { for (;;) {} }, 50); 1")
+    time.sleep(0.4)
+    s.key("r", C)
+    s.until(lambda: s.win().dialog, 20)
+    time.sleep(0.3)
+    said = s.texts()
+    waits = []
+    for _ in range(40):
+        t0 = time.monotonic()
+        s.state()
+        waits.append(time.monotonic() - t0)
+        time.sleep(0.02)
+    s.ask("answer", value="yes")
+    check("a page that hangs can be stopped, and holds nothing else up", "This page isn't responding" in said and max(waits) < 0.2
+          and s.until(lambda: s.tab(a).title == "You stopped this page", 8) and not s.tab(b).asleep, (said[-5:], max(waits), s.tab(a).title))
+    dead.close()
+    s.ask("load", tab=a, url=page)
+    s.loaded(a, "page2")
+    s.js(a, "window.ice = []; (async () => { try { const p = new RTCPeerConnection(); p.createDataChannel('x');"
+            "p.onicecandidate = (e) => e.candidate && ice.push(e.candidate.candidate); await p.setLocalDescription(await p.createOffer()); }"
+            "catch (e) { ice.push('error ' + e) } })(); 1")
+    time.sleep(2)
+    print("INFO WebRTC candidates:", s.js(a, "window.ice"))
+
+
+# -- asleep: nothing is lost by it ------------------------------------------------------------------------------------
+
+@phase()
+def asleep(s):
+    import socket
+    s.key("Escape")
+    page = f"{BASE}/sleeper.html"
+    front = s.open(f"{BASE}/article.html")
+
+    def opened(n):
+        t = s.open(f"{page}?{n}")
+        s.until(lambda: s.tab(t).title.startswith("token"), 10)
+        return t
+
+    def slept(t, early=True):
+        s.ask("select", tab=front)
+        s.ask("sleep", tab=t, early=early)
+        return s.tab(t).asleep
+
+    # The page's sessionStorage is there again before the page's own scripts.
+    word = "it's \"mine\" </script> \u00e9"
+    a = opened("a")
+    s.js(a, f"sessionStorage.setItem('token', {json.dumps(word)}); 1")
+    time.sleep(2.2)
+    gone = slept(a)
+    other = opened("other")
+    s.ask("select", tab=a)
+    s.until(lambda: s.tab(a).title.startswith("token it"), 10)
+    check("a sleeping page keeps its session", gone and s.tab(a).title == "token " + word, (gone, s.tab(a).title))
+    check("and no other tab gets it", s.tab(other).title == "token null", s.tab(other).title)
+    s.loaded(a)
+    s.ask("load", tab=a, url=f"{page}?again")
+    s.loaded(a, "again")
+    check("still in its next page", s.until(lambda: s.tab(a).title == "token " + word, 5))
+    s.js(a, "sessionStorage.clear(); 1")
+    s.ask("reload", tab=a)
+    check("handed over once", s.until(lambda: s.tab(a).title == "token null", 5), s.tab(a).title)
+
+    # At something: it stays for now, and sleeps when its time has come.
+    b = opened("b")
+    s.js(b, "setInterval(() => { document.getElementById('log').append(' more'); }, 200); 1")
+    time.sleep(2.2)
+    early = slept(b)
+    check("a page still being written to isn't put to sleep early", not early and slept(b, early=False), early)
+    c = opened("c")
+    s.js(c, "const i = document.createElement('iframe'); i.src = 'page2.html'; document.body.append(i); i.onload = () => { i.contentWindow.focus(); }; 1")
+    time.sleep(2.5)
+    was = s.js(c, "[document.activeElement.tagName, document.hasFocus()]")
+    check("nor one with a frame you were in", not slept(c), was)
+    d = opened("d")
+    s.js(d, "const h = document.createElement('div'); document.body.append(h); const s = h.attachShadow({mode: 'open'});"
+            "s.innerHTML = '<textarea></textarea>'; s.firstChild.focus(); document.execCommand('insertText', false, 'draft'); 1")
+    check("a draft in a shadow tree keeps its tab awake", not slept(d, early=False))
+
+    p = s.open(f"{BASE}/panels.html")
+    s.until(lambda: s.tab(p).title == "Panels ready", 10)
+    s.js(p, "const at = (q, y) => { document.querySelector(q).scrollTop = y; }; sessionStorage.more = 1;"
+            "at('#list', 500); at('section .p:nth-of-type(2)', 700); at('#chat', 99999); at('#still', 300); 1")
+    gone = slept(p, early=False)
+    s.ask("select", tab=p)
+    s.until(lambda: s.tab(p).title == "Panels ready" and not s.tab(p).loading, 10)
+    time.sleep(0.8)
+    now = s.js(p, "[...document.querySelectorAll('.p')].map((e) => Math.round(e.scrollTop))")
+    check("a page's own panels keep their place", gone and now == [500, 0, 700, 3800, 0], (gone, now))
+
+    # A pop-up its page can still talk to; a plain link's new tab has no such tie.
+    t = s.open(f"{BASE}/tied.html")
+    s.js(t, "window.up = window.open('page2.html?up'); 1")
+    up = s.until(lambda: next(x for x in s.tabs() if x.url.endswith("?up")), 5).id
+    s.loaded(up, "up")
+    s.ask("select", tab=front)
+    time.sleep(0.6)
+    why = [s.tab(t).awake, s.tab(up).awake]
+    still = not slept(t, early=False)
+    s.js(up, "opener.postMessage('the answer', '*'); 1")
+    check("a page and the pop-up that answers it stay awake", why == [True, True] and still and s.until(lambda: s.tab(t).title == "got the answer", 5), (why, still, s.tab(t).title))
+    s.ask("close", tab=up)
+    check("until the pop-up is closed", s.until(lambda: not s.tab(t).awake, 3))
+    s.ask("select", tab=t)
+    n = {x.id for x in s.tabs()}
+    s.js(t, "document.getElementById('link').click(); 1")
+    plain = s.until(lambda: next(x for x in s.tabs() if x.id not in n), 5).id
+    s.loaded(plain, "page2")
+    s.ask("select", tab=front)
+    time.sleep(0.6)
+    why = [s.tab(t).awake, s.tab(plain).awake]
+    check("a plain link's new tab lets it sleep", why == [False, False] and slept(t, early=False) and not s.tab(plain).asleep, why)
+
+    dead = socket.create_server(("127.0.0.1", 0))
+    e = opened("e")
+    s.until(lambda: not s.tab(e).sending, 5)
+    s.js(e, f"window.up = new AbortController(); fetch('http://127.0.0.1:{dead.getsockname()[1]}/', "
+            "{method: 'POST', mode: 'no-cors', body: 'x', signal: up.signal}).catch(() => {}); 1")
+    s.until(lambda: s.tab(e).sending, 5)
+    s.ask("select", tab=front)
+    during = s.tab(e).awake
+    s.js(e, "up.abort(); 1")
+    s.until(lambda: not s.tab(e).sending, 5)
+    check("an upload keeps its tab awake until it's over", during and not s.tab(e).awake, (during, s.tab(e)))
+    dead.close()
+
+    # Only as many as it takes, the longest left first; never the last one left.
+    s.ask("select", tab=front)
+    for x in s.tabs():
+        if x.id != front:
+            s.ask("close", tab=x.id)
+    tabs = [opened(f"f{i}") for i in range(4)]
+    for t in tabs:
+        s.js(t, "window.held = Array.from({length: 40}, () => new Uint8Array(1 << 20).fill(7)); 1")
+    s.ask("select", tab=front)
+    for i, t in enumerate(tabs):
+        s.ask("aged", tab=t, hours=(300 - i) / 3600)
+    time.sleep(3)
+
+    def round_(mb):
+        s.set("pages_recent_mb", mb)
+        s.ask("round")
+        s.until(lambda: not s.state().working, 40)
+        return [s.tab(t).asleep for t in tabs]
+
+    some = round_(s.ask("memory").pages - 30)
+    most = round_(1)
+    s.set("pages_recent_mb", 0)
+    check("the recent pages stay, the others make room", some == [True, False, False, False] and most == [True, True, True, False]
+          and not s.tab(front).asleep, (some, most))
+
+    # A site told to stay awake stays, whatever memory says.
+    for t in tabs:
+        s.ask("select", tab=t)
+        s.loaded(t)
+    s.ask("select", tab=tabs[0])
+    s.key("i", C)
+    s.until(lambda: s.win().card, 3)
+    switch = s.one(type="GtkSwitch", of=s.one(css="card-awake"))
+    s.press(switch)
+    s.key("Escape")
+    s.ask("select", tab=front)
+    for t in tabs:
+        s.ask("aged", tab=t, hours=3)
+    host, kept = s.state().settings.awake_sites, [s.tab(t).awake for t in tabs]
+    s.ask("short", critical=True)
+    s.until(lambda: not s.state().working, 20)
+    check("the site card keeps a site awake", not switch.on and host == ["127.0.0.1"] and kept == [True] * 4 and not any(s.tab(t).asleep for t in tabs), (host, kept))
+    s.set("awake_sites", [])
+    check("and lets it sleep again", not s.tab(tabs[0]).awake)
+    s.js(tabs[3], "document.body.insertAdjacentHTML('beforeend', '<textarea id=t></textarea>'); document.getElementById('t').focus();"
+                  "document.execCommand('insertText', false, 'words'); 1")
+    s.ask("short", critical=True)
+    s.until(lambda: not s.state().working, 30)
+    check("short of memory, every idle tab sleeps but one with words typed in it", [s.tab(t).asleep for t in tabs] == [True] * 3 + [False], [s.tab(t).asleep for t in tabs])
+
+    # Many opened at once: a few load, the rest wait for room, or for you.
+    for t in tabs:
+        s.ask("close", tab=t)
+    s.set("pages_recent_mb", 1)
+    many_ = [s.open(f"{page}?many{i}", select=False, wait=False) for i in range(8)]
+    s.until(lambda: all(s.tab(t).title.startswith("token") for t in many_[:4]), 15)
+    time.sleep(1.5)
+    at_first = [not s.tab(t).asleep for t in many_]
+    s.ask("select", tab=many_[7])
+    s.loaded(many_[7], "many7")
+    chosen = [not s.tab(t).asleep for t in many_]
+    s.ask("select", tab=front)
+    s.set("pages_recent_mb", 5000)
+    s.ask("select", tab=many_[0])
+    s.ask("reload", tab=many_[0])
+    check("many opened at once load a few at a time", at_first == [True] * 4 + [False] * 4 and chosen == [True] * 4 + [False] * 3 + [True], (at_first, chosen))
+    check("and the rest once there's room", s.until(lambda: not any(s.tab(t).asleep for t in many_), 30), [s.tab(t).asleep for t in many_])
+
+
+# -- its memory ----------------------------------------------------------------------------------------------------------
+
+@phase(lists=True)
+def memory(s):
+    s.key("Escape")
+    s.open("about:blank", wait=False)
+    time.sleep(8)
+    m = s.ask("memory")
+    everything = sum(rss_own(p) for p in family(s))
+    check("memory at rest", m.seek <= 90, f"window process {m.seek:.0f} MB (at most 90)")
+    print(f"INFO at rest: Seek itself {m.seek:.0f} MB, everything {everything:.0f} MB")
+
+
+def family(s):
+    parent = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            parent[int(p)] = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            pass
+    ours = {s.app.pid}
+    while more := {p for p, up in parent.items() if up in ours} - ours:
+        ours |= more
+    return ours
+
+
+def rss_own(pid):
+    """What a process holds, pages it shares split between those that do."""
+    try:
+        return next(int(line.split()[1]) for line in open(f"/proc/{pid}/smaps_rollup") if line.startswith("Pss:")) / 1024
+    except (OSError, StopIteration):
+        return 0
+
+
+# -- sign-ins kept from one day to the next -------------------------------------------------------------------------------
+
+@phase()
+def signins(s):
+    seen = {}
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen[self.path] = self.headers.get("Cookie") or ""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if self.path.startswith("/in"):
+                self.send_header("Set-Cookie", "sid=secret; HttpOnly; SameSite=Strict")
+                self.send_header("Set-Cookie", "lasts=1; Max-Age=9999")
+            self.end_headers()
+            self.wfile.write(b"<title>site</title><p>site")
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f"http://localhost:{server.server_port}"
+
+    def jars():
+        return sorted(Path(s.profile).rglob("session-cookies.json"), key=lambda p: len(p.parts))
+
+    def kept(jar):
+        try:
+            return {c["name"]: c["value"] for c in json.loads(jar.read_text())["cookies"]}
+        except (OSError, ValueError, KeyError):
+            return {}
+
+    s.key("Escape")
+    a = s.open(f"{site}/in")
+    home = s.until(lambda: jars() and jars()[0], 12)
+    s.until(lambda: kept(home), 5)
+    check("a sign-in without an expiry is written down, and only that", kept(home) == {"sid": "secret"}, kept(home))
+    check("in a file only you can read", home.stat().st_mode & 0o777 == 0o600, oct(home.stat().st_mode))
+    s.js(a, "document.cookie = 'script=1'")
+    check("one set by a script too", s.until(lambda: "script" in kept(home), 12), kept(home))
+    s.ask("window", private=True)
+    time.sleep(0.6)
+    b = s.open(f"{site}/in?private", win=1)
+    s.until(lambda: "/in?private" in seen, 5)
+    time.sleep(3)
+    check("a private window keeps none", seen["/in?private"] == "" and len(jars()) == 1, (seen, jars()))
+    s.ask("shut", win=1)
+    work = s.ask("addspace", name="Work")
+    s.ask("space", name=work)
+    s.key("Escape")
+    c = s.open(f"{site}/in?work")
+    check("a space with sign-ins of its own starts without", seen["/in?work"] == "", seen["/in?work"])
+    s.js(c, "document.cookie = 'where=work'")
+    s.until(lambda: len(jars()) == 2 and "where" in kept(jars()[1]), 12)
+    own = jars()[-1]
+    check("and keeps its own apart", "where" in kept(own) and "where" not in kept(home), (kept(own), kept(home)))
+    s.ask("space", name="home")
+    time.sleep(0.4)
+    s.ask("select", tab=a)
+    s.js(a, "document.cookie = 'late=1'")
+    time.sleep(0.2)
+    s.quit()
+    check("one set just before quitting is kept", "late" in kept(home), kept(home))
+    seen.clear()
+    s.start()
+    s.until(lambda: seen, 10)
+    s.open(f"{site}/who")  # a restored page goes without SameSite=Strict ones: WebKit's way, in Python's Seek too
+    sent = dict(x.split("=", 1) for x in seen["/who"].split("; ") if x)
+    check("after a restart the first page is signed in", sent == {"sid": "secret", "script": "1", "late": "1", "lasts": "1"}, seen)
+    t = s.tab().id
+    s.loaded(t)
+    r = s.js(t, "document.cookie")
+    check("a cookie scripts couldn't read still can't be", "sid" not in r and "script" in r, r)
+    s.ask("space", name=work)
+    s.open(f"{site}/who?work")
+    s.until(lambda: "/who?work" in seen, 5)
+    check("each space has its own back", "where=work" in seen["/who?work"] and "late" not in seen["/who?work"], seen["/who?work"])
+    s.ask("space", name="home")
+    s.page("settings")
+    s.text(s.one(type="GtkSearchEntry", of=s.one(css="plate")), "clear site data")
+    time.sleep(0.5)
+    s.press("Clear…" if s.says("Clear…") or s.find("Clear…") else "Clear")
+    s.until(lambda: s.win().dialog, 3)
+    if s.win().dialog:
+        s.ask("answer", value="yes")
+    check("clearing the site data takes the file", s.until(lambda: not home.exists(), 10), s.texts()[-12:])
+    time.sleep(6)
+    s.open(f"{site}/who?cleared")
+    s.until(lambda: "/who?cleared" in seen, 5)
+    check("and it stays away, the other space's stays", not home.exists() and seen["/who?cleared"] == "" and "where" in kept(own), (seen.get("/who?cleared"), kept(own)))
+    s.set("restore_session", False)
+    s.ask("space", name=work)
+    s.js(s.open(f"{site}/who?last"), "document.cookie = 'more=1'")
+    check("without last time's tabs nothing is kept", s.until(lambda: not own.exists(), 14))
+
+
+# -- bookmarks ---------------------------------------------------------------------------------------------------------------
+
+def titles(nodes):
+    return [n.title for n in nodes]
+
+
+@phase()
+def marks(s):
+    s.key("Escape")
+    t = s.open(f"{BASE}/article.html")
+    s.until(lambda: s.tab(t).title)
+    s.ask("folder", name="News")
+
+    def all_():
+        said = s.ask("marks")
+        return said if isinstance(said, list) else next(v for v in said.values() if isinstance(v, list))
+
+    def into(name):
+        return next(n for n in all_() if n.title == name).children
+
+    # -- the card
+    s.key("d", C | S)
+    s.until(lambda: s.says("Bookmarked"), 3)
+    card = s.one(css="plate-edit")
+    entry = s.find(type="GtkEntry", of=card)
+    check("Ctrl+Shift+D keeps the page and shows its card", s.says("Bookmarked") and entry[0].text == "The Quiet Article" and "The Quiet Article" in titles(all_()), all_())
+    s.snap("80-card", s.one(css="plate-edit"))
+    s.text(entry[0], "Quiet")
+    s.ask("pick", id=s.one(type="GtkDropDown", of=card).id, value=1)
+    s.press("Save")
+    time.sleep(0.4)
+    check("its name and folder are kept", titles(into("News")) == ["Quiet"] and not s.find(css="plate-edit"), all_())
+    p2 = s.open(f"{BASE}/page2.html")
+    s.until(lambda: s.tab(p2).title)
+    s.key("d", C | S)
+    time.sleep(0.4)
+    check("the next page goes in the same folder", len(into("News")) == 2, all_())
+    card = s.one(css="plate-edit")
+    s.ask("pick", id=s.one(type="GtkDropDown", of=card).id, value=2)
+    s.text(next(x for x in reversed(s.find(type="GtkEntry", of=card))), "Later")
+    s.press("Save")
+    time.sleep(0.4)
+    check("or in a new one, made there", len(into("Later")) == 1 and len(into("News")) == 1, all_())
+    s.key("d", C | S)
+    s.until(lambda: s.says("In your bookmarks"), 3)
+    check("a page that is kept shows its card", s.says("In your bookmarks"))
+    s.press("Remove")
+    time.sleep(0.4)
+    check("Remove takes it out", into("Later") == [], all_())
+
+    # -- the page: put in order by dragging
+    news = next(n for n in all_() if n.title == "News")
+    s.ask("folder", name="More", items=[[f"M{i}", f"https://m{i}.example/"] for i in range(3)])
+    more = next(n for n in all_() if n.title == "More")
+    for m in more.children:
+        s.ask("markshift", what=m.id, into=news.id)
+    check("moved to another folder", titles(into("News")) == ["Quiet", "M0", "M1", "M2"], all_())
+    s.key("o", C | S)
+    s.until(lambda: s.tab().native and s.says("M1"), 5)
+    time.sleep(0.4)
+
+    def takes(title, of=None):
+        """The row on the page that says so, or what is around it: what a drop is let go on."""
+        order = s.tree()
+        x = next(x for x in order if x.text == title and x.shown and x.type == "GtkLabel" and x.box[0] > s.one(css="plate").box[0])
+        while x:
+            yield x
+            x = order[x.up] if x.up is not None else None
+
+    def let_go(what, title, low):
+        node = next(n for f in all_() for n in [f, *(f.children or [])] if n.title == what)
+        for x in takes(title):
+            try:
+                s.ask("drop", id=x.id, what=f"mark:{node.id}", x=5, y=x.box[3] * (0.9 if low else 0.1))
+                time.sleep(0.3)
+                return
+            except RuntimeError:
+                continue
+
+    let_go("M2", "Quiet", False)
+    first = titles(into("News"))
+    let_go("M2", "M1", True)
+    check("bookmarks are put in order", first == ["M2", "Quiet", "M0", "M1"] and titles(into("News")) == ["Quiet", "M0", "M1", "M2"], (first, titles(into("News"))))
+    let_go("M0", "Later", False)
+    check("and dropped in a folder", titles(into("Later")) == ["M0"] and titles(into("News")) == ["Quiet", "M1", "M2"], all_())
+    s.snap("81-page")
+
+    # -- a folder as a group
+    n = len(s.tabs())
+    s.press(s.find(tip="Open them all in a group")[0])
+    time.sleep(0.6)
+    got = [x for x in s.tabs() if x.group and x.group.name == "News"]
+    check("a folder opens as a group, only its first page loaded", len(got) == 3 and len(s.tabs()) == n + 3 and s.win().active == got[0].id
+          and all(x.asleep for x in got[1:]), got)
+    s.ask("group", tab=got[0].id, name="close")
+    time.sleep(0.4)
+
+    # -- the bar
+    s.key("b", C | S)
+    s.ask("mark", title="Example", url=f"{BASE}/page2.html?bar")
+    time.sleep(0.6)
+    bar = s.one(css="marks-bar")
+
+    def buttons():
+        order = s.tree(s.one(css="marks-bar"))
+        top = next(i for i, x in enumerate(order) if "Line" in x.type)
+        return [x for x in order if x.up == top and x.shown]
+
+    names_ = [(s.texts(b) or [""])[-1] for b in buttons()]
+    page = s.tab().box or [0, 0, 0, 0]
+    check("the bar shows the top level", s.state().settings.bookmarks_bar and names_[:4] == ["News", "Later", "More", "Example"] and bar.box[1] < 60, (names_, bar.box, page))
+    s.snap("82-bar")
+    s.ask("select", tab=t)
+    count = len(s.tabs())
+    s.press(buttons()[3])
+    check("a click opens it here", s.loaded(t, "bar") and len(s.tabs()) == count, s.tab(t).url)
+    news_button = buttons()[0]
+    s.press(news_button)
+    time.sleep(0.4)
+    seen = s.texts(news_button)
+    check("a folder drops its list", "Quiet" in seen and "Open All in a Group" in seen, seen)
+    s.ask("popdown", id=news_button.id)
+    for i in range(30):
+        s.ask("mark", title=f"Number {i}", url=f"https://n{i}.example/")
+    time.sleep(0.8)
+    fit, more_ = len(buttons()) - 1, s.one(tip="More bookmarks")
+    s.press(more_)
+    time.sleep(0.5)
+    listed = [x for x in s.texts(more_) if x.startswith("Number")]
+    check("what doesn't fit is behind », and listed there", 4 < fit < 34 and len(listed) == 34 - fit, (fit, len(listed), listed[:3]))
+    s.ask("popdown", id=more_.id)
+    s.press(next(b for b in buttons() if s.texts(b)[-1:] == ["Example"]), button=3)
+    time.sleep(0.4)
+    seen = [x.text for x in s.tree() if x.shown and x.text]
+    check("a right click has its menu", "Edit…" in seen and "Hide This Bar" in seen, seen[-12:])
+    s.press("Hide This Bar")
+    time.sleep(0.4)
+    check("Hide This Bar puts it away", not s.find(css="marks-bar") and not s.state().settings.bookmarks_bar)
+
+    # -- all tabs
+    pages_ = [x.url for x in s.tabs() if x.url.startswith("http")]
+    s.ask("bookmarkall")
+    s.until(lambda: s.win().dialog, 3)
+    time.sleep(0.4)
+    s.text(s.find(type="AdwEntryRow")[-1] if s.find(type="AdwEntryRow") else s.find(type="GtkText")[-1], "Session")
+    s.press("Save")
+    time.sleep(0.5)
+    check("all tabs are kept in a folder", [x.url for x in into("Session")] == pages_, into("Session"))
+    s.ask("undialog")
+
+    # -- groups by site
+    a, b1, c1, d1 = (s.ask("lazy", url=u, title=u) for u in ("https://www.example.com/a", "https://two.test/", "https://mail.example.com/b", "https://three.test/"))
+    s.ask("bysite")
+    time.sleep(0.6)
+    of = lambda x: s.tab(x).group and s.tab(x).group.name  # noqa: E731
+    at = [x.id for x in s.tabs()]
+    check("tabs are grouped by site", of(a) == of(c1) == "example.com" and of(b1) is None and of(d1) is None and at.index(c1) == at.index(a) + 1, [(x.url, x.group and x.group.name) for x in s.tabs()])
+    e = s.ask("lazy", url="https://example.com/late", title="late")
+    s.ask("bysite")
+    check("a later one joins its site's group", s.tab(e).group and s.tab(e).group.id == s.tab(a).group.id)
+    s.snap("84-by-site")
+    s.ask("apart")
+    check("and all come apart again", not any(x.group for x in s.tabs()))
+    s.set("group_links", True)
+    s.ask("select", tab=p2)
+    link = s.ask("openfrom", tab=p2, url=f"{BASE}/article.html?link")
+    check("a link opened behind its page is grouped with it", s.tab(link).group and s.tab(link).group.id == s.tab(p2).group.id and s.win().active == p2)
+
+
+# -- the tabs on each side of the window ----------------------------------------------------------------------------------------
+
+@phase()
+def strip(s):
+    s.key("Escape")
+    tabs = [s.open(f"{BASE}/{'article' if i % 2 else 'page2'}.html?s{i}", select=i == 0, wait=i == 0) for i in range(6)]
+    pin = s.open(f"{BASE}/article.html?pin", select=False, wait=False)
+    s.ask("act", tab=pin, name="pin")
+    s.ask("gather", tab=tabs[2], name="Trip", colour=2, more=[tabs[3]])
+    time.sleep(0.6)
+
+    def on(t):
+        h, r = s.one(css="highlight").box, s.ask("tree", id=s.tab(t).row)[0].box
+        return near(h, r, 5), (h, r)
+
+    def column():
+        return next(x for x in s.tree() if "column" in x.css and x.shown).box
+
+    for side in ("top", "bottom", "right", "left"):
+        s.set("sidebar_side", side)
+        s.ask("select", tab=tabs[3])
+        time.sleep(1)
+        (W, H), c, card = s.win().size, column(), s.ask("tree", id=s.win().page_card)[0].box
+        placed = {"left": c[0] == 0 and card[0] >= c[2], "right": abs(c[0] + c[2] - W) < 1 and card[0] + card[2] <= c[0],
+                  "top": c[1] == 0 and c[3] < 60 and card[1] >= c[3] and c[2] == W,
+                  "bottom": abs(c[1] + c[3] - H) < 1 and c[3] < 60 and card[1] + card[3] <= c[1]}[side]
+        ok, said = on(tabs[3])
+        check(f"{side}: placed, the highlight on the tab", placed and ok, (c, card, said))
+        s.snap(f"7-strip-{side}")
+        buttons = [x.box for x in s.tree() if x.type == "GtkWindowControls" and x.shown and x.box[2] > 20]
+        check(f"{side}: the window's buttons are there", buttons and all(b[1] < 60 for b in buttons), buttons)
+        s.ask("select", tab=tabs[5])
+        time.sleep(0.8)
+        ok, said = on(tabs[5])
+        check(f"{side}: the highlight glides along", ok, said)
+        s.key("Page_Up", C | S)
+        time.sleep(0.8)
+        ok, said = on(tabs[5])
+        moved = [t.id for t in s.tabs()].index(tabs[5])
+        check(f"{side}: a tab moved, the highlight with it", ok and moved < 6, (said, moved))
+        s.key("Page_Down", C | S)
+        time.sleep(0.5)
+        s.ask("card", tab=tabs[5])
+        check(f"{side}: the site card opens from the tab", s.until(lambda: s.win().card, 2))
+        s.key("Escape")
+        time.sleep(0.3)
+        s.move(W / 2, H / 2)
+        s.press(s.one(css="fold"))
+        time.sleep(0.7)
+        card = s.ask("tree", id=s.win().page_card)[0].box
+        check(f"{side}: collapsed, the page has the window", s.win().folded and card[2] >= W - 20 and card[3] >= H - 60, card)
+        across = side in ("top", "bottom")
+        spot = lambda d: {"left": (d, 300), "right": (W - d, 300), "top": (300, d), "bottom": (300, H - d)}[side]  # noqa: E731, B023
+        s.move(W / 2, H / 2)
+        time.sleep(0.2)
+        s.move(*spot(20 if across else 10))
+        quick = s.win().out
+        time.sleep(0.5)
+        check(f"{side}: near the edge, it comes once the pointer stays", s.win().out, (quick, s.win().out))
+        s.move(W / 2, H / 2)
+        check(f"{side}: and it goes again", s.until(lambda: not s.win().out, 3))
+        time.sleep(0.4)
+        if across:
+            s.move(*spot(118))
+            time.sleep(0.2)
+            s.move(*spot(100))
+            time.sleep(0.3)
+            check(f"{side}: a slow move that near leaves the page alone", not s.win().out)
+            s.move(W / 2, H / 2)
+        s.move(*spot(1))
+        time.sleep(0.6)
+        c = column()
+        check(f"{side}: the edge brings it out", s.win().out and {"left": c[0] == 0, "right": abs(c[0] + c[2] - W) < 1, "top": c[1] == 0, "bottom": abs(c[1] + c[3] - H) < 1}[side], c)
+        s.move(W / 2, H / 2)
+        s.until(lambda: not s.win().out, 3)
+        time.sleep(0.4)
+        s.press(s.one(css="fold", shown=False))
+        time.sleep(0.7)
+        check(f"{side}: kept open again", not s.win().folded)
+
+    s.set("sidebar_side", "top")
+    more = [s.ask("lazy", url="", title=f"Tab {i}") for i in range(24)]
+    time.sleep(0.8)
+    s.ask("select", tab=more[-1])
+    time.sleep(1)
+    ok, said = on(more[-1])
+    r = said[1]
+    check("top: thirty tabs, the last one in sight", ok and s.win().pitch == 104 and r[0] >= 0 and r[0] + r[2] <= s.win().size[0], (s.win().pitch, said))
+    s.snap("75-top-many")
+    for t in more:
+        s.ask("close", tab=t)
+    time.sleep(1)
+    check("top: room again as they close", s.win().pitch > 100, s.win().pitch)
+    s.set("sidebar_side", "left")
+
+
+# -- boards -----------------------------------------------------------------------------------------------------------------------
+
+def png(wide, tall, colour):
+    import zlib
+    raw = b"".join(b"\0" + bytes(colour) * wide for _ in range(tall))
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))  # noqa: E731
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", wide, tall, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(raw)) + part(b"IEND", b"")
+
+
+@phase()
+def boards(s):
+    import base64
+    s.key("Escape")
+    t = s.open(f"{BASE}/article.html")
+    s.until(lambda: s.tab(t).title)
+
+    def all_():
+        said = s.ask("boards")
+        return said if isinstance(said, list) else next(v for v in said.values() if isinstance(v, list))
+
+    s.key("e", C | S)
+    s.until(lambda: s.tab().native, 5)
+    time.sleep(0.4)
+    bt = s.tab().id
+    check("Ctrl+Shift+E opens the boards, empty, saying how", s.says("Ctrl+Shift+S") and s.tab().title == "Boards", s.texts())
+    s.ask("select", tab=t)
+    s.key("s", C | S)
+    s.until(lambda: s.says("Save page to"), 3)
+    card = s.one(css="save-to")
+    check("Ctrl+Shift+S asks for a first board", s.says("Save page to", card))
+    new, note = s.find(type="GtkEntry", of=card)
+    s.text(note, "Nice type")
+    s.text(new, "Shoes")
+    s.press("Create")
+    time.sleep(0.6)
+    one = all_()[0]["items"][0]
+    check("the page is on it, with its note", (one.kind, one.title, one.note) == ("link", "The Quiet Article", "Nice type"), one)
+    s.key("s", C | S)
+    s.until(lambda: s.find(css="save-row"), 3)
+    s.press(s.one(css="save-row"))
+    time.sleep(0.5)
+    check("the same page isn't there twice", len(all_()[0]["items"]) == 1 and s.says("on Shoes already"), s.texts()[-4:])
+    data = "data:image/png;base64," + base64.b64encode(png(600, 400, (0xCC, 0x55, 0x44))).decode()
+    s.ask("board", tab=t, picture=data)
+    s.until(lambda: s.find(css="save-row"), 3)
+    s.press(s.one(css="save-row"))
+    s.until(lambda: len(all_()[0]["items"]) == 2, 8)
+    pic = all_()[0]["items"][0]
+    check("a picture of a page, with where it came from", (pic.kind, pic.url, pic.w) == ("picture", s.tab(t).url, 480), pic)
+    s.ask("select", tab=bt)
+    time.sleep(0.6)
+    check("a tile for the board", s.says("2 items"), s.texts())
+    shoes = all_()[0]["id"]
+    s.press(s.one(css="board-button"))
+    s.until(lambda: s.tab(bt).url.endswith(shoes), 5)
+    time.sleep(0.6)
+    check("it opens in the same tab, by its name", s.tab(bt).title == "Shoes" and s.win().active == bt, s.tab(bt))
+    entry = next(x for x in s.find(type="GtkEntry") if x.shown)
+
+    def put(text):
+        s.text(entry, text)
+        s.ask("enter", id=s.one(type="GtkText", of=entry).id)
+        time.sleep(0.3)
+    put("Soles in cork, not rubber")
+    put(f"{BASE}/video.html")
+    s.until(lambda: all_()[0]["items"][0].title, 8)
+    check("a note and a link typed on the board", [i.kind for i in all_()[0]["items"]] == ["link", "note", "picture", "link"], all_()[0]["items"][:2])
+    video = s.ask("item", board=shoes, kind="video", url="https://www.youtube.com/watch?v=aaaaaaaaaaa", title="A made-up film")
+    folder = Path(tempfile.mkdtemp(prefix="seek-pics-"))
+    for i in range(40):
+        (folder / f"P{i}.png").write_bytes(png(300, 200 + i * 9, (0x22 + i * 5, 0x44, 0x66)))
+        s.ask("boardfile", tab=bt, path=str(folder / f"P{i}.png"))
+    s.until(lambda: len(all_()[0]["items"]) == 45, 20)
+    time.sleep(2)
+    shapes = lambda: [x for x in s.tree() if x.type.endswith("Shape")]  # noqa: E731
+    lit = lambda: [x.painted for x in shapes()]  # noqa: E731
+    seen = lit()
+    check("only the pictures in sight are in memory", len(seen) == 41 and 0 < seen.count(True) < 30, (seen.count(True), len(seen)))
+    boxes = [x.box for x in s.find(css="board-pin", shown=False)]
+    hits = [(x, y) for i, x in enumerate(boxes) for y in boxes[i + 1:]
+            if x[0] < y[0] + y[2] - 1 and y[0] < x[0] + x[2] - 1 and x[1] < y[1] + y[3] - 1 and y[1] < x[1] + x[3] - 1]
+    check("no card lies over another", len(boxes) == 45 and not hits and len({round(x[0]) for x in boxes}) >= 2, (len(boxes), len(hits)))
+    scroller = next(x for x in s.tree() if x.type == "GtkScrolledWindow" and x.shown and any("board-pin" in y.css for y in s.tree(x)))
+    s.ask("scroll", id=scroller.id, to=1e9)
+    time.sleep(2)
+    after = lit()
+    check("and they change with scrolling", not after[next(i for i, x in enumerate(seen) if x)] and after[-1], (seen, after))
+    s.text(next(x for x in s.find(type="GtkSearchEntry") if x.shown), "cork")
+    check("finding on the board", s.until(lambda: len(s.find(css="board-pin", shown=False)) == 1 and s.says("Soles in cork"), 5))
+    s.press(s.one(css="board-button"))
+    s.until(lambda: s.find(css="board-note-edit"), 3)
+    s.text(s.one(type="GtkTextView", of=s.one(css="board-note-edit")), "Soles in cork")
+    s.press("Save")
+    time.sleep(0.6)
+    check("a note is edited in place", "Soles in cork" in s.texts() and any(i.note == "Soles in cork" for i in all_()[0]["items"]), s.texts())
+    s.text(next(x for x in s.find(type="GtkSearchEntry") if x.shown), "")
+    pics = [i for i in all_()[0]["items"] if i.kind == "picture" and i.id != pic.id]
+    for i in pics[:34]:
+        s.ask("itemout", item=i.id)
+    s.ask("itemurl", item=video, url=f"{BASE}/video.html?2")
+    time.sleep(1)
+    s.ask("scroll", id=scroller.id, to=0)
+    time.sleep(0.5)
+    s.snap("95-board")
+    n = len(s.tabs())
+    order = s.tree()
+    play = next(i for i, x in enumerate(order) if x.text == "A made-up film")
+    x = order[play]
+    while "board-button" not in x.css:
+        x = order[x.up]
+    s.press(x)
+    check("a video plays over the board", s.until(lambda: s.win().peek and not s.win().peek.asleep, 8) and len(s.tabs()) == n and s.win().active == bt)
+    s.key("Escape")
+    s.until(lambda: not s.win().peek, 3)
+    s.ask("menu", id=s.one(css="board-more", shown=False).id)
+    time.sleep(0.4)
+    said = [x.text for x in s.tree() if x.shown and x.text]
+    check("a card's own menu", "Edit…" in said and "Remove" in said, said[-14:])
+    s.ask("popdown", id=s.one(css="board-more", shown=False).id)
+    other = s.ask("newboard", name="Lamps")
+    s.ask("itemto", item=video, board=other)
+    s.ask("itemto", item=pic.id, board=other)
+    s.press(s.one(tip="All boards"))
+    s.until(lambda: s.tab(bt).title == "Boards", 5)
+    time.sleep(0.6)
+    s.snap("96-boards")
+    lamps = next(b for b in all_() if b.title == "Lamps")
+    check("moved to another board", len(lamps["items"]) == 2 and s.says("Lamps") and s.says("Shoes"), s.texts())
+    folders_ = [x for x in s.tree() if x.type.endswith("Folder")]
+    check("two folders, in Seek's grey", len(folders_) == 2 and all(b.skin == ["", ""] for b in all_()), [x.css for x in folders_])
+    s.press(s.find(css="board-button")[0], button=3)
+    time.sleep(0.5)
+    blue = next((x for x in s.tree() if x.tip == "Blue"), None)
+    dots = next((x for x in s.tree() if (x.tip or "") == "Dots"), None)
+    check("a right click has the skins", blue and dots, [x.tip for x in s.tree() if x.tip][-30:])
+    if blue and dots:
+        s.press(blue)
+        time.sleep(0.3)
+        dots = next((x for x in s.tree() if (x.tip or "") == "Dots"), dots)
+        s.press(dots)
+        time.sleep(0.5)
+        worn = next((b for b in all_() if any(b.skin)), None)
+        check("a skin chosen, and worn", worn and worn.skin == ["blue", "dots"] and s.find(css="on-colour"), worn)
+    s.set("glass", True)
+    for theme in ("light", "dark"):
+        s.set("theme", theme)
+        time.sleep(0.5)
+        s.snap(f"96-boards-glass-{theme}")
+    s.set("theme", "system")
+    s.set("glass", False)
+    s.ask("select", tab=t)
+    s.key("s", C | S)
+    s.until(lambda: s.find(css="save-row"), 3)
+    said = s.texts(s.one(css="save-to"))
+    check("the board used last is offered first", said.index("Lamps") < said.index("Shoes"), said)
+    s.key("Escape")
+    time.sleep(0.3)
+    files = {f.name for f in Path(s.data, "boards").iterdir()}
+    kept = {i.pic for b in all_() for i in b["items"] if i.pic}
+    check("no picture is left behind", files == kept | {k + ".small" for k in kept}, (len(files), len(kept)))
+    was = all_()
+    s.quit()
+    s.start()
+    check("it is all there after a restart", all_() == was)
+
+
+# -- downloads in a folder of their site's, or their kind's ------------------------------------------------------------------------
+
+@phase(files=lambda: {"config/settings.json": {"seen_version": "0.3.0", "downloads_folder": tempfile.mkdtemp(prefix="seek-down-")}})
+def folders(s):
+    s.key("Escape")
+    home, code = Path(s.state().settings.downloads_folder), Path(tempfile.mkdtemp(prefix="seek-code-"))
+    t = s.open(f"http://localhost:{PORT}/article.html")  # the page's site; the files are on 127.0.0.1
+
+    def get(link=False):
+        s.js(t, f"const a = document.createElement('a'); a.href = '{BASE}/files.zip'; a.target = '_blank'; document.body.append(a); a.click(); 1" if link
+             else f"location.href = '{BASE}/files.zip'; 1")
+
+    get()
+    check("nothing chosen: in Downloads", s.until((home / "files.zip").exists, 10))
+    s.set("downloads_by_kind", True)
+    time.sleep(0.4)
+    get()
+    check("sorted by type", s.until((home / "Archives/files.zip").exists, 10), list(home.rglob("*")))
+    s.set("downloads_sites", {"localhost": str(code)})
+    time.sleep(0.4)
+    get()
+    check("the page's site has a folder, wherever the file is", s.until((code / "files.zip").exists, 10), list(code.iterdir()))
+    n = len(s.tabs())
+    time.sleep(0.4)
+    get(link=True)
+    check("so has a link that opens a tab", s.until((code / "files (2).zip").exists, 10), list(code.iterdir()))
+    time.sleep(0.6)
+    check("and leaves no empty tab", len(s.tabs()) == n and s.win().active == t, s.tabs())
+    (code / "files (2).zip").unlink()
+    s.page("downloads")
+    s.press(s.find(tip="Download Again")[0] if s.find(tip="Download Again") else "Download Again")
+    check("downloaded again, it goes to the same folder", s.until((code / "files (2).zip").exists, 10), list(code.iterdir()))
+    s.ask("select", tab=t)
+    s.ask("card", tab=t)
+    s.until(lambda: s.win().card, 3)
+    short = str(code)
+    row = s.one(css="card-folder")
+    check("the site card says where", s.says(short, row), s.texts(row))
+    s.key("Escape")
+    time.sleep(0.3)
+    shutil.rmtree(code)
+    (home / "Archives/files.zip").unlink()
+    get()
+    check("a folder that is gone isn't made anew", s.until((home / "Archives/files.zip").exists, 10) and not code.exists(), list(home.rglob("*")))
+    s.page("settings")
+    s.text(s.one(type="GtkSearchEntry", of=s.one(css="plate")), "folder")
+    time.sleep(0.5)
+    seen = s.texts()
+    check("settings has both", "Sort them by type" in seen and "Folders for sites" in seen, seen)
+    s.snap("99-folder-settings")
+    s.press("Manage…" if s.says("Manage…") or s.find("Manage…") else "Folders for sites")
+    s.until(lambda: s.win().dialog, 3)
+    check("and the dialog", s.says("localhost") and s.says(short), s.texts()[-8:])
+    s.press(s.one(tip="Save downloads from localhost as usual"))
+    check("a site's folder is let go there", s.until(lambda: not s.state().settings.downloads_sites, 3), s.state().settings.downloads_sites)
+    s.ask("undialog")
+
+
+# -- the frosted look -----------------------------------------------------------------------------------------------------------------
+
+@phase()
+def glass(s):
+    s.key("Escape")
+    s.open(f"{BASE}/article.html")
+    before, file = s.ask("memory").seek, next(iter(Path(s.profile).rglob("glass.json")), None)
+    check("off, nothing of it is made", file is None)
+    s.set("glass", True)
+    check("on, it is drawn and kept for next time", s.until(lambda: next(iter(Path(s.profile).rglob("glass.json")), None), 5))
+    time.sleep(0.5)
+    grew = s.ask("memory").seek - before
+    check("it costs next to nothing", grew < 12, f"{grew:.1f} MB")
+    for theme in ("light", "dark"):
+        s.set("theme", theme)
+        for strength in (30, 100):
+            s.set("glass_strength", strength)
+            time.sleep(0.5)
+            s.snap(f"93-glass-{theme}-{strength}")
+        s.key("t", C)
+        time.sleep(0.5)
+        s.snap(f"93-glass-{theme}-field")
+        s.key("Escape")
+    s.set("theme", "system")
+    s.set("glass", False)
+    time.sleep(0.4)
+    s.snap("93-glass-off")
+
+
+# -- the filter lists' scripts ----------------------------------------------------------------------------------------------------------
+
+@phase(lists=True)
+def scripts(s):
+    s.key("Escape")
+    here = Path(__file__).parent
+    made = Path(s.profile, "made")
+    made.mkdir()
+    shutil.copy(here / "site/scripts/list.txt", made / "ublock-test.txt")
+    subprocess.run([here.parent / "adblock-compiler/target/release/seek-adblock", made, made / "ublock-test.txt"], check=True, capture_output=True)
+    shutil.copy(made / "pages/pages.bin", Path(s.data, "adblock/pages/pages.bin"))
+
+    def got(host, page="page", ready="got.done"):
+        t = s.open(f"http://{host}.localhost:{PORT}/scripts/{page}.html")
+        s.until(lambda: s.js(t, f"!!(window.got && {ready})"), 8)
+        return s.js(t, "got") or Bag()
+
+    native = "function {}() {{\n    [native code]\n}}"
+    plain = {
+        "set": [True, 5, False], "aopr": 1, "aopw": 1, "aost": 2, "aost other": 3, "nowoif": "open",
+        "native": [native.format("setTimeout"), native.format("eval"), "fetch"], "tooFar": "undefined",
+        "eval": [2, 2], "json": '{"player":{"ads":[1],"id":2},"list":[{"isAd":1},{"id":3}]}',
+        "acs": "ran", "acs other": "ran", "rmnt": "ran", "rpnt": 30,
+        "fetch": '{"ads": 1, "title": "real"}', "fetch pruned": '{"ads": 1, "title": "real"}',
+        "xhr": [200, '{"ads": 1, "title": "real"}'], "xhr pruned": [200, '{"ads": 1, "title": "real"}'],
+        "click": ["popUnder", "menu"], "onclick": 1, "popup": False, "body": "no-scroll wide"}
+    changed = {
+        "set": [False, 5, True], "aopr": "stopped", "aopw": "stopped", "aost": "stopped",
+        "popup": True, "eval": [None, 2], "json": '{"player":{"id":2},"list":[{"id":3}]}',
+        "acs": None, "rmnt": None, "rpnt": 0, "fetch": "", "fetch pruned": '{"title":"real"}',
+        "xhr": [200, "{}"], "xhr pruned": [200, '{"title":"real"}'],
+        "click": ["menu"], "onclick": 0, "body": "wide", "timers": ["goodEvery", "goodTimer", "waited"]}
+    found = got("shop")
+    wrong = {k: found.get(k) for k, v in {**plain, **changed}.items() if found.get(k) != v}
+    check("on the site they are for, every script does its work", not wrong, wrong)
+    found = got("other")
+    wrong = {k: found.get(k) for k, v in plain.items() if found.get(k) != v}
+    check("another site is left alone", found and not wrong, wrong)
+    found = got("outer", "frames", "got && got.frame && got.other && got.srcdoc")
+    check("a frame gets its own site's", found.get("frame") == ["boolean", "boolean"] and found.get("other") == ["undefined", "boolean"], found)
+    check("one written by the page gets the page's", found.get("srcdoc") == ["undefined", "boolean"], found)
+    s.ask("blocking", host="shop.localhost", on=False)
+    time.sleep(0.4)
+    found = got("shop")
+    check("not where blocking is off", found.get("set") == plain["set"] and found.get("rmnt") == "ran", found.get("set"))
+    s.ask("blocking", host="shop.localhost", on=True)
+    s.set("block_ads", False)
+    time.sleep(0.4)
+    check("nor with the blocker off", got("shop").get("set") == plain["set"])
+    s.set("block_ads", True)
+    time.sleep(0.4)
+    check("and on again", got("shop").get("set") == changed["set"])
+
+
+# -- what each tab holds ------------------------------------------------------------------------------------------------------------------
+
+@phase()
+def weigh(s):
+    s.key("Escape")
+    tabs = [s.open(f"{BASE}/article.html?{n}") for n in (0, 60, 200)]
+    for t, n in zip(tabs, (0, 60, 200)):
+        s.js(t, f"window.held = new Uint8Array({n} << 20).fill(7); 0")
+    time.sleep(1.5)
+    title = lambda t: s.texts(s.tab(t).row)[1]  # noqa: E731
+    heavy = tabs[2]
+    row = s.ask("tree", id=s.tab(heavy).row)[0]
+    s.move(row.box[0] + 60, row.box[1] + row.box[3] / 2)
+    ok = s.until(lambda: any(x.endswith(" MB") for x in s.texts(s.tab(heavy).row)), 5)
+    check("resting on a tab shows what it holds", ok and 200 < int(next(x for x in s.texts(s.tab(heavy).row) if x.endswith(" MB")).split()[0]) < 420, s.texts(s.tab(heavy).row))
+    s.snap("98-tab")
+    s.move(700, 500)
+    check("leaving brings the title back", s.until(lambda: title(heavy) == "The Quiet Article", 3), s.texts(s.tab(heavy).row))
+    s.set("tab_memory", False)
+    s.move(row.box[0] + 60, row.box[1] + row.box[3] / 2)
+    time.sleep(1.8)
+    check("not with the setting off", title(heavy) == "The Quiet Article")
+    s.move(700, 500)
+    s.set("tab_memory", True)
+    s.ask("window", private=True)
+    time.sleep(0.5)
+    s.open(f"{BASE}/video.html", win=1)
+    m = s.page("memory")
+
+    def figures():
+        """What the page lists: (name, figure) in its order."""
+        out, order = [], s.tree(s.one(css="plate"))
+        for f in [x for x in order if "memory-figure" in x.css and x.shown]:
+            x = f
+            while x and not [y for y in s.tree(x) if "plate-title" in y.css]:
+                x = order[x.up] if x.up is not None else None
+            out.append((s.texts(x)[0] if x else "", f.text))
+        return out
+
+    def rows_():
+        return [r for r in s.find(tip="Go to this tab")]
+
+    s.until(lambda: len(rows_()) == 4 and all(f[1] for f in figures()), 8)
+    got = [int(f[1].split()[0]) for f in figures()]
+    check("the page lists them, heaviest first", len(got) == 4 and got == sorted(got, reverse=True) and got[0] > 200, figures())
+    s.js(tabs[0], "window.held = new Uint8Array(420 << 20).fill(7); 0")
+    check("one that grows goes up", s.until(lambda: any(x.endswith("?0") for x in s.texts(rows_()[0])), 10), s.texts(rows_()[0]))
+    said = s.texts(s.one(css="plate"))
+    check("a private tab isn't named", "A private tab" in said and not any("Video" in x or "video.html" in x for x in said), said)
+    s.snap("98-memory")
+    op = s.open(f"{BASE}/opener.html?to=page2.html&weigh")
+    s.js(op, "document.getElementById('link').click(); 1")
+    s.until(lambda: len(s.tabs()) == 6, 5)
+    s.ask("select", tab=m.id)
+    check("a popup shares its opener's", s.until(lambda: any(f[1] == "shared" for f in figures()), 9), figures())
+    moon = lambda t: next(x for r in rows_() if any(f"?{t}" in w for w in s.texts(r)) for x in s.find(tip="Put to sleep") if abs(x.box[1] + x.box[3] / 2 - r.box[1] - r.box[3] / 2) < 8)  # noqa: E731
+    s.press(moon(200))
+    check("put to sleep from there", s.until(lambda: s.tab(heavy).asleep and s.says("1 tab asleep"), 8), s.texts(s.one(css="plate"))[:4])
+    x = next(x for r in rows_() if any("?60" in w for w in s.texts(r)) for x in s.find(tip="Close this tab") if abs(x.box[1] + x.box[3] / 2 - r.box[1] - r.box[3] / 2) < 8)
+    s.press(x)
+    check("and closed", s.until(lambda: not s.tab(tabs[1]), 8))
+    s.press(next(r for r in rows_() if any(w.endswith("?0") for w in s.texts(r))))
+    check("a click goes to it", s.until(lambda: s.win().active == tabs[0], 3))
+
+
+# -- small touches ------------------------------------------------------------------------------------------------------------------------------
+
+@phase()
+def touches(s):
+    s.key("Escape")
+    a = s.open(f"{BASE}/article.html?cover")
+    b = s.open(f"{BASE}/page2.html")
+    time.sleep(1)
+    covers = lambda: list(Path(s.profile, "cache/covers").glob("*.jpg"))  # noqa: E731
+    s.ask("sleep", tab=a)
+    check("a tab is pictured as it falls asleep", s.until(covers, 5) and s.tab(a).asleep)
+    s.ask("select", tab=a)
+    shown = s.win().covered
+    s.loaded(a, "cover")
+    check("the picture covers it as it wakes, then goes", shown and s.until(lambda: not s.win().covered and not covers(), 4), (shown, s.win().covered, covers()))
+    s.ask("select", tab=b)
+    s.ask("sleep", tab=a)
+    s.ask("select", tab=a)
+    s.ask("select", tab=b)
+    check("it never covers another tab", not s.win().covered)
+
+    card = s.ask("tree", id=s.win().page_card)[0].box
+    s.ask("link", url="https://example.com/somewhere")
+    time.sleep(0.3)
+    says = lambda: [x for x in s.tree(s.win().page_card) if x.shown and x.text == "example.com/somewhere"]  # noqa: E731
+    at = s.ask("tree", id=says()[0].id)[0].box
+    s.move(at[0] + 5, at[1] + 5)
+    time.sleep(0.4)
+    moved = s.ask("tree", id=says()[0].id)[0].box if says() else None
+    check("the link's address steps aside", moved is None or moved[0] > at[0] + at[2], (at, moved, card))
+    s.move(700, 300)
+    s.ask("link", url="https://example.com/somewhere")
+    s.ask("link")
+    still = bool(says())
+    time.sleep(0.5)
+    check("and goes a moment after", still and not says())
+    s.ask("link", url="https://example.com/somewhere")
+    s.ask("select", tab=a)
+    check("another tab in front takes it away at once", not says())
+    s.ask("offer", text="Downloaded film.webm")
+    toast = s.ask("tree", id=s.win().toast)
+    s.press(next(x for x in toast if x.text == "Open" and x.type == "GtkButton"))
+    check("a notice can be acted on, and goes", not s.ask("tree", id=s.win().toast)[0].shown)
+    s.ask("window")
+    time.sleep(0.5)
+    check("a new window is as big as this one", s.win(1).size == s.win().size, (s.win(1).size, s.win().size))
+    s.ask("shut", win=1)
+    s.ask("present")
+    s.ask("folder", name="Undo", items=[[x, f"https://{x}.example/"] for x in ("one", "two", "three")])
+    into = lambda: next(n for n in (s.ask("marks") if isinstance(s.ask("marks"), list) else next(v for v in s.ask("marks").values() if isinstance(v, list))) if n.title == "Undo").children  # noqa: E731
+    s.ask("letgomark", what=into()[1].id)
+    gone = titles(into())
+    s.press("Undo")
+    check("a bookmark let go comes back where it was", gone == ["one", "three"] and titles(into()) == ["one", "two", "three"], titles(into()))
+    s.ask("present")
+    s.ask("restart", title="The camera is switched on")
+    s.until(lambda: s.says("The camera is switched on"), 3)
+    check("a switch that needs a new start offers it", s.says("The camera is switched on") and s._button("Restart Now", 0) and s._button("Later", 0))
+    s.ask("answer", value="no")
+    time.sleep(0.4)
+    s.ask("clean", url="https://example.com/a?id=3&utm_source=x&fbclid=y")
+    check("a clean link is copied", s.ask("clip").text == "https://example.com/a?id=3", s.ask("clip"))
+    s.ask("news")
+    time.sleep(0.5)
+    check("this version has its news", s.says("What's new in Seek") and len(s.texts(s.one(css="news"))) > 4, s.texts()[-6:])
+    s.ask("undialog")
+    s.ask("restart", title="Again")
+    time.sleep(0.3)
+    before = [t.url for t in s.tabs()]
+    with contextlib.suppress(RuntimeError, OSError):
+        s.ask("answer", value="yes")
+    time.sleep(2)
+    s.meet()  # in the same process
+    check("Restart Now starts it again, with its tabs", [t.url for t in s.tabs()] == before and s.app.poll() is None, s.tabs())
+
+
+# -- dark pages ----------------------------------------------------------------------------------------------------------------------------------------
+
+DUSK_EYES = """
+const find = (s) => { const [a, b] = s.split(" >>> "); const e = document.querySelector(a); return b ? e.shadowRoot.querySelector(b) : e; };
+const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const lin = (c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const lum = (s, p) => { pen.canvas.width = 1; pen.fillStyle = getComputedStyle(find(s))[p]; pen.fillRect(0, 0, 1, 1);
+  const d = pen.getImageData(0, 0, 1, 1).data; return 0.2126 * lin(d[0]) + 0.7152 * lin(d[1]) + 0.0722 * lin(d[2]); };
+const hue = (s, p) => +(/oklch\\(\\S+ \\S+ ([\\d.]+)/.exec(getComputedStyle(find(s))[p]) || [])[1];
+"""
+DUSK_LOOKS = {
+    "the ground is dark": "lum('body','backgroundColor') < 0.05",
+    "the writing is light": "lum('#p','color') > 0.4",
+    "a link keeps its hue": "Math.abs(hue('#a','color') - 264) < 12",
+    "a border from a variable shows": "lum('#card','borderTopColor') > lum('body','backgroundColor') && lum('#card','borderTopColor') < 0.12",
+    "a dark bar stays dark": "lum('#bar','backgroundColor') < 0.02 && lum('#bar','color') > 0.6",
+    "the cascade's layers hold": "Math.abs(hue('#l','backgroundColor') - 29) < 10",
+    "an icon drawn by a mask is light": "lum('#i','backgroundColor') > 0.4",
+    "a photo is left alone": "getComputedStyle(find('#photo')).filter === 'none'",
+    "writing over a photo is left alone": "lum('#over','color') < 0.02",
+    "a black logo is turned light": "getComputedStyle(find('#logo')).filter.includes('invert')",
+    "colours in attributes": "lum('#t','backgroundColor') < 0.05",
+    "colours in style": "lum('#s','backgroundColor') < 0.05 && lum('#s','color') > 0.4",
+    "a sheet from another site": "lum('#far','backgroundColor') < 0.05 && lum('#far','color') > 0.4",
+    "a gradient from another site": "getComputedStyle(find('#fade')).backgroundImage.includes('oklch(0.2')",
+    "a shadow root": "lum('#root >>> .in','backgroundColor') < 0.05",
+}
+
+
+@phase()
+def dark(s):
+    s.key("Escape")
+    s.set("theme", "dark")
+    at = lambda name: f"http://{name}.localhost:{PORT}/dusk/{name}.html"  # noqa: E731
+    ask = lambda t, what: s.js(t, f"(() => {{ {DUSK_EYES} return {what}; }})()", world="seek")  # noqa: E731
+    light = s.open(at("light"))
+    time.sleep(0.5)
+    check("off, a page gets nothing", not s.tab(light).darkened and ask(light, "typeof window.__seekDusk") == "undefined")
+    s.set("darken_pages", True)
+    s.until(lambda: s.tab(light).darkened, 5)
+    time.sleep(1.5)
+    looks = "({" + ",".join(f"{json.dumps(k)}: (() => {{ try {{ return {v}; }} catch (e) {{ return String(e); }} }})()" for k, v in DUSK_LOOKS.items()) + "})"
+    said = ask(light, looks)
+    wrong = {k: said.get(k) for k in DUSK_LOOKS if said.get(k) is not True}
+    check("darkened: " + ", ".join(DUSK_LOOKS), not wrong, wrong)
+    s.snap("60-dark-light-page")
+    dark_ = s.open(at("dark"))
+    s.until(lambda: s.tab(dark_).itself is not None, 10)
+    check("a dark page is left alone", s.tab(dark_).itself and not s.tab(dark_).darkened)
+    answers = s.open(at("answers"))
+    s.until(lambda: s.tab(answers).itself is not None, 10)
+    check("so is one that goes dark when asked", s.tab(answers).itself and not s.tab(answers).darkened)
+    claims = s.open(at("claims"))
+    check("one that only says it does is darkened", s.until(lambda: s.tab(claims).darkened, 10))
+    huge = s.open(at("huge"))
+    s.until(lambda: s.tab(huge).darkened, 10)
+    time.sleep(1.5)
+    said = ask(huge, "[window.__seekDusk.state().mode, getComputedStyle(document.documentElement).filter]")
+    check("too many styles: the filter does it", said[0] == "filter" and "invert" in said[1], said)
+    s.ask("select", tab=light)
+    s.ask("dusk", tab=light)
+    s.until(lambda: not s.tab(light).darkened, 5)
+    ground = lambda t: ask(t, "lum('body','backgroundColor')")  # noqa: E731
+    check("a site switched off is as it was made", s.until(lambda: ground(light) > 0.9, 3) and s.state().settings.darken_sites == {"light.localhost": False}, s.state().settings.darken_sites)
+    s.ask("reload", tab=light)
+    time.sleep(0.3)
+    s.loaded(light)
+    time.sleep(0.4)
+    check("and stays so", not s.tab(light).darkened)
+    s.key("i", C)
+    s.until(lambda: s.win().card, 3)
+    switch = next((x for x in s.tree(s.one(css="card-dusk")) if x.type == "GtkSwitch"), None) if s.find(css="card-dusk") else None
+    check("the site card has the switch", switch and not switch.on, [x.css for x in s.tree() if any("card" in c for c in x.css)][:30])
+    if switch:
+        s.press(switch)
+    s.key("Escape")
+    check("switched back, nothing is kept", s.until(lambda: s.tab(light).darkened, 5) and s.state().settings.darken_sites == {}, s.state().settings.darken_sites)
+    check("what a site measured isn't written down", "claims" not in json.dumps(s.state().settings))
+    s.ask("window", private=True)
+    time.sleep(0.5)
+    t = s.open(at("light").replace("light.localhost", "shy.localhost"), win=1)
+    s.until(lambda: s.tab(t).darkened, 10)
+    s.ask("dusk", tab=t)
+    s.until(lambda: not s.tab(t).darkened, 5)
+    check("a private window keeps nothing", not s.tab(t).darkened and s.state().settings.darken_sites == {}, s.state().settings.darken_sites)
+    s.ask("shut", win=1)
+    article = s.open(f"{BASE}/article.html")
+    s.until(lambda: s.tab(article).darkened, 10)
+    s.key("r", C | S)
+    s.until(lambda: s.tab(article).reading, 5)
+    time.sleep(0.5)
+    said = ask(article, "[lum('body','backgroundColor'), getComputedStyle(document.documentElement).filter]")
+    check("reading mode keeps its own dark look", said[0] < 0.05 and said[1] == "none", said)
+    s.set("theme", "light")
+    s.until(lambda: not s.tab(claims).darkened, 5)
+    check("Seek turned light: so are the pages", s.until(lambda: ground(claims) > 0.9, 3))
+
+
+# -- passwords: made-up accounts, in a keyring of the test's own ----------------------------------------------------------------------------------------
+
+def brave_with_passwords():
+    from unit.test_passwords import wrapped
+    env = fake_brave()
+    db = sqlite3.connect(Path(env["HOME"], ".config/BraveSoftware/Brave-Browser/Default/Login Data"))
+    db.execute("CREATE TABLE logins(origin_url, username_value, password_value, blacklisted_by_user, date_created)")
+    db.executemany("INSERT INTO logins VALUES(?,?,?,0,0)", [("https://brave.example/", "b", wrapped("from Brave")),
+                                                            ("https://bad.example/", "b", b"v10short")])
+    db.commit()
+    db.close()
+    return env
+
+
+@phase(env=brave_with_passwords)
+def passwords(s):
+    s.key("Escape")
+    at = lambda name, page="": f"http://{name}.localhost:{PORT}/signin/{page}"  # noqa: E731
+    do = lambda t, script: s.js(t, f"(() => {{ {script} }})() ?? null")  # noqa: E731
+    typed = lambda box, text: (f"var b = document.getElementById('{box}'); b.focus(); b.value = {json.dumps(text)};"  # noqa: E731
+                               "b.dispatchEvent(new Event('input', {bubbles: true}));")
+    offer = lambda: s.texts(s.one(css="save-offer")) if s.find(css="save-offer") else []  # noqa: E731
+    hung = lambda: s.find(css="accounts")  # noqa: E731
+    listed = lambda: s.texts(hung()[0]) if hung() else []  # noqa: E731
+    kept = lambda: s.ask("accounts")  # noqa: E731
+
+    def to(t, url, part):
+        s.ask("load", tab=t, url=url)
+        s.loaded(t, part)
+        s.ask("grab", tab=t)
+        time.sleep(0.4)
+
+    # Signing in, and the offer.
+    t = s.open(at("shop"))
+    s.ask("grab", tab=t)
+    time.sleep(0.3)
+    check("the page can't see the script", do(t, "return [typeof window.__seekForms, typeof window.__seekToken]") == ["undefined", "undefined"])
+    do(t, typed("u", "me@made.up") + typed("p", "s3cret one"))
+    check("no list with nothing kept", not hung())
+    do(t, "document.getElementById('go').click()")
+    check("a sign-in that took is offered", (s.until(offer, 10) or [])[:2] == ["Save the password for shop.localhost?", "me@made.up"], offer())
+    time.sleep(0.3)
+    s.snap("40-save-offer")
+    s.press("Save")
+    check("and kept", s.until(lambda: kept() == [["shop.localhost", "me@made.up", "s3cret one"]], 5) and not offer(), kept())
+
+    # Coming back.
+    to(t, at("shop"), "signin/")
+    check("nothing is filled by itself", do(t, "return document.getElementById('p').value + document.getElementById('u').value") == "")
+    do(t, "document.getElementById('u').focus()")
+    check("the account hangs from the box", s.until(lambda: "me@made.up" in listed(), 5), listed())
+    time.sleep(0.7)
+    s.snap("41-accounts", hung()[0]) if hung() else None
+    s.key("Down")
+    s.key("Return")
+    check("picked, it fills both", s.until(lambda: do(t, "return [document.getElementById('u').value, document.getElementById('p').value]") == ["me@made.up", "s3cret one"], 3) and not hung())
+    do(t, "document.getElementById('go').click()")
+    s.loaded(t, "in.html")
+    time.sleep(2.4)
+    check("a known one isn't offered again", not offer(), offer())
+
+    # A changed one; then never.
+    to(t, at("shop"), "signin/")
+    do(t, typed("u", "me@made.up") + typed("p", "s3cret two") + "document.getElementById('go').click()")
+    check("a changed one is an update", (s.until(offer, 10) or [""])[0] == "Update the password for shop.localhost?", offer())
+    s.press("Update")
+    check("which replaces the old", s.until(lambda: kept() == [["shop.localhost", "me@made.up", "s3cret two"]], 5), kept())
+    to(t, at("shop"), "signin/")
+    do(t, typed("u", "other") + typed("p", "x1") + "document.getElementById('go').click()")
+    s.until(offer, 10)
+    s.press("Never for This Site")
+    check("never for this site", s.until(lambda: s.state().settings.passwords_never == ["shop.localhost"], 3) and len(kept()) == 1)
+
+    # In two steps, with no page loaded: refused, then not.
+    to(t, at("bank", "steps.html?bad"), "?bad")
+    do(t, typed("u", "me@bank.made.up") + "document.getElementById('go').click()")
+    time.sleep(0.4)
+    do(t, typed("p", "wrong") + "document.getElementById('go2').click()")
+    time.sleep(3.5)
+    check("a refused one isn't offered", not offer(), offer())
+    to(t, at("bank", "steps.html"), "steps.html")
+    do(t, typed("u", "me@bank.made.up") + "document.getElementById('go').click()")
+    time.sleep(0.4)
+    do(t, typed("p", "right") + "document.getElementById('go2').click()")
+    check("two steps are one account", "me@bank.made.up" in (s.until(offer, 8) or []), offer())
+    s.press("Save")
+    time.sleep(0.4)
+    to(t, at("bank", "steps.html"), "steps.html")
+    do(t, "document.getElementById('u').focus()")
+    s.until(hung, 5)
+    time.sleep(0.7)
+    s.press(s.find(css="menu-item", of=hung()[0])[0])
+    check("the first step takes the name alone", s.until(lambda: do(t, "return document.getElementById('u').value") == "me@bank.made.up", 3))
+
+    # Where there is nothing to offer; and a new account: a password made here.
+    to(t, at("bank", "signup.html"), "signup")
+    do(t, "document.getElementById('q').focus()")
+    time.sleep(0.6)
+    check("nothing hangs from a search box", not hung())
+    do(t, "document.getElementById('p').focus()")
+    s.until(hung, 5)
+    check("a new account is offered a password, and no old one", "Use a strong password" in listed() and len(s.find(css="menu-item", of=hung()[0])) == 1, listed())
+    time.sleep(0.7)
+    s.press(s.find(css="menu-item", of=hung()[0])[0])
+    time.sleep(0.5)
+    got = do(t, "return [...document.querySelectorAll('input[type=password]')].map(b => b.value)")
+    check("it goes in both boxes", len(got[0]) == 20 and got[0] == got[1], [len(x) for x in got])
+    before = len(kept())
+    do(t, "document.getElementById('eye').click()")
+    s.until(lambda: len(kept()) == before + 1, 5)
+    do(t, typed("u", "new@made.up") + "document.getElementById('go').click()")
+    s.until(lambda: any(r[1] == "new@made.up" for r in kept()), 5)
+    new = [r for r in kept() if r[1] == "new@made.up"]
+    check("kept as it goes out, once, under its name", len(new) == 1 and len(kept()) == before + 1 and new[0][2] == got[0], [r[:2] for r in kept()])
+    time.sleep(2.4)
+    if offer():
+        s.press("Not Now")
+    s.set("suggest_passwords", False)
+    to(t, at("bank", "signup.html"), "signup")
+    do(t, "document.getElementById('p').focus()")
+    time.sleep(0.6)
+    check("and none when that is off", "Use a strong password" not in listed(), listed())
+    s.set("suggest_passwords", True)
+    other = s.open(at("elsewhere"))
+    s.ask("grab", tab=other)
+    do(other, "document.getElementById('u').focus()")
+    time.sleep(0.6)
+    check("nor on another site", not hung(), listed())
+    s.set("passwords_never", [])
+    to(other, at("shop"), "shop")
+    do(other, "document.getElementById('p').focus()")
+    s.until(hung, 5)
+    was = bool(hung())
+    s.key("Escape")
+    check("Escape puts the list away", was and s.until(lambda: not hung(), 2))
+    do(other, "document.getElementById('u').focus()")
+    s.until(hung, 5)
+    was = bool(hung())
+    s.ask("select", tab=t)
+    check("and so does another tab", was and s.until(lambda: not hung(), 2))
+    s.ask("window", private=True)
+    time.sleep(0.6)
+    pt = s.open(at("private"), win=1)
+    do(pt, typed("u", "x") + typed("p", "y") + "document.getElementById('go').click()")
+    s.loaded(pt, "in.html")
+    time.sleep(2.4)
+    check("a private window never offers", not s.find(css="save-offer", win=1) and not offer())
+    s.ask("shut", win=1)
+    s.ask("present")
+
+    # The page.
+    s.page("passwords")
+    plate = lambda: s.one(css="plate")  # noqa: E731
+    s.until(lambda: s.says("me@bank.made.up"), 5)
+    seen = " ".join(s.texts(plate()))
+    check("the page lists them, with no password", "me@bank.made.up" in seen and "me@made.up" in seen and "right" not in seen and "s3cret" not in seen, seen)
+    s.snap("42-passwords")
+    order = [x for x in s.tree(plate()) if x.shown]
+    i = next(i for i, x in enumerate(order) if x.text == "me@bank.made.up")
+    eye = next(x for x in order[i:] if (x.tip or "").startswith("Show for"))
+    s.press(eye)
+    check("shown when asked", s.until(lambda: s.says("right", plate()), 5))
+    s.press(eye)
+    check("and hidden", not s.says("right", plate()))
+    s.press("Add")
+    s.until(lambda: s.find(type="GtkPasswordEntry"), 3)
+    form = s.one(css="plate-edit")
+    site, user = s.find(type="GtkEntry", of=form)
+    s.text(site, "added.example/login")
+    s.text(user, "me")
+    s.text(s.one(type="GtkPasswordEntry", of=form), " as typed ")
+    s.press("Save")
+    check("one added by hand", s.until(lambda: ["added.example", "me", " as typed "] in kept(), 5), [r[:2] for r in kept()])
+    n = len(kept())
+    s.ask("csv", value="url,username,password\nhttps://csv.example/,a,1\nhttps://added.example/,me, as typed \n")
+    check("a file from another manager", s.until(lambda: s.says("1 new password, 1 already here"), 5) and len(kept()) == n + 1, s.texts()[-4:])
+    find = s.one(type="GtkSearchEntry", of=plate())
+    s.text(find, "csv")
+    check("found by a word", s.until(lambda: s.says("csv.example", plate()) and not s.says("bank", plate()), 5))
+    s.press(s.one(tip="Delete", of=plate()))
+    s.until(lambda: s.win().dialog, 3)
+    s.ask("answer", value="yes")
+    check("deleted, once you say so", s.until(lambda: not any(r[0] == "csv.example" for r in kept()), 5) and len(kept()) == n)
+
+    # Brave's, from a made-up profile.
+    s.page("import")
+    s.until(lambda: any("2 passwords" in x for x in s.texts()), 10)
+    check("the import counts them", s.says("2 passwords") and len(kept()) == n, s.texts())
+    s.snap("43-import-passwords")
+    for expect in ("1 new password, 1 couldn't be read", "0 new passwords, 1 already here, 1 couldn't be read"):
+        s.press("Bring Them In" if s._button("Bring Them In", 0) else "Bring Them In Again")
+        check("brought: " + expect, s.until(lambda: any(expect in x for x in s.texts()), 10), s.texts()[-8:])
+    check("Brave's is there too", ["brave.example", "b", "from Brave"] in kept(), [r[:2] for r in kept()])
+    loose = [str(f) for f in Path(s.profile).rglob("*") if f.is_file() and f.name != "test.keyring" and any(w in f.read_bytes() for w in (b"s3cret", b"from Brave", b" as typed "))]
+    check("none of it in Seek's own files", not loose, loose)

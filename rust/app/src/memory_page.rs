@@ -151,9 +151,14 @@ impl Memory {
     fn fill_list(self: &Rc<Self>, found: &[(f64, Vec<Rc<Tab>>)]) {
         self.rows.borrow_mut().clear();
         let mut card = None;
+        let mut here = false;
+        self.here.with(|_, tab| here = tab.profile.private);
         for tab in found.iter().flat_map(|f| f.1.iter()) {
-            if self.list.wants(&format!("{} {}", tab.shown_title(), tab.url.get())) {
-                card.get_or_insert_with(|| self.list.group("Heaviest first", None)).append(&self.row(tab));
+            // A private window's isn't named in one that isn't.
+            let hidden = tab.profile.private && !here;
+            let (title, url) = if hidden { ("A private tab".into(), String::new()) } else { (tab.shown_title(), tab.url.get()) };
+            if self.list.wants(&format!("{title} {url}")) {
+                card.get_or_insert_with(|| self.list.group("Heaviest first", None)).append(&self.row(tab, title, url));
             }
         }
         if card.is_none() {
@@ -165,11 +170,11 @@ impl Memory {
         }
     }
 
-    fn row(self: &Rc<Self>, tab: &Rc<Tab>) -> gtk::Box {
-        let (url, title, id) = (tab.url.get(), tab.shown_title(), tab.id);
+    fn row(self: &Rc<Self>, tab: &Rc<Tab>, title: String, url: String) -> gtk::Box {
+        let id = tab.id;
         let figure = plate::label("", "memory-figure");
         self.rows.borrow_mut().push((id, figure.clone()));
-        let icon: gtk::Widget = match tab.view().and_then(|v| v.favicon()) {
+        let icon: gtk::Widget = match tab.view().filter(|_| !url.is_empty()).and_then(|v| v.favicon()) {
             Some(picture) => gtk::Image::builder().paintable(&picture).pixel_size(18).build().upcast(),
             None => plate::letter(&url, &title).upcast(),
         };

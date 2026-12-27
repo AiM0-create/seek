@@ -599,6 +599,11 @@ impl Column {
         if self.across.get() { self.scroller.hadjustment() } else { self.scroller.vadjustment() }
     }
 
+    #[cfg(feature = "drive")]
+    pub fn pitch(&self) -> i32 {
+        self.pitch.get()
+    }
+
     /// Share the strip among the tabs, now that it's this long.
     fn fit(&self) {
         let long = self.rule.width();

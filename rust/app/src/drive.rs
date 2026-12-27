@@ -79,7 +79,10 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         ("undialog", Some(w), ..) => if let Some(d) = w.win.visible_dialog() { d.force_close() },
         ("key", Some(w), ..) => {
             let mods = gdk::ModifierType::from_bits_truncate(ask["mods"].as_u64().unwrap_or(0) as u32);
-            out = json!(gdk::Key::from_name(text("key")).is_some_and(|k| crate::keys::pressed(&w, k, mods)));
+            // As it goes: the window's first, then those of the field, while it is up.
+            out = json!(gdk::Key::from_name(text("key")).is_some_and(|k| {
+                crate::keys::pressed(&w, k, mods) || w.field.root.is_visible() && w.field.key(k, mods).is_stop()
+            }));
         }
         ("open", Some(w), ..) => out = json!(w.open_tab(&text("url"), ask["select"] != false).id),
         ("page", Some(w), ..) => w.open_page(&text("name")),
@@ -169,6 +172,17 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             });
             return;
         }
+        ("round", ..) => app.look_round(),
+        ("short", ..) => app.short_of_memory(ask["critical"] == true),
+        ("memory", ..) => out = json!({"seek": seek_core::memory::pss_mb(), "pages": seek_core::memory::pages_mb()}),
+        ("bookmarkall", Some(w), ..) => w.bookmark_all(),
+        ("bysite", Some(w), on, _) => if on.is_none() { w.group_by_site() },
+        ("apart", Some(w), ..) => w.ungroup_all(),
+        ("openfrom", _, Some((w, t)), _) => out = json!(w.open_from(&text("url"), &t, false).id),
+        ("lazy", Some(w), ..) => {
+            out = json!(w.add(&json!({"url": text("url"), "title": text("title"), "pinned": false}), None).id);
+            w.refresh_rows(true);
+        }
         ("play", _, Some((w, t)), _) => w.play_pause(&t),
         ("join", _, Some((w, t)), _) => if let Some((_, b)) = app.find(ask["with"].as_u64().unwrap_or(u64::MAX)) { out = json!(w.join(&t, &b, 0.5, true)); },
         ("split", _, Some((w, t)), _) => w.separate(&t, true),
@@ -247,6 +261,42 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             });
             return;
         }
+        ("present", Some(w), ..) => w.win.present(),
+        ("csv", Some(w), ..) => crate::passwords_page::bring(&w, &text("value")),
+        ("grab", _, Some((_, t)), _) => if let Some(v) = t.view() { out = json!(v.grab_focus()) },
+        ("restart", ..) => app.ask_restart(&text("title")),
+        ("clean", Some(w), ..) => w.copy_clean(Some(&text("url"))),
+        ("news", Some(w), ..) => crate::news::show(&w.win),
+        ("link", Some(w), ..) => w.show_link(ask["url"].as_str()),
+        ("letgomark", Some(w), ..) => crate::marks::let_go(&w, &text("what")),
+        ("offer", Some(w), ..) => w.toast_with(&text("text"), vec![("Open", Box::new(|| ())), ("Show in Folder", Box::new(|| ()))]),
+        ("say", Some(w), ..) => w.toast(&text("text")),
+        ("marks", ..) => out = json!(app.profile().marks().all.borrow().record()),
+        ("markshift", ..) => {
+            let (id, into, before) = (text("what"), ask["into"].as_str().map(String::from), ask["before"].as_str().map(String::from));
+            out = json!(app.profile().marks().change(|all| all.shift(&id, into.as_deref(), before.as_deref())));
+        }
+        ("boards", ..) => out = seek_core::boards::record(&app.boards().all.borrow().list),
+        ("popdown", _, _, Some(x)) => if let Some(m) = x.downcast_ref::<gtk::MenuButton>() { m.popdown() },
+        ("newboard", ..) => out = json!(app.boards().change(|all| all.add_board(&text("name")))),
+        ("boardfile", _, Some((_, t)), _) => {
+            // As a file dropped on the page.
+            let file = gtk::gio::File::for_path(text("path"));
+            fn target(x: &gtk::Widget) -> Option<gtk::DropTarget> {
+                let own = x.observe_controllers().iter::<glib::Object>().flatten().find_map(|c| c.downcast::<gtk::DropTarget>().ok());
+                own.or_else(|| std::iter::successors(x.first_child(), |c| c.next_sibling()).find_map(|c| target(&c)))
+            }
+            match target(t.page.upcast_ref()) {
+                Some(d) => out = json!(d.emit_by_name::<bool>("drop", &[&glib::BoxedValue(gdk::FileList::from_array(&[file]).to_value()), &5.0f64, &5.0f64])),
+                None => out = json!({"error": "nothing can be dropped there"}),
+            }
+        }
+        ("dusk", _, Some((w, t)), _) => w.toggle_dusk(Some(&t)),
+        ("board", _, Some((w, t)), _) => w.save_to_board(Some(&t), &text("picture"), &text("link")),
+        ("item", ..) => out = json!(app.boards().put(&text("board"), seek_core::boards::Item { kind: text("kind"), url: text("url"), title: text("title"), ..Default::default() }).map(|x| x.0)),
+        ("itemurl", ..) => app.boards().change(|all| all.edit(&text("item"), |i| i.url = text("url"))),
+        ("itemout", ..) => app.boards().change(|all| all.take_out(&text("item"))),
+        ("itemto", ..) => app.boards().change(|all| all.shift(&text("item"), &text("board"), None)),
         ("mark", ..) => out = json!(app.profile().marks().change(|all| { all.add(Node::page(&text("title"), &text("url")), None) })),
         ("unmark", ..) => app.profile().marks().change(|all| {
             let id = all.find(&text("url")).map(|n| n.id.clone());
@@ -288,20 +338,20 @@ fn state(app: &Rc<App>) -> Value {
             "pinned": g.pinned, "collapsed": g.collapsed.get()})), "paired": t.pair.get().is_some(), "sounding": t.sounding.get(),
             "floating": t.floating.get(), "failed": t.failed.get(), "zoom": v.as_ref().map(|v| v.zoom_level()), "home": t.home.get(),
             "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "row": w.column.anchor_for(t).map(|r| id(&r)), "back": v.as_ref().is_some_and(|v| v.can_go_back()),
-            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(), "halted": t.halted.get(), "hushed": t.hushed.get(), "with": t.pair.get().map(|p| p.tabs().iter().map(|t| t.id).collect::<Vec<_>>()),
+            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(), "halted": t.halted.get(), "darkened": t.shade.darkened.get(), "itself": t.shade.itself.get(), "awake": w.keeps_awake(t), "sending": t.going.get().borrow().len(), "hushed": t.hushed.get(), "with": t.pair.get().map(|p| p.tabs().iter().map(|t| t.id).collect::<Vec<_>>()),
             "ratio": t.pair.get().map(|p| p.ratio()), "seen": t.page.is_mapped(), "box": t.page.compute_bounds(&w.card).map(|b| json!([b.x(), b.y(), b.width(), b.height()])),
         })
     };
     let windows: Vec<_> = app.windows.get().iter().map(|w| json!({
-        "tabs": w.tabs.get().iter().map(|t| one(w, t)).collect::<Vec<_>>(), "active": w.active().map(|t| t.id), "folded": w.folded.get(),
+        "tabs": w.tabs.get().iter().map(|t| one(w, t)).collect::<Vec<_>>(), "active": w.active().map(|t| t.id), "folded": w.folded.get(), "out": w.folding.out.get(), "pitch": w.column.pitch(),
         "field": w.field.root.is_visible(), "find": w.find.root.is_visible(), "card": w.site_card.is_open(), "little": w.little,
         "private": w.profile.get().private, "space": w.space.get(), "peek": w.extras.peek.tab().map(|t| one(w, &t)),
         "size": [w.win.width(), w.win.height()], "closed": w.closed.borrow().len(), "dialog": w.win.visible_dialog().is_some(),
-        "on_screen": w.win.is_mapped(), "shift": w.win.surface_transform(), "full": w.win.is_fullscreen(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()), "page_card": id(w.card.upcast_ref()),
+        "on_screen": w.win.is_mapped(), "covered": w.cover.root.is_visible(), "shift": w.win.surface_transform(), "full": w.win.is_fullscreen(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()), "page_card": id(w.card.upcast_ref()),
         "profile": w.profile.get().key.clone(),
         "parked": w.parked.get().iter().map(|(k, (tabs, _))| (k.clone(), json!(tabs.iter().map(|t| one(w, t)).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
     })).collect();
-    json!({"windows": windows, "spaces": app.spaces.borrow().list.iter().map(|s| json!([s.id, s.name])).collect::<Vec<_>>(), "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
+    json!({"windows": windows, "working": app.at_it.get(), "spaces": app.spaces.borrow().list.iter().map(|s| json!([s.id, s.name])).collect::<Vec<_>>(), "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
            "floats": gtk::Window::list_toplevels().len(), "pid": std::process::id()})
 }
 
@@ -353,7 +403,7 @@ fn tell(x: &gtk::Widget, top: &gtk::Widget, up: Option<usize>, all: &mut Vec<Val
     all.push(json!({
         "id": id(x), "type": x.type_().name(), "css": x.css_classes().iter().map(|c| c.to_string()).collect::<Vec<_>>(), "text": words(x),
         "tip": x.tooltip_text().map(String::from), "shown": x.is_mapped(), "live": x.is_sensitive(), "box": place, "on": on, "up": up,
-        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "chosen": x.state_flags().contains(gtk::StateFlags::SELECTED), "down": x.state_flags().contains(gtk::StateFlags::ACTIVE), "hover": x.state_flags().contains(gtk::StateFlags::PRELIGHT), "opacity": x.opacity(), "name": x.widget_name().to_string(),
+        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "chosen": x.state_flags().contains(gtk::StateFlags::SELECTED), "down": x.state_flags().contains(gtk::StateFlags::ACTIVE), "hover": x.state_flags().contains(gtk::StateFlags::PRELIGHT), "painted": x.downcast_ref::<crate::board_looks::Shape>().map(|s| s.paintable().is_some()), "opacity": x.opacity(), "name": x.widget_name().to_string(),
     }));
     let mut next = x.first_child();
     while let Some(c) = next {

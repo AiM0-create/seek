@@ -39,23 +39,30 @@ fn seconds() -> f64 {
 impl App {
     pub fn watch_memory(self: &Rc<Self>) {
         glib::timeout_add_local(CHECK, clone!(#[weak(rename_to = app)] self, #[upgrade_or] glib::ControlFlow::Break, move || {
-            app.put_to_sleep(async move |app: Rc<App>| {
-                let mut some = app.by_clock().await;
-                some |= app.fit_pages().await;
-                some |= app.fit_recent().await;
-                some
-            });
+            app.look_round();
             glib::spawn_future_local(clone!(#[weak] app, async move { app.close_old().await }));
             glib::ControlFlow::Continue
         }));
         let monitor = gio::MemoryMonitor::dup_default();
         monitor.connect_low_memory_warning(clone!(#[weak(rename_to = app)] self, move |_, level| {
-            let critical = level >= gio::MemoryMonitorWarningLevel::Critical;
-            let wait = if critical { 0.0 } else { LOW_MEMORY_WAIT_S.min(app.minutes() * 60.0) };
-            app.put_to_sleep(async move |app: Rc<App>| app.each(app.idle(wait, 0.0)).await);
+            app.short_of_memory(level >= gio::MemoryMonitorWarningLevel::Critical);
         }));
         // It says nothing once let go of.
         std::mem::forget(monitor);
+    }
+
+    pub fn look_round(self: &Rc<Self>) {
+        self.put_to_sleep(async move |app: Rc<App>| {
+            let mut some = app.by_clock().await;
+            some |= app.fit_pages().await;
+            some |= app.fit_recent().await;
+            some
+        });
+    }
+
+    pub fn short_of_memory(self: &Rc<Self>, critical: bool) {
+        let wait = if critical { 0.0 } else { LOW_MEMORY_WAIT_S.min(self.minutes() * 60.0) };
+        self.put_to_sleep(async move |app: Rc<App>| app.each(app.idle(wait, 0.0)).await);
     }
 
     /// Settings' wait; 0 is never, and never means never.

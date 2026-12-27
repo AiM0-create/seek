@@ -34,7 +34,7 @@ pub struct Dusk {
 pub struct Shade {
     pub darkened: Cell<bool>,
     /// What its page measured, None until it has.
-    itself: Cell<Option<bool>>,
+    pub itself: Cell<Option<bool>>,
     /// Switched by hand in a private window: for this page only.
     choice: Cell<Option<bool>>,
 }

@@ -116,7 +116,7 @@ pub fn at_rest(address: &str) -> (String, String, String) {
         host = host.strip_prefix("www.").map(Into::into).unwrap_or(host);
     }
     // The same labels as shown: the name is the last few, in any alphabet.
-    let base = soup::tld_get_base_domain(&host).map(String::from).unwrap_or_else(|_| host.clone());
+    let base = base_domain(&host);
     let shown = names::display(&host);
     let labels: Vec<_> = shown.split('.').collect();
     let (before, name) = labels.split_at(labels.len().saturating_sub(base.matches('.').count() + 1));
@@ -141,5 +141,15 @@ pub fn letter(address: &str, title: &str) -> Option<String> {
 
 /// example.co.uk of www.example.co.uk; the host itself if it has none.
 pub fn base_domain(host: &str) -> String {
-    soup::tld_get_base_domain(host).map(String::from).unwrap_or_else(|_| host.into())
+    // Not soup::tld_get_base_domain: what libsoup says is the end of the name it was
+    // given, which the binding has freed by the time it reads it.
+    let Ok(name) = std::ffi::CString::new(host) else { return host.into() };
+    let mut error = std::ptr::null_mut();
+    unsafe {
+        let base = soup::ffi::soup_tld_get_base_domain(name.as_ptr(), &mut error);
+        if !error.is_null() {
+            glib::ffi::g_error_free(error);
+        }
+        if base.is_null() { host.into() } else { std::ffi::CStr::from_ptr(base).to_string_lossy().into_owned() }
+    }
 }

@@ -106,6 +106,10 @@ class Seek:
                 json.dump(value, f)
         if lists and os.path.isdir(CACHE) and not os.path.isdir(f"{self.data}/adblock"):
             shutil.copytree(CACHE, f"{self.data}/adblock")
+            with open(f"{self.data}/adblock/updated", "r+") as f:  # just fetched: they stay as they are
+                rest = f.read().split()[1:]
+                f.seek(0)
+                f.write(" ".join([str(time.time()), *rest]))
         self.screen, self.env = screen, env or {}
         self.log = open(os.path.join(self.profile, "err.log"), "a+")
         self.display = subprocess.Popen(["gtk4-broadwayd", "--address", "127.0.0.1", f":{screen}"],
@@ -123,6 +127,10 @@ class Seek:
                    XDG_CONFIG_HOME=os.path.join(self.profile, "xdg"))
         env.update(self.env)
         self.app = subprocess.Popen([SEEK, *words], env=env, stdout=self.log, stderr=self.log)
+        self.meet()
+
+    def meet(self):
+        door = os.path.join(self.data, "drive.sock")
         for _ in range(150):
             time.sleep(0.1)
             with contextlib.suppress(OSError):
@@ -278,7 +286,7 @@ class Seek:
         while True:
             try:
                 said = what()
-            except (LookupError, AttributeError, TypeError, IndexError, KeyError):
+            except (LookupError, AttributeError, TypeError, StopIteration):
                 said = None
             if said or time.monotonic() > end:
                 return said

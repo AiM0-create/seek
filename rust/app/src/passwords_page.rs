@@ -14,6 +14,7 @@ use crate::ask::sure;
 use crate::engine::base_domain;
 use crate::pages::{Here, Page};
 use crate::passwords::{Count, Passwords};
+use crate::window::Window;
 use crate::plate::{self, came, grouped, Line, Listed};
 use crate::timer::Timer;
 
@@ -242,22 +243,22 @@ impl List {
                 return page.here.with(|w, _| w.toast("That file is too big to be passwords"));
             }
             if let Ok((data, _)) = file.load_contents(none) {
-                page.bring(&String::from_utf8_lossy(&data));
+                page.here.with(|w, _| bring(w, &String::from_utf8_lossy(&data)));
             }
         })));
     }
+}
 
-    /// The CSV another browser or password manager exports.
-    fn bring(self: &Rc<Self>, text: &str) {
-        let Some((found, _)) = from_csv(text).filter(|f| !f.0.is_empty()) else {
-            return self.here.with(|w, _| w.toast("There are no passwords in that file"));
-        };
-        let page = self.clone();
-        glib::spawn_future_local(async move {
-            let said = told(&page.passwords.store.save_many(found).await, "refused");
-            page.here.with(|w, _| w.toast(&format!("{said}. Delete the file: it isn't protected")));
-        });
-    }
+/// The CSV another browser or password manager exports.
+pub fn bring(w: &Rc<Window>, text: &str) {
+    let Some((found, _)) = from_csv(text).filter(|f| !f.0.is_empty()) else {
+        return w.toast("There are no passwords in that file");
+    };
+    let w = w.clone();
+    glib::spawn_future_local(async move {
+        let said = told(&w.app.passwords().store.save_many(found).await, "refused");
+        w.toast(&format!("{said}. Delete the file: it isn't protected"));
+    });
 }
 
 /// What an import of passwords did, in words.

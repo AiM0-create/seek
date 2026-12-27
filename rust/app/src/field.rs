@@ -235,7 +235,7 @@ impl Field {
         }
     }
 
-    fn key(&self, key: gdk::Key, held: gdk::ModifierType) -> glib::Propagation {
+    pub fn key(&self, key: gdk::Key, held: gdk::ModifierType) -> glib::Propagation {
         use gdk::ModifierType as M;
         self.erasing.set(matches!(key, gdk::Key::BackSpace | gdk::Key::Delete)); // what was just removed isn't completed back
         match key {
