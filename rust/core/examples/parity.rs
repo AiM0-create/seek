@@ -1,6 +1,6 @@
 //! Asked by tests/rust_parity.py: one JSON question a line, one JSON answer.
 
-use seek_core::{address, groups, history, names, session, storage, url};
+use seek_core::{address, groups, history, loadqueue, memory, names, session, storage, url};
 use serde_json::{json, Value};
 use std::io::{stdin, stdout, BufRead, Write};
 use std::path::Path;
@@ -51,6 +51,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "searches" => json!(past.searches(&address::SITES[1], s(1), 5)),
             "entries" => json!(past.entries(s(1), Some(50)).iter().map(|e| (&e.0, &e.1)).collect::<Vec<_>>()),
             "table" => json!(past.table().iter().map(|r| (&r.0, &r.1, r.2)).collect::<Vec<_>>()),
+            "allowed" => json!(memory::allowed_mb(f(1))),
+            "turns" => {
+                // Pages come, go and are looked at; answered with who started, in what order.
+                let mut queue = loadqueue::LoadQueue::new(f(1) as usize);
+                let mut started = vec![];
+                for (when, step) in q[4].as_array().into_iter().flatten().enumerate() {
+                    let key = step[1].as_u64().unwrap_or(0);
+                    match step[0].as_str() {
+                        Some("ask") => queue.ask(key, when as f64),
+                        Some("see") => {
+                            queue.at_once(key);
+                            started.push(key);
+                            continue;
+                        }
+                        Some("shown") if queue.is_waiting(key) => {
+                            queue.at_once(key);
+                            started.push(key);
+                            continue;
+                        }
+                        Some("done") => queue.done(key),
+                        _ => continue,
+                    }
+                    while let Some(asked) = queue.asked() {
+                        if queue.running() as f64 >= f(2) {
+                            break;
+                        }
+                        let Some((key, _)) = queue.give(f(3) as usize % asked.len()) else { break };
+                        started.push(key);
+                    }
+                }
+                json!([started, queue.running()])
+            }
             "display" => json!(names::display(s(1))),
             "shown" => json!(names::address(s(1))),
             "groups" => json!(groups::parse(Some(&q[1]))),

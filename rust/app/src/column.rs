@@ -141,6 +141,7 @@ impl Column {
             self.glide.set_value_from(from);
             self.glide.set_value_to(to.into());
             self.glide.set_clamp(to < 2 * ROW); // a margin can't be less than nothing
+            crate::motion::note(500);
             self.glide.play();
         }
         let at = self.scroller.vadjustment();

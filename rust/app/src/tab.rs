@@ -1,15 +1,30 @@
-//! One tab: its page, and its row in the column.
+//! One tab: what is known of it, and its row in the column. What its page does
+//! is in page.rs.
 
 use adw::prelude::*;
 use gtk::{glib, pango};
 use seek_core::history::bare;
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 use webkit::prelude::*;
 
 use crate::{engine, held::Held};
 
+/// What a page is asking for now, and since when, if it sends something.
+pub type Going = Rc<RefCell<HashMap<u64, Option<Instant>>>>;
+
+pub fn now() -> f64 {
+    glib::real_time() as f64 / 1e6
+}
+
+static MADE: AtomicU64 = AtomicU64::new(0);
+
 pub struct Tab {
+    pub id: u64,
     pub url: Held<String>,
     pub title: Held<String>,
     pub pinned: bool,
@@ -21,6 +36,30 @@ pub struct Tab {
     /// What shows says that the page didn't come; and it is on its way.
     pub failed: Cell<bool>,
     pub failing: Cell<bool>,
+    /// The address of the page that is there; url may be one on its way.
+    pub here: Held<String>,
+    /// The address somebody chose, until its page comes.
+    pub asked: Held<Option<String>>,
+    /// Its view is there, and is to load url.
+    pub wanted: Cell<bool>,
+    pub last_active: Cell<f64>,
+    /// When its page began to load with nobody there yet; None once seen.
+    pub ahead: Cell<Option<Instant>>,
+    /// Since when it has been playing, and when it last stopped.
+    pub began: Cell<Option<f64>>,
+    pub heard: Cell<f64>,
+    /// When its page last changed its title with nobody looking.
+    pub stirred: Cell<f64>,
+    pub going: Held<Going>,
+    pub crashes: Held<Vec<Instant>>,
+    /// The page's sessionStorage and where it was scrolled, while asleep.
+    pub session: Held<Option<String>>,
+    pub scroll: Cell<Option<(i64, i64)>>,
+    pub panels: Held<Option<Value>>,
+    /// The tabs whose pages share this one's process (opener and pop-ups).
+    pub kin: Held<Vec<Weak<Tab>>>,
+    /// The tab that opened this one, while its page can still reach it.
+    pub tied: Held<Option<Weak<Tab>>>,
     pub icon: gtk::Box,
     pub label: gtk::Label,
     pub sound: gtk::Image,
@@ -49,6 +88,7 @@ impl Tab {
             row.upcast()
         };
         let tab = Self {
+            id: MADE.fetch_add(1, Ordering::Relaxed),
             url: Held::new(text("url").unwrap_or_default()),
             title: Held::new(text("title").unwrap_or_default()),
             pinned,
@@ -58,6 +98,21 @@ impl Tab {
             page: gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["page"]).build(),
             failed: Cell::new(false),
             failing: Cell::new(false),
+            here: Held::default(),
+            asked: Held::default(),
+            wanted: Cell::new(false),
+            last_active: Cell::new(record["left"].as_f64().unwrap_or_else(now)),
+            ahead: Cell::new(None),
+            began: Cell::new(None),
+            heard: Cell::new(0.0),
+            stirred: Cell::new(0.0),
+            going: Held::default(),
+            crashes: Held::default(),
+            session: Held::default(),
+            scroll: Cell::new(None),
+            panels: Held::default(),
+            kin: Held::default(),
+            tied: Held::default(),
             icon,
             label,
             sound,
@@ -116,10 +171,16 @@ impl Tab {
         }
     }
 
-    pub fn record(&self) -> Value {
-        let now = self.view().and_then(|v| v.session_state()).and_then(|s| s.serialize());
-        let state = now.map(|b| glib::base64_encode(&b).to_string()).or_else(|| self.state.get());
+    /// Its back/forward history, as it is written down.
+    pub fn state_now(&self) -> Option<String> {
+        let state = self.view().and_then(|v| v.session_state()).and_then(|s| s.serialize());
+        state.map(|b| glib::base64_encode(&b).to_string())
+    }
+
+    pub fn record(&self, on_screen: bool) -> Value {
+        let state = self.state_now().or_else(|| self.state.get());
+        let left = if on_screen { now() } else { self.last_active.get() } as i64;
         json!({"url": self.url.get(), "title": self.title.get(), "pinned": self.pinned, "home": self.home,
-               "state": state, "left": null, "group": null})
+               "state": state, "left": left, "group": null})
     }
 }

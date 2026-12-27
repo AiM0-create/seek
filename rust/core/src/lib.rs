@@ -4,6 +4,8 @@
 pub mod address;
 pub mod groups;
 pub mod history;
+pub mod loadqueue;
+pub mod memory;
 pub mod names;
 pub mod session;
 pub mod storage;

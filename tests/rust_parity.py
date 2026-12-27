@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp())
 os.environ["SEEK_PROFILE"] = str(TMP / "profile")
-from seek import address, groups, history, names, session, storage  # noqa: E402
+from seek import address, groups, history, loadqueue, memory, names, session, storage  # noqa: E402
 
 R = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
 rust = subprocess.Popen([ROOT / "rust/target/release/examples/parity"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -221,6 +221,25 @@ for broken in ("", "{", '{"a":1}x', "[1,"):
     same("read", quietly(storage.read_json, TMP / "p.json", None), str(TMP / "r.json"))
     assert (TMP / "p.json.damaged").read_text() == (TMP / "r.json.damaged").read_text() == broken
 same("read", None, str(TMP / "never.json"))
+
+# -- whose turn it is to load
+for _ in range(2000):
+    at, most, pick = R.randrange(1, 5), R.randrange(1, 8), R.randrange(4)
+    steps = [[R.choice(["ask", "ask", "ask", "see", "shown", "done", "done"]), R.randrange(9)] for _ in range(R.randrange(30))]
+    started = []
+    q = loadqueue.LoadQueue(at, room=lambda asked: pick % len(asked) if len(q.running) < most else None)
+    for what, key in steps:
+        def start(key=key):
+            started.append(key)
+        if what == "done":
+            q.done(key)
+        elif what == "shown":
+            q.shown(key)
+        else:
+            q.ask(key, start, visible=what == "see")
+    same("turns", [started, len(q.running)], at, most, pick, steps)
+for percent in (1, 25, 60):
+    same("allowed", memory.allowed_mb(percent), percent)
 
 # -- how fast
 for i in range(2000):

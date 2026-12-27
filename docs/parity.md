@@ -5,7 +5,7 @@ The Rust Seek is made on the branch `rust`, in `rust/`, and replaces the Python 
 - `[x]` in Rust and checked against the Python one by `tests/rust_parity.py`, which asks both the same questions, ordinary and nonsense.
 - `[ ]` not yet.
 
-What changes on `main` meanwhile comes in by merging it; a change to a ticked part shows as a difference in that test. Last merged: `a8f2508` (27 Dec 2026).
+What changes on `main` meanwhile comes in by merging it; a change to a ticked part shows as a difference in that test. Last merged: `1a321fe` (27 Dec 2026).
 
 To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~/.local/share/seek-rust`) and leaves the Seek in use alone.
 
@@ -17,16 +17,22 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [x] `session` (139 lines): The session file: what each window had open, read back without trusting it. Same answers
 - [x] `storage` (305 lines): Where everything Seek keeps is kept. Same answers; `Settings` is told of changes by the app, still to come
 
+- [x] `loadqueue` (70 lines): Whose turn it is to load. Same answers; who starts the page and keeps the time is `sleeper.rs`
+- [x] `memory` (91 lines): What Seek and its pages hold, and giving memory back
+
 ## Begun
 
+- [ ] `shield` (359 lines) and `compile` (48): The ad blocker. The same lists give the same rules, in the same folders; the second Seek that compiles them is `seek --compile-rules`. To come: turning it off for a site, or altogether, while Seek runs (the site's card, Settings)
+- [ ] `sleeper` (192 lines): By the clock, by the pages' share of memory, by the pages used lately, when memory runs short; in turn. To come: closing tabs left alone for hours, "putting tabs to sleep" said in Settings
+- [ ] `motion` (115 lines): Knowing whether something moves; the springs still to come
 - [ ] `groups` (164 lines): Groups: named runs of tabs in the column, under a heading that folds. Reading a stored row; moving tabs still to come
 - [ ] `app` (711 lines): Windows, the session kept and restored, theme, files and addresses opened. To come: private windows, first run, everything Seek's own pages need
 - [ ] `bar` (138 lines): Everything but the page's menu, the floating video and the site's card behind the lock
 - [ ] `column` (1296 lines): On the left only: rows, pins, highlight, the site at the foot. To come: the other sides, dragging, groups, spaces, players, width, a menu on a tab, the column over the page when folded
 - [ ] `field` (432 lines): Addresses, searches, sites by keyword, open tabs, history, the ending filled in. To come: bookmarks, Seek's own commands, the Home tiles, opening beside
 - [ ] `keys` (172 lines): Those of what is there so far
-- [ ] `tab` (1148 lines): A page, its row, its back/forward history kept, a page that failed. To come: https first, other apps' links, waiting its turn, sleeping, permissions, the page's menu
-- [ ] `web` (400 lines): Session, scripts, settings, addresses at rest. To come: private sessions, profiles, the ad lists, hidden parts. Its answers aren't in `tests/rust_parity.py` yet
+- [ ] `tab` (1148 lines): A page, its row, its back/forward history kept, a page that failed. To come: https first, other apps' links, a picture over a waking page, a page that hangs, floating video, permissions, the page's menu
+- [ ] `web` (400 lines): Session, scripts, settings, addresses at rest. To come: private sessions, profiles, hidden parts. Its answers aren't in `tests/rust_parity.py` yet
 - [ ] `window` (1214 lines): Tabs opened, closed, reopened and switched, links in new tabs, downloads to the Downloads folder, folding the tabs, zoom
 
 ## Still to come, no window needed
@@ -35,8 +41,6 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [ ] `archive` (41 lines): The tabs Seek closed by itself, kept for a while (archive.json), and their page, seek://closed
 - [ ] `boards` (174 lines): Boards: links, videos, pictures and notes kept for a project
 - [ ] `bookmarks` (286 lines): Bookmarks: a tree of folders in bookmarks.json, and the HTML file every browser reads and writes
-- [ ] `loadqueue` (70 lines): Keeps a restored window of tabs from loading all at once: the one you are looking at always loads now, the rest take turns
-- [ ] `memory` (91 lines): Giving memory back: glibc keeps what a big job freed until it's asked
 - [ ] `settings_index` (58 lines): Finding a setting by a word: its text and synonyms, no GTK
 - [ ] `spaces` (118 lines): Spaces: rows of tabs that take turns in a window (spaces.json), and which profile each uses
 - [ ] `syncing` (194 lines): What two computers agree on: bookmarks, passwords and settings as a flat map of items, history beside it
@@ -49,7 +53,6 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [ ] `boards_page` (522 lines): seek://boards: every board, and seek://boards/ID: one of them, its links, videos, pictures and notes in columns
 - [ ] `bookmarks_page` (170 lines): seek://bookmarks: every folder and what is in it, found by a word, and changed in place
 - [ ] `calls` (94 lines): Video calls: WebKitGTK as distributions build it can't make them (it has no WebRTC), so a call's link is offered to another browser on the computer
-- [ ] `compile` (48 lines): Compiles WebKit content rules in a process of its own
 - [ ] `covers` (94 lines): The picture over a tab that is waking, so its page doesn't come back as a blank
 - [ ] `dock` (59 lines): Ubuntu's dock, and Dash to Dock: where it is and how high, when it hides and comes out over the windows
 - [ ] `dots` (51 lines): The window's buttons grow as the pointer comes near, the nearest one most, like the icons in a Mac's dock
@@ -74,7 +77,6 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [ ] `memory_page` (146 lines): seek://memory: what each tab holds, the heaviest first
 - [ ] `menu` (36 lines): A menu whose items are functions: the main one, a space's, a page's Clear
 - [ ] `models_page` (162 lines): seek://models: which language models are connected, and which one answers
-- [ ] `motion` (115 lines): Springs and timed animations that move like the macOS browser Search
 - [ ] `news` (56 lines): What's new, shown once after an update
 - [ ] `pages` (85 lines): Seek's own pages, at seek:// addresses, each in a file of its own
 - [ ] `passwords` (490 lines): Passwords: kept in the desktop's keyring (libsecret), offered under a sign-in's boxes, and saved when a sign-in took (forms.js, from Search)
@@ -88,12 +90,10 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [ ] `scalebin` (123 lines): A one-child container that draws its child scaled about its centre
 - [ ] `screen` (54 lines): Keeps the screen from dimming while a video plays with sound
 - [ ] `settings_page` (552 lines): seek://settings: a rail of sections with one pill that glides between them, a field that finds a setting by any word, and rows made from SECTIONS
-- [ ] `shield` (359 lines): The ad blocker: Brave's filter engine, enforced inside WebKit
 - [ ] `shortcuts` (81 lines): The list of keyboard shortcuts (Ctrl+?)
 - [ ] `signin` (209 lines): What a sign-in shows in the window: the accounts under its box, and the offer to keep a password
 - [ ] `sitecard` (651 lines): The site card: what belongs to the page you are on, in one place
 - [ ] `skins` (131 lines): What a board's folder wears: a colour and a pattern, chosen for each
-- [ ] `sleeper` (192 lines): What becomes of tabs left alone
 - [ ] `spaces_page` (148 lines): seek://spaces: every space, in order, and the dialog that makes or changes one
 - [ ] `split` (142 lines): Two tabs side by side in the card, with a divider between them
 - [ ] `switcher` (162 lines): Ctrl+Tab: the tabs as cards, the last used first, for as long as Ctrl is held
@@ -108,8 +108,8 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 ## Beside the modules
 
 - [ ] The page scripts and style sheets in `seek/`, to be used as they are
-- [ ] `adblock-compiler` and `page-helper`: Rust already, to join the workspace
+- [ ] `adblock-compiler` and `page-helper`: Rust already, used by both; to join the workspace
 - [ ] `install.sh`, the launcher and updates
 - [ ] Every check of `tests/drive.py`, run on the Rust Seek
-- [ ] Memory and speed, measured against the Python one. So far, 27 Dec, the same one page in each: Seek itself 71 MB, against 109 in Python; the pages' own processes are WebKit's in both. Fair only when the rest is in
+- [ ] Memory and speed, measured against the Python one. So far, 27 Dec, the same one page in each: Seek itself 71 MB, against 109 in Python; with the ad blocker and two sites full of ads, 66; the pages' own processes are WebKit's in both. Fair only when the rest is in
 - [ ] A person's test of every feature

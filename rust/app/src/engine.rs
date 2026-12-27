@@ -1,14 +1,16 @@
-//! Everything between Seek and WebKit: the network session, the scripts every
-//! page gets, and the settings every view shares.
+//! Everything between Seek and WebKit: the network session, the helper in each
+//! page's process, and the settings every view shares.
 
-use gtk::glib;
+use gtk::{glib, glib::prelude::*};
 use seek_core::storage::{self, Folders};
 use seek_core::{address, names, url};
 use std::path::Path;
-use webkit::{UserContentInjectedFrames as Frames, UserScript, UserScriptInjectionTime as Time};
+use std::rc::Rc;
+
+use crate::content::Content;
+use crate::shield::{beside, Shield};
 
 pub const WORLD: &str = "seek"; // Seek's own scripts run apart from the page's
-const YOUTUBE: [&str; 2] = ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"];
 /// A page process starts giving memory back past a third of this, and gives all
 /// it can past half.
 const PAGE_MEMORY_MB: u32 = 512;
@@ -16,17 +18,18 @@ const PAGE_MEMORY_MB: u32 = 512;
 pub struct Engine {
     context: webkit::WebContext,
     session: webkit::NetworkSession,
-    content: webkit::UserContentManager,
+    pub content: Content,
     settings: webkit::Settings,
 }
 
 impl Engine {
-    pub fn new(folders: &Folders, settings: &storage::Settings) -> Self {
+    pub fn new(folders: &Folders, settings: &storage::Settings, shield: Rc<Shield>) -> Self {
         let on = |key: &str| settings.values.get(key) == Some(&true.into());
 
         let mut limits = webkit::MemoryPressureSettings::new();
         limits.set_memory_limit(PAGE_MEMORY_MB);
         let context = webkit::WebContext::builder().memory_pressure_settings(&limits).build();
+        help_pages(&context, &shield.pages());
         context.set_cache_model(webkit::CacheModel::WebBrowser);
         context.set_spell_checking_enabled(true);
         let languages = glib::language_names();
@@ -56,20 +59,6 @@ impl Engine {
             });
         });
 
-        let content = webkit::UserContentManager::new();
-        let page = |source, frames, allow: &[&str]| UserScript::new(source, frames, Time::Start, allow, &[]);
-        content.add_script(&UserScript::for_world(include_str!("../../../seek/page.js"), Frames::TopFrame, Time::Start, WORLD, &[], &[]));
-        if !on("camera") {
-            content.add_script(&page(include_str!("../../../seek/camera-off.js"), Frames::TopFrame, &[]));
-        }
-        if on("block_ads") {
-            // YouTube serves its ads itself, so no rule can stop them.
-            content.add_script(&page(include_str!("../../../seek/youtube.js"), Frames::AllFrames, &YOUTUBE));
-            let mute = include_str!("../../../seek/youtube-mute.js");
-            content.add_script(&UserScript::for_world(mute, Frames::AllFrames, Time::Start, WORLD, &YOUTUBE, &[]));
-        }
-        content.register_script_message_handler("seek", Some(WORLD));
-
         let shared = webkit::Settings::new();
         shared.set_enable_developer_extras(true);
         shared.set_enable_smooth_scrolling(on("smooth_scrolling"));
@@ -80,18 +69,33 @@ impl Engine {
         shared.set_enable_encrypted_media(true);
         shared.set_media_playback_requires_user_gesture(false);
         shared.set_minimum_font_size(settings.values.get("smallest_text").and_then(|n| n.as_u64()).unwrap_or(0) as u32);
+        let content = Content::new(shield, on("block_ads"), on("camera"));
         Self { context, session, content, settings: shared }
     }
 
     /// `related`: the page that opens this one, whose session and process it shares.
-    pub fn view(&self, related: Option<&webkit::WebView>) -> webkit::WebView {
-        let view = webkit::WebView::builder().settings(&self.settings).user_content_manager(&self.content).vexpand(true);
+    pub fn view(&self, related: Option<&webkit::WebView>, content: &webkit::UserContentManager) -> webkit::WebView {
+        let view = webkit::WebView::builder().settings(&self.settings).user_content_manager(content).vexpand(true);
         match related {
             Some(related) => view.related_view(related),
             None => view.network_session(&self.session).web_context(&self.context),
         }
         .build()
     }
+}
+
+/// Every page's process gets the helper that runs the filter lists' scripts
+/// (page-helper), and may read `scripts`, where they are.
+fn help_pages(context: &webkit::WebContext, scripts: &Path) {
+    let Some(helper) = beside("page-helper/target/release/libseek_page.so") else { return };
+    let Some(folder) = helper.parent().map(Path::to_path_buf) else { return };
+    context.add_path_to_sandbox(&folder, true);
+    context.add_path_to_sandbox(scripts, true);
+    let scripts = scripts.to_string_lossy().to_variant();
+    context.connect_initialize_web_process_extensions(move |context| {
+        context.set_web_process_extensions_directory(&folder.to_string_lossy());
+        context.set_web_process_extensions_initialization_user_data(&scripts);
+    });
 }
 
 /// An address if what was typed is one, else a search for it, on a site when it
@@ -119,6 +123,11 @@ pub fn address_for(text: &str, settings: &storage::Settings) -> (String, bool) {
 pub fn host_of(address: &str) -> String {
     let host = url::split(address).and_then(|s| s.host()).unwrap_or_default();
     host.strip_prefix("www.").map(Into::into).unwrap_or(host)
+}
+
+/// The part of an address a page can't change without another page coming.
+pub fn origin(address: &str) -> Option<(String, String)> {
+    url::split(address).map(|p| (p.scheme.clone(), p.netloc.to_string()))
 }
 
 /// (before, name, after) of an address when nobody is editing it: the name is

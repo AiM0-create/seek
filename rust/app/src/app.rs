@@ -4,7 +4,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib, glib::clone};
 use seek_core::history::History;
 use seek_core::storage::{Folders, Settings, Store};
-use seek_core::{address, session};
+use seek_core::{address, loadqueue, memory, session};
 use serde_json::Value;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -13,6 +13,8 @@ use std::time::Duration;
 use crate::engine::{host_of, Engine};
 use crate::field::Mode;
 use crate::held::Held;
+use crate::shield::Shield;
+use crate::tab::Tab;
 use crate::window::Window;
 
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
@@ -22,6 +24,12 @@ pub struct App {
     pub settings: RefCell<Settings>,
     pub history: RefCell<History>,
     pub engine: Engine,
+    pub shield: Rc<Shield>,
+    /// Whose turn it is to load (sleeper.rs).
+    pub queue: RefCell<loadqueue::LoadQueue>,
+    pub looking: Cell<bool>,
+    /// Tabs are being put to sleep.
+    pub at_it: Cell<bool>,
     store: RefCell<Store>,
     folders: Folders,
     windows: Held<Vec<Rc<Window>>>,
@@ -33,7 +41,12 @@ pub fn run() -> glib::ExitCode {
     let gtk = adw::Application::builder().application_id("io.github.seek.Rust").flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     let app = Rc::new(OnceCell::<Rc<App>>::new());
     gtk.connect_startup(clone!(#[strong] app, move |gtk| match App::new(gtk) {
-        Ok(new) => drop(app.set(Rc::new(new))),
+        Ok(new) => {
+            let new = Rc::new(new);
+            new.shield.start(new.number("adblock_refresh_days"));
+            new.watch_memory();
+            let _ = app.set(new);
+        }
         Err(e) => {
             eprintln!("seek: can't start: {e}");
             gtk.quit();
@@ -61,10 +74,15 @@ impl App {
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
+        let shield = Shield::new(&folders.data, &store, settings.values["block_ads"] == Value::Bool(true))?;
         Ok(Self {
             gtk: gtk.clone(),
             history: RefCell::new(History::open(&folders.data.join("history.sqlite"))?),
-            engine: Engine::new(&folders, &settings),
+            engine: Engine::new(&folders, &settings, shield.clone()),
+            shield,
+            queue: RefCell::new(loadqueue::LoadQueue::new(loadqueue::turns())),
+            looking: Cell::new(false),
+            at_it: Cell::new(false),
             settings: RefCell::new(settings),
             store: RefCell::new(store),
             folders,
@@ -99,6 +117,7 @@ impl App {
     pub fn new_window(self: &Rc<Self>) -> Rc<Window> {
         let w = Window::new(self);
         self.quitting.set(false);
+        w.win.connect_is_active_notify(|win| if !win.is_active() { memory::trim_if_grown() });
         self.windows.update(|all| all.push(w.clone()));
         w
     }
@@ -117,6 +136,9 @@ impl App {
             self.quitting.set(true);
         }
         self.windows.update(|all| all.retain(|x| !Rc::ptr_eq(x, w)));
+        for tab in w.tabs.take() {
+            w.drop_view(&tab);
+        }
         self.save_soon();
     }
 
@@ -159,6 +181,19 @@ impl App {
         }
         let windows: Vec<_> = self.windows.get().iter().map(|w| w.record()).collect();
         self.store.borrow_mut().write(&self.folders.data.join("session.json"), session::session_record(windows), true);
+    }
+
+    pub fn number(&self, key: &str) -> f64 {
+        self.settings.borrow().values.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    }
+
+    pub fn all_tabs(&self) -> Vec<(Rc<Window>, Rc<Tab>)> {
+        self.windows.get().iter().flat_map(|w| w.tabs.get().into_iter().map(|t| (w.clone(), t))).collect()
+    }
+
+    /// The tab with this id and its window, unless it was closed.
+    pub fn find(&self, id: u64) -> Option<(Rc<Window>, Rc<Tab>)> {
+        self.all_tabs().into_iter().find(|(_, t)| t.id == id)
     }
 
     pub fn search_name(&self) -> String {

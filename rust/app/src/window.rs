@@ -13,7 +13,7 @@ use crate::bar::Bar;
 use crate::column::Column;
 use crate::field::{Field, Mode};
 use crate::held::Held;
-use crate::tab::Tab;
+use crate::tab::{now, Tab};
 
 const GAP: i32 = 8; // around the card
 
@@ -29,7 +29,7 @@ pub struct Window {
     pub card: gtk::Overlay,
     stack: gtk::Stack,
     progress: gtk::ProgressBar,
-    link: gtk::Label,
+    pub link: gtk::Label,
     pub field: Rc<Field>,
 }
 
@@ -140,6 +140,10 @@ impl Window {
         self.active.get()
     }
 
+    pub fn on_screen(&self, tab: &Rc<Tab>) -> bool {
+        self.active().is_some_and(|a| Rc::ptr_eq(&a, tab))
+    }
+
     fn with_view(&self, act: impl Fn(&webkit::WebView)) {
         if let Some(view) = self.active().and_then(|t| t.view()) {
             act(&view);
@@ -185,7 +189,12 @@ impl Window {
     }
 
     pub fn select(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if let Some(left) = self.active.get().filter(|a| !Rc::ptr_eq(a, tab)) {
+            left.last_active.set(now()); // from here on it's idle
+        }
         self.active.set(Some(tab.clone()));
+        tab.last_active.set(now());
+        tab.ahead.set(None);
         self.wake(tab);
         self.stack.set_visible_child(&tab.page);
         self.column.select(Some(tab));
@@ -199,142 +208,15 @@ impl Window {
         self.app.save_soon();
     }
 
-    /// Its page, if it has none yet: as it was left, or its address.
-    fn wake(self: &Rc<Self>, tab: &Rc<Tab>) {
-        if tab.view.get().is_some() {
-            return;
-        }
-        let view = self.app.engine.view(None);
-        self.adopt(tab, &view);
-        let state = tab.state.take().map(|s| glib::Bytes::from_owned(glib::base64_decode(&s)));
-        if let Some(state) = state {
-            view.restore_session_state(&webkit::WebViewSessionState::new(&state));
-            if let Some(item) = view.back_forward_list().and_then(|l| l.current_item()) {
-                return view.go_to_back_forward_list_item(&item);
-            }
-        }
-        view.load_uri(&tab.url.get());
-    }
-
-    pub fn load(self: &Rc<Self>, tab: &Rc<Tab>, url: &str) {
-        tab.url.set(url.into());
-        match tab.view() {
-            Some(view) => view.load_uri(url),
-            None => self.wake(tab),
-        }
-        self.show();
-    }
-
-    fn adopt(self: &Rc<Self>, tab: &Rc<Tab>, view: &webkit::WebView) {
-        let w = self;
-        tab.page.append(view);
-        tab.view.set(Some(view.clone()));
-        view.connect_uri_notify(clone!(#[weak] w, #[weak] tab, move |v| {
-            if let Some(uri) = v.uri().filter(|u| !u.is_empty() && !tab.failed.get()) {
-                tab.url.set(uri.into());
-                w.changed(&tab);
-            }
-        }));
-        view.connect_title_notify(clone!(#[weak] w, #[weak] tab, move |v| {
-            let title = v.title().unwrap_or_default();
-            w.app.history.borrow_mut().set_title(&tab.url.get(), &title);
-            tab.title.set(title.into());
-            w.changed(&tab);
-        }));
-        view.connect_favicon_notify(clone!(#[weak] tab, move |_| tab.show()));
-        view.connect_is_playing_audio_notify(clone!(#[weak] tab, move |v| tab.sound.set_visible(v.is_playing_audio())));
-        view.connect_is_loading_notify(clone!(#[weak] w, #[weak] tab, move |_| w.changed(&tab)));
-        view.connect_estimated_load_progress_notify(clone!(#[weak] w, move |_| w.show_progress()));
-        view.connect_load_changed(clone!(#[weak] w, #[weak] tab, move |v, event| match event {
-            webkit::LoadEvent::Started => tab.failed.set(tab.failing.take()),
-            webkit::LoadEvent::Committed => {
-                if let Some(uri) = v.uri().filter(|_| !tab.failed.get()) {
-                    tab.url.set(uri.to_string());
-                    w.app.history.borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
-                }
-                w.changed(&tab);
-                w.app.save_soon();
-            }
-            _ => w.changed(&tab),
-        }));
-        view.connect_load_failed(clone!(#[weak] tab, #[upgrade_or] false, move |v, _, uri, error| {
-            if error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) {
-                return false;
-            }
-            tab.failed.set(true);
-            tab.failing.set(true); // the page that says so is a load of its own
-            tab.url.set(uri.into());
-            v.load_alternate_html(&crate::app::failed(uri, error.message()), uri, None);
-            true
-        }));
-        view.connect_web_process_terminated(clone!(#[weak] w, #[weak] tab, move |_, _| {
-            // Loaded again when somebody looks at it.
-            glib::idle_add_local_once(move || {
-                tab.drop_view();
-                w.changed(&tab);
-                if w.active().is_some_and(|a| Rc::ptr_eq(&a, &tab)) {
-                    w.select(&tab);
-                }
-            });
-        }));
-        view.connect_mouse_target_changed(clone!(#[weak] w, move |_, hit, _| {
-            let uri = hit.link_uri().filter(|_| hit.context_is_link());
-            if let Some(uri) = &uri {
-                w.link.set_label(seek_core::history::bare(&seek_core::names::address(uri)));
-            }
-            w.link.set_visible(uri.is_some());
-        }));
-        view.connect_create(clone!(#[weak] w, #[weak] tab, #[upgrade_or] None, move |v, _| {
-            let view = w.app.engine.view(Some(v));
-            let at = w.tabs.get().iter().position(|t| Rc::ptr_eq(t, &tab)).map(|i| i + 1);
-            let new = w.add(&json!({"url": "about:blank", "title": "", "pinned": false}), at);
-            w.adopt(&new, &view);
-            view.connect_ready_to_show(clone!(#[weak] w, #[weak] new, move |_| w.select(&new)));
-            Some(view.upcast())
-        }));
-        view.connect_close(clone!(#[weak] w, #[weak] tab, move |_| {
-            glib::idle_add_local_once(move || w.close_tab(&tab));
-        }));
-        view.connect_decide_policy(clone!(#[weak] w, #[upgrade_or] false, move |_, decision, kind| w.decide(decision, kind)));
-        tab.show();
-    }
-
-    fn decide(self: &Rc<Self>, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
-        match kind {
-            webkit::PolicyDecisionType::Response => {
-                let response = decision.downcast_ref::<webkit::ResponsePolicyDecision>();
-                if response.is_some_and(|r| !r.is_mime_type_supported() && r.is_main_frame_main_resource()) {
-                    decision.download();
-                    return true;
-                }
-            }
-            webkit::PolicyDecisionType::NavigationAction => {
-                let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|d| d.navigation_action());
-                let Some(action) = action.filter(|a| a.is_user_gesture()) else { return false };
-                // The middle button, or Ctrl: in a tab behind this one.
-                let behind = action.mouse_button() == 2 || action.modifiers() & gdk::ModifierType::CONTROL_MASK.bits() != 0;
-                if behind && action.navigation_type() == webkit::NavigationType::LinkClicked {
-                    if let Some(uri) = action.request().and_then(|r| r.uri()) {
-                        decision.ignore();
-                        self.open_tab(&uri, false);
-                        return true;
-                    }
-                }
-            }
-            _ => {}
-        }
-        false
-    }
-
     pub fn close_tab(self: &Rc<Self>, tab: &Rc<Tab>) {
         let Some(at) = self.tabs.get().iter().position(|t| Rc::ptr_eq(t, tab)) else { return };
         if tab.pinned {
             // A pin isn't closed: it's put down, and goes home next time.
-            tab.drop_view();
+            self.drop_view(tab);
             tab.url.set(tab.home.clone().unwrap_or_else(|| tab.url.get()));
             tab.show();
         } else {
-            let record = tab.record();
+            let record = tab.record(self.on_screen(tab));
             self.closed.update(|closed| {
                 closed.push((record, at));
                 if closed.len() > 30 {
@@ -342,10 +224,10 @@ impl Window {
                 }
             });
             self.tabs.update(|tabs| tabs.remove(at));
-            tab.drop_view();
+            self.drop_view(tab);
             self.stack.remove(&tab.page);
         }
-        if self.active().is_some_and(|a| Rc::ptr_eq(&a, tab)) {
+        if self.on_screen(tab) {
             self.active.take();
             let next = {
                 let tabs = self.tabs.get();
@@ -384,20 +266,20 @@ impl Window {
         self.show();
     }
 
-    fn changed(&self, tab: &Rc<Tab>) {
+    pub fn changed(&self, tab: &Rc<Tab>) {
         tab.show();
-        if self.active().is_some_and(|a| Rc::ptr_eq(&a, tab)) {
+        if self.on_screen(tab) {
             self.show();
         }
     }
 
-    fn show_progress(&self) {
+    pub fn show_progress(&self) {
         let view = self.active().and_then(|t| t.view());
         self.progress.set_visible(view.as_ref().is_some_and(|v| v.is_loading()));
         self.progress.set_fraction(view.map_or(0.0, |v| v.estimated_load_progress()));
     }
 
-    fn show(&self) {
+    pub fn show(&self) {
         let tab = self.active();
         self.bar.show(tab.as_ref());
         self.show_progress();
@@ -468,7 +350,7 @@ impl Window {
         let tabs = self.tabs.get();
         let active = tabs.iter().position(|t| self.active().is_some_and(|a| Rc::ptr_eq(&a, t))).unwrap_or(0);
         let (width, height) = self.win.default_size();
-        json!({"tabs": tabs.iter().map(|t| t.record()).collect::<Vec<_>>(), "active": active, "sidebar": !self.folded.get(),
+        json!({"tabs": tabs.iter().map(|t| t.record(self.on_screen(t))).collect::<Vec<_>>(), "active": active, "sidebar": !self.folded.get(),
                "size": [width, height], "folded": self.folded.get(), "splits": [], "space": "home", "parked": [], "groups": []})
     }
 
@@ -481,15 +363,5 @@ impl Window {
             self.select(tab);
         }
         self.fold(record["folded"] == json!(true));
-    }
-}
-
-impl Tab {
-    /// Its page goes, with its process.
-    pub fn drop_view(&self) {
-        if let Some(view) = self.view.take() {
-            self.page.remove(&view);
-            view.try_close();
-        }
     }
 }
