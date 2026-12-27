@@ -1,0 +1,18 @@
+[package]
+name = "seek-calls"
+version = "0.3.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The network side of a video call, for Seek"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

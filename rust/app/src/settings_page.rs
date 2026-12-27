@@ -44,6 +44,7 @@ enum Control {
     Button(&'static str, fn(&Rc<Settings>, &Rc<Window>)),
     /// To one of Seek's other pages.
     Open(&'static str),
+    Calls,
     Nothing,
 }
 
@@ -91,6 +92,8 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
         ("Starting", &[
             row("Open the tabs from last time", "And stay signed in to their sites. Off, Seek starts with an empty window",
                 Control::Switch("restore_session"), "restore session startup start reopen windows homepage home page"),
+            row("Open video calls in your other browser", "Seek's own calls are new, so a Meet, Zoom or Teams link goes there. It asks the first time",
+                Control::Calls, "google meet zoom teams webex jitsi camera microphone webrtc"),
             now("Default browser", default_detail, Control::Button("Make Default", make_default), "links other apps open system"),
         ]),
         ("Coming from another browser", &[
@@ -578,6 +581,8 @@ impl Settings {
                 let here = self.here.clone();
                 plate::pill("Open", move || here.soon(move |w, _| w.open_page(name))).upcast()
             }
+            // "away" once the first was agreed to (calls.rs).
+            Control::Calls => plate::switch(kept("calls") != json!("here"), clone!(#[weak] page, move |on| page.set("calls", if on { "ask" } else { "here" }.into()))).upcast(),
             Control::Nothing => return None,
         })
     }

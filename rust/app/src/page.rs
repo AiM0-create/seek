@@ -390,6 +390,9 @@ impl Window {
                 self.app.dusk.page_came(&self.app, tab);
                 self.app.passwords().page_came(tab);
                 self.page_came(tab, covers::AFTER_COMMIT_MS);
+                later(clone!(#[weak] tab, #[weak] v, move || if tab.view().as_ref() == Some(&v) {
+                    crate::calls::came(&tab);
+                }));
             }
             webkit::LoadEvent::Finished => {
                 self.app.engine.content.given(v);
@@ -748,6 +751,7 @@ impl Window {
         } else {
             view.terminate_web_process();
         }
+        self.app.engine.content.calling.tab_went();
     }
 }
 

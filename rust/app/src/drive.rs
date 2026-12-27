@@ -261,6 +261,10 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             });
             return;
         }
+        ("mock", _, Some((_, t)), _) => if let Some(set) = t.view().and_then(|v| WebViewExt::settings(&v)) {
+            set.set_enable_mock_capture_devices(true); // a made-up camera and microphone, never the real ones
+        },
+        ("helper", ..) => out = json!(app.engine.content.calling.helper_pid()),
         ("present", Some(w), ..) => w.win.present(),
         ("csv", Some(w), ..) => crate::passwords_page::bring(&w, &text("value")),
         ("grab", _, Some((_, t)), _) => if let Some(v) = t.view() { out = json!(v.grab_focus()) },

@@ -3424,3 +3424,60 @@ def passwords(s):
     check("Brave's is there too", ["brave.example", "b", "from Brave"] in kept(), [r[:2] for r in kept()])
     loose = [str(f) for f in Path(s.profile).rglob("*") if f.is_file() and f.name != "test.keyring" and any(w in f.read_bytes() for w in (b"s3cret", b"from Brave", b" as typed "))]
     check("none of it in Seek's own files", not loose, loose)
+
+
+# -- video calls, with a made-up camera and microphone ----------------------------------------------------------------------------------------
+
+@phase(files={"config/settings.json": {"camera": True, "seen_version": "9"}})
+def calls(s):
+    s.key("Escape")
+    t = s.open(f"{BASE}/call.html")
+    s.ask("mock", tab=t)
+    check("a page finds what a call needs", s.js(t, "typeof RTCPeerConnection") == "function")
+    check("nothing runs before a call", s.ask("helper") is None)
+
+    # With no camera asked for, this computer's address stays here.
+    s.js(t, "call(false).then(() => 1)")
+    s.until(lambda: s.js(t, "a.iceGatheringState") == "complete", 5)
+    first = s.ask("helper")
+    check("the helper starts with it", first is not None)
+    check("a page without the camera isn't told the address", s.js(t, "got.candidates") == 0 and "a=candidate" not in s.js(t, "a.localDescription.sdp"))
+    s.js(t, "(a.close(), b.close(), 1)")
+    check("and stops with the last", s.until(lambda: s.ask("helper") is None and not Path(f"/proc/{first}").exists(), 4))
+
+    # A call: asked for the camera first.
+    s.js(t, "got.said = [], got.states = [], go.click(), 1")
+    check("the site asks", s.until(lambda: s._button("Allow", 0), 5), s.texts())
+    s.press("Allow")
+    ok = s.until(lambda: "connected" in s.js(t, "got.states"), 10)
+    check("connected", ok, s.js(t, "got"))
+    check("the one who answers begins", s.js(t, "got.setup") == "active", s.js(t, "got.setup"))
+    check("text both ways", s.until(lambda: s.js(t, "got.said") == ["back: नमस्ते"], 5), s.js(t, "got.said"))
+    decoded = lambda kind: next((x.get("framesDecoded", 0) for x in s.js(t, "return await seen()", body=True)["stats"] if x.get("kind") == kind), 0)  # noqa: E731
+    s.until(lambda: decoded("video") > 5, 8)
+    v, a, at = decoded("video"), decoded("audio"), time.monotonic()
+    time.sleep(3)
+    took = time.monotonic() - at
+    fps, sounds = (decoded("video") - v) / took, (decoded("audio") - a) / took
+    check("pictures come", fps > 12, f"{fps:.1f} a second")
+    check("sound comes", sounds > 30, f"{sounds:.1f} a second")
+    check("and show", s.js(t, "far.videoWidth") > 0)
+    s.snap("44-call")
+
+    # Its end: the helper killed, then the tab closed on a new one.
+    pid = s.ask("helper")
+    os.kill(int(pid), 9)
+    check("a helper that dies ends the call, not Seek", s.until(lambda: s.js(t, "a.connectionState") == "failed", 5), s.js(t, "a.connectionState"))
+    s.js(t, "(a.close(), b.close(), got.states = [], go.click(), 1)")
+    if s.until(lambda: s._button("Allow", 0), 1.5):
+        s.press("Allow")
+    check("another can start", s.until(lambda: "connected" in s.js(t, "got.states"), 10), s.js(t, "got"))
+    pid = s.ask("helper")
+    s.open(f"{BASE}/article.html")
+    s.ask("close", tab=t)
+    check("closing the tab hangs up", s.until(lambda: s.ask("helper") is None and not Path(f"/proc/{pid}").exists(), 6))
+
+    # The setting.
+    s.page("settings")
+    s.text(s.one(type="GtkSearchEntry", of=s.one(css="plate")), "video call")
+    check("calls elsewhere is a setting", s.until(lambda: s.says("Open video calls in your other browser"), 5))

@@ -1,5 +1,6 @@
 [workspace]
 members = ["core", "app"]
+exclude = ["calls"]  # built small, on its own
 resolver = "2"
 
 [profile.release]

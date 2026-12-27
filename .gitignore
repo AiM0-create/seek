@@ -1,5 +1,6 @@
 adblock-compiler/target/
 page-helper/target/
+rust/calls/target/
 __pycache__/
 tests/shots/
 .dev-typelibs/

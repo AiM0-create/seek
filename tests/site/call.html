@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Call</title><button id="go">Call</button><video id="far" autoplay playsinline muted></video>
+<script>
+const got = { said: [], states: [], candidates: 0 };
+let a, b, line;
+async function call(withCamera) {
+  const mine = withCamera ? await navigator.mediaDevices.getUserMedia({ audio: true, video: true }) : new MediaStream();
+  a = new RTCPeerConnection(); b = new RTCPeerConnection();
+  a.onconnectionstatechange = () => got.states.push(a.connectionState);
+  a.onicecandidate = (e) => { if (e.candidate) { got.candidates++; b.addIceCandidate(e.candidate); } };
+  b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
+  b.ontrack = (e) => { if (e.track.kind === "video") far.srcObject = e.streams[0]; got[e.track.kind] = true; };
+  b.ondatachannel = (e) => { e.channel.onmessage = (m) => e.channel.send("back: " + m.data); };
+  mine.getTracks().forEach((t) => a.addTrack(t, mine));
+  line = a.createDataChannel("chat");
+  line.onmessage = (m) => got.said.push(m.data);
+  line.onopen = () => line.send("नमस्ते");
+  await a.setLocalDescription(await a.createOffer());
+  await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(await b.createAnswer());
+  got.setup = b.localDescription.sdp.match(/a=setup:(\S+)/)[1];
+  await a.setRemoteDescription(b.localDescription);
+}
+go.onclick = () => call(true).catch((e) => { got.fault = String(e); });
+const seen = async () => ({ ...got, wide: far.videoWidth, stats: [...(await b.getStats()).values()] });
+</script>

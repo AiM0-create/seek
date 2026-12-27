@@ -8,6 +8,7 @@ use std::rc::Rc;
 use webkit::prelude::*;
 use webkit::{UserContentInjectedFrames as Frames, UserContentManager, UserScript, UserScriptInjectionTime as Time, UserStyleLevel, UserStyleSheet};
 
+use crate::calling::Calling;
 use crate::engine::WORLD;
 use crate::held::Held;
 use crate::shield::Shield;
@@ -32,6 +33,7 @@ pub struct Content {
     looks: Held<Looks>,
     /// Told what page.js says.
     pub heard: Heard,
+    pub calling: Rc<Calling>,
 }
 
 /// What you have hidden on each site, what of it is shown for a moment, and
@@ -42,9 +44,10 @@ type Heard = Rc<Held<Option<Rc<dyn Fn(&str)>>>>;
 impl Content {
     pub fn new(shield: Rc<Shield>, block_ads: bool, camera: bool) -> Self {
         let heard = Heard::default();
-        let blocking = make(&shield, true, camera, &heard);
-        let plain = make(&shield, false, camera, &heard);
-        Self { shield, camera, block_ads: Cell::new(block_ads), blocking, plain, own: Held::default(), looks: Held::default(), heard }
+        let calling = Rc::new(Calling::default());
+        let blocking = make(&shield, true, camera, &heard, &calling);
+        let plain = make(&shield, false, camera, &heard, &calling);
+        Self { shield, camera, block_ads: Cell::new(block_ads), blocking, plain, own: Held::default(), looks: Held::default(), heard, calling }
     }
 
     pub fn hide(&self, hidden: BTreeMap<String, Vec<String>>, reveal: Option<(String, String)>, underline: bool) {
@@ -92,7 +95,7 @@ impl Content {
     /// would reach the site's other tabs too.
     pub fn giving(&self, host: &str, session: &str) -> UserContentManager {
         let blocks = self.blocks(host);
-        let manager = make(&self.shield, blocks, self.camera, &self.heard);
+        let manager = make(&self.shield, blocks, self.camera, &self.heard, &self.calling);
         self.dress(&manager);
         let text = format!(
             "try {{
@@ -125,13 +128,14 @@ impl Content {
     }
 }
 
-fn make(shield: &Shield, blocks: bool, camera: bool, heard: &Heard) -> UserContentManager {
+fn make(shield: &Shield, blocks: bool, camera: bool, heard: &Heard, calling: &Rc<Calling>) -> UserContentManager {
     let manager = UserContentManager::new();
     let own = |source, frames, sites: &[&str]| UserScript::for_world(source, frames, Time::Start, WORLD, sites, &[]);
     manager.add_script(&own(include_str!("../../../seek/page.js"), Frames::TopFrame, &[]));
     if !camera {
         manager.add_script(&UserScript::new(include_str!("../../../seek/camera-off.js"), Frames::TopFrame, Time::Start, &[], &[]));
     }
+    calling.attach(&manager);
     manager.register_script_message_handler("seek", Some(WORLD));
     let heard = heard.clone();
     manager.connect_script_message_received(Some("seek"), move |_, said| if let Some(heard) = heard.get() { heard(&said.to_str()) });
