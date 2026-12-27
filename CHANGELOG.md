@@ -19,6 +19,7 @@
 - **Settings are found in everyday words.** "Move tabs to the bottom", "hide address bar" or "change search engine" find their
   setting, and Ctrl+L offers it too.
 - **Closed windows give their memory back again.**
+- **Closed and sleeping tabs give all of it back.** WebKit left an empty process of 8 MB behind for nearly every one; they now end by themselves.
 - **A tab can be dragged into another window,** onto its tabs or its page. A window left without tabs closes.
 - **Backspace gets past the first letter** in the search box: the address filled in no longer comes back as you delete it.
 - **Hidden tabs moved to another side** stay hidden there, instead of standing half out.
