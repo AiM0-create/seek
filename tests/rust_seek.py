@@ -245,16 +245,22 @@ class Seek:
         b = self.ask("tree", id=x.id)[0].box if isinstance(x, dict) else x
         return b[0] + b[2] / 2, b[1] + b[3] / 2
 
+    def move(self, x, y, held=0):
+        """The pointer, in the first window's own measure."""
+        dx, dy = self.win().shift
+        self.pointer.move(x + dx, y + dy, held)
+
     def click(self, x, button=1):
-        self.pointer.move(*self.centre(x))
+        self.move(*self.centre(x))
         time.sleep(0.05)
-        self.pointer.down(button)
-        time.sleep(0.05)
+        self.pointer.down(button)  # held any longer, this screen takes the click back (Python's Seek too)
         self.pointer.up(button)
         time.sleep(0.15)
 
     def drag(self, x, to, steps=12, hold=0.0):
         a, b = self.centre(x), to if isinstance(to, tuple) else self.centre(to)
+        dx, dy = self.win().shift
+        a, b = (a[0] + dx, a[1] + dy), (b[0] + dx, b[1] + dy)
         self.pointer.move(*a)
         time.sleep(0.05)
         self.pointer.down()

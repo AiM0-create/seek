@@ -541,7 +541,7 @@ impl Window {
     /// The page `opener` opens a tab: its process is the new page's too.
     fn pop_up(self: &Rc<Self>, opener: &Rc<Tab>, v: &webkit::WebView, action: &webkit::NavigationAction) -> webkit::WebView {
         let uri = action.clone().request().and_then(|r| r.uri()).unwrap_or_default();
-        let after = self.peek_opens(opener, action);
+        let after = self.peek_opens(opener, action.clone().navigation_type() == webkit::NavigationType::LinkClicked);
         let engine = &self.app.engine;
         let view = engine.view(Ok(v), &engine.content.for_host(&host_of(&uri)));
         // Blank until its page comes: until then the opener can write in it.

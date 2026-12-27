@@ -1,7 +1,7 @@
 //! What a window shows over its page or beside it: the Peek, a pin's preview, the
 //! Ctrl+Tab cards, the bookmarks bar, the panel for questions, the sign-in card.
 
-use gtk::prelude::*;
+use gtk::{glib, glib::clone, prelude::*};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -79,11 +79,24 @@ impl Window {
         self.extras.peek.open(uri, from);
     }
 
-    /// A page in the Peek that opens a tab becomes one itself first: the new page
-    /// comes after it.
-    pub fn peek_opens(self: &Rc<Self>, opener: &Rc<Tab>, _action: &webkit::NavigationAction) -> Rc<Tab> {
-        if self.extras.peek.tab().is_some_and(|t| Rc::ptr_eq(&t, opener)) {
-            self.extras.peek.keep();
+    /// A page opens a tab: which one it goes after. From a Peek it comes in front of it,
+    /// not behind. A link's new page has no opener, so the Peek can go; a script's (a
+    /// sign-in, say) may need it, so the Peek becomes a tab.
+    pub fn peek_opens(self: &Rc<Self>, opener: &Rc<Tab>, link: bool) -> Rc<Tab> {
+        let peek = &self.extras.peek;
+        if peek.tab().is_some_and(|t| Rc::ptr_eq(&t, opener)) {
+            if let Some(origin) = peek.origin.get().filter(|_| link) {
+                // Not while WebKit is still asking for the new page: just after it.
+                let (w, gone) = (self, Rc::downgrade(opener));
+                glib::idle_add_local_full(glib::Priority::HIGH_IDLE, clone!(#[weak] w, #[upgrade_or] glib::ControlFlow::Break, move || {
+                    if w.extras.peek.tab().is_some_and(|t| gone.ptr_eq(&Rc::downgrade(&t))) {
+                        w.extras.peek.close(true);
+                    }
+                    glib::ControlFlow::Break
+                }));
+                return origin;
+            }
+            peek.keep();
         }
         opener.clone()
     }

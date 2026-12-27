@@ -25,7 +25,7 @@ pub struct Peek {
     bin: ScaleBin,
     window: Held<Weak<Window>>,
     tab: Held<Option<Rc<Tab>>>,
-    origin: Held<Option<Rc<Tab>>>,
+    pub origin: Held<Option<Rc<Tab>>>,
 }
 
 impl Peek {

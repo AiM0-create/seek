@@ -70,7 +70,7 @@ impl FindBar {
     }
 
     fn view(&self) -> Option<webkit::WebView> {
-        self.window.get().upgrade()?.active()?.view()
+        self.window.get().upgrade()?.page_tab()?.view()
     }
 
     pub fn open(&self) {

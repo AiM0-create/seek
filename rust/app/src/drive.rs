@@ -18,6 +18,9 @@ use crate::window::Window;
 
 thread_local!(static APP: std::cell::OnceCell<Rc<App>> = const { std::cell::OnceCell::new() });
 
+type Watched = (String, Box<dyn Fn() -> bool>);
+thread_local!(static WATCHED: std::cell::RefCell<Vec<Watched>> = const { std::cell::RefCell::new(Vec::new()) });
+
 pub fn start(app: &Rc<App>) {
     APP.with(|a| drop(a.set(app.clone())));
     let path = app.folders.data.join("drive.sock");
@@ -42,6 +45,7 @@ pub fn start(app: &Rc<App>) {
 }
 
 fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
+    let ask = ask.clone();
     let own = ask.clone();
     let text = move |k: &str| own[k].as_str().unwrap_or("").to_string();
     let w = app.windows.get().get(ask["win"].as_u64().unwrap_or(0) as usize).cloned();
@@ -85,6 +89,62 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         ("window", ..) => drop(app.new_window(ask["private"] == true)),
         ("shut", Some(w), ..) => w.win.close(),
         ("set", ..) => app.set(&text("key"), ask["value"].clone()),
+        ("act", _, Some((w, t)), _) => w.tab_action(&t, &text("name")),
+        ("group", _, Some((w, t)), _) => match (t.group.get(), text("name").as_str()) {
+            (Some(g), act) => w.group_action(&g, act),
+            _ => out = json!({"error": "it has no group"}),
+        },
+        ("gather", _, Some((w, t)), _) => {
+            let g = crate::group::Group::new(&text("name"), ask["colour"].as_i64().unwrap_or(0), t.pinned.get());
+            w.put_in(&t, &g);
+            for id in ask["more"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+                if let Some((_, more)) = app.find(id) { w.put_in(&more, &g); }
+            }
+        }
+        ("move", _, Some((w, t)), _) => {
+            let group = if ask["loose"] == true { None } else { t.group.get() };
+            w.move_tab(&t, ask["to"].as_u64().unwrap_or(0) as usize, group);
+        }
+        ("sleep", _, Some((w, t)), _) => {
+            glib::spawn_future_local(async move {
+                w.sleep(t, ask["early"] == true).await;
+                let _ = say.send(json!({"ok": true}));
+            });
+            return;
+        }
+        ("peek", _, Some((w, t)), _) => w.peek_at(&text("url"), &t),
+        ("beside", _, Some((w, t)), _) => w.open_beside(&text("url"), &t),
+        ("float", _, Some((_, t)), _) => app.toggle_float(Some(&t)),
+        ("blocking", Some(w), ..) => w.set_blocking(&text("host"), ask["on"] == true),
+        ("card", _, Some((w, t)), _) => w.open_site_card(&t, w.column.anchor_for(&t)),
+        ("little", ..) => drop(app.little_window(&text("url"))),
+        ("scheme", ..) => adw::StyleManager::default().set_color_scheme(match text("value").as_str() {
+            "light" => adw::ColorScheme::ForceLight,
+            "dark" => adw::ColorScheme::ForceDark,
+            _ => adw::ColorScheme::Default,
+        }),
+        ("full", Some(w), ..) => if ask["on"] == true { w.win.fullscreen() } else { w.win.unfullscreen() },
+        ("size", Some(w), ..) => w.win.set_default_size(ask["w"].as_i64().unwrap_or(1280) as i32, ask["h"].as_i64().unwrap_or(820) as i32),
+        ("watch", w, t, _) => WATCHED.with_borrow_mut(|all| match t {
+            Some((_, t)) => {
+                all.push((format!("tab {}", t.url.get()), Box::new({ let t = Rc::downgrade(&t); move || t.strong_count() > 0 })));
+                if let Some(v) = t.view() {
+                    all.push((format!("view {}", t.url.get()), Box::new({ let v = v.downgrade(); move || v.upgrade().is_some() })));
+                }
+            }
+            None => if let Some(w) = w {
+                all.push(("window".into(), Box::new({ let w = Rc::downgrade(&w); move || w.strong_count() > 0 })));
+                all.push(("its widget".into(), Box::new({ let w = w.win.downgrade(); move || w.upgrade().is_some() })));
+            },
+        }),
+        ("watched", ..) => out = json!(WATCHED.with_borrow(|all| all.iter().filter(|(_, there)| there()).map(|(n, _)| n.clone()).collect::<Vec<_>>())),
+        ("clip", ..) => {
+            glib::spawn_future_local(async move {
+                let text = match gdk::Display::default() { Some(d) => d.clipboard().read_text_future().await.ok().flatten(), None => None };
+                let _ = say.send(json!({"text": text.map(String::from)}));
+            });
+            return;
+        }
         ("sync", ..) => crate::sync_page::choose_for_test(std::path::Path::new(&text("path"))),
         ("syncing", ..) => {
             let s = app.sync();
@@ -151,7 +211,8 @@ fn state(app: &Rc<App>) -> Value {
             "reading": t.reading.get(), "group": t.group.get().map(|g| json!({"name": g.name.get(), "colour": g.colour.get(),
             "pinned": g.pinned, "collapsed": g.collapsed.get()})), "paired": t.pair.get().is_some(), "sounding": t.sounding.get(),
             "floating": t.floating.get(), "failed": t.failed.get(), "zoom": v.as_ref().map(|v| v.zoom_level()), "home": t.home.get(),
-            "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "film": t.film.get(), "quiet": t.quiet.get(),
+            "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "row": w.column.anchor_for(t).map(|r| id(&r)), "back": v.as_ref().is_some_and(|v| v.can_go_back()),
+            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(),
         })
     };
     let windows: Vec<_> = app.windows.get().iter().map(|w| json!({
@@ -159,7 +220,7 @@ fn state(app: &Rc<App>) -> Value {
         "field": w.field.root.is_visible(), "find": w.find.root.is_visible(), "card": w.site_card.is_open(), "little": w.little,
         "private": w.profile.get().private, "space": w.space.get(), "peek": w.extras.peek.tab().map(|t| one(w, &t)),
         "size": [w.win.width(), w.win.height()], "closed": w.closed.borrow().len(), "dialog": w.win.visible_dialog().is_some(),
-        "on_screen": w.win.is_mapped(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()),
+        "on_screen": w.win.is_mapped(), "shift": w.win.surface_transform(), "full": w.win.is_fullscreen(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()),
     })).collect();
     json!({"windows": windows, "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
            "floats": gtk::Window::list_toplevels().len(), "pid": std::process::id()})
@@ -213,7 +274,7 @@ fn tell(x: &gtk::Widget, top: &gtk::Widget, up: Option<usize>, all: &mut Vec<Val
     all.push(json!({
         "id": id(x), "type": x.type_().name(), "css": x.css_classes().iter().map(|c| c.to_string()).collect::<Vec<_>>(), "text": words(x),
         "tip": x.tooltip_text().map(String::from), "shown": x.is_mapped(), "live": x.is_sensitive(), "box": place, "on": on, "up": up,
-        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "opacity": x.opacity(), "name": x.widget_name().to_string(),
+        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "down": x.state_flags().contains(gtk::StateFlags::ACTIVE), "hover": x.state_flags().contains(gtk::StateFlags::PRELIGHT), "opacity": x.opacity(), "name": x.widget_name().to_string(),
     }));
     let mut next = x.first_child();
     while let Some(c) = next {
