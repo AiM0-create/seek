@@ -20,6 +20,10 @@ impl Timer {
         self.0.replace(Some(source));
     }
 
+    pub fn is_running(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
     pub fn stop(&self) {
         if let Some(source) = self.0.take() {
             source.remove();

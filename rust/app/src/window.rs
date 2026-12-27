@@ -1,65 +1,123 @@
 //! A browser window: the tab column, and the page on a rounded card.
+//!
+//! No title bar. The window's own buttons sit in the column's top corner; the
+//! column folds away (Ctrl+S) and slides back out over the page from the edge
+//! (folding.rs). What becomes of its tabs is in tabs.rs and rows.rs.
 
 use adw::prelude::*;
 use gtk::{gdk, glib, glib::clone, pango, Align};
-use seek_core::session;
-use serde_json::{json, Value};
-use std::cell::Cell;
+use seek_core::history::bare;
+use seek_core::names;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
-use webkit::prelude::*;
+use std::time::Instant;
 
-use crate::actions::later;
 use crate::app::App;
 use crate::bar::Bar;
 use crate::column::Column;
+use crate::covers::Cover;
+use crate::dock::Lift;
 use crate::ease::Lens;
 use crate::field::{Field, Mode};
 use crate::findbar::FindBar;
+use crate::folding::Folding;
 use crate::held::Held;
 use crate::menu::Menu;
+use crate::profile::Profile;
+use crate::rows::Parked;
 use crate::sitecard::SiteCard;
-use crate::tab::{now, Tab};
+use crate::tab::Tab;
+use crate::tabs::Closed;
 use crate::timer::Timer;
+use crate::{dots, keys};
 
-const GAP: i32 = 8; // around the card
+pub const GAP: i32 = 8; // around the card
+const LINK_MS: u64 = 120; // a link's address goes this long after the pointer has left it
 
 pub struct Window {
     pub app: Rc<App>,
     pub win: adw::ApplicationWindow,
+    /// One link from another app (little.rs).
+    pub little: bool,
+    /// Of the space on screen.
+    pub profile: Held<Rc<Profile>>,
+    /// The one on screen; "" in a private or little window.
+    pub space: Held<String>,
+    /// The other spaces' rows, by id.
+    pub parked: Parked,
     pub tabs: Held<Vec<Rc<Tab>>>,
-    active: Held<Option<Rc<Tab>>>,
-    closed: Held<Vec<(Value, usize)>>, // for Ctrl+Shift+T
+    front: Held<Option<Rc<Tab>>>,
+    pub closed: RefCell<Vec<Closed>>, // for Ctrl+Shift+T
+    /// It is on its way out: nothing new for its tabs.
+    pub closing: Cell<bool>,
     pub folded: Cell<bool>,
-    pub column: Column,
+    pub folding: Folding,
+    /// When the pointer was last pressed or a key was, here.
+    pub touched: Cell<Option<Instant>>,
+    pub column: Rc<Column>,
     pub bar: Bar,
+    pub root: gtk::Overlay,
+    pub grid: gtk::Grid,
     pub card: gtk::Overlay,
-    stack: gtk::Stack,
+    pub stack: gtk::Stack,
+    empty: gtk::Box,
+    empty_go: gtk::Button,
+    /// The row above the page, what is under it, and the page with what is beside it.
+    pub over_page: gtk::Box,
+    pub beside: gtk::Box,
+    pub cover: Rc<Cover>,
     progress: gtk::ProgressBar,
-    pub link: gtk::Label,
+    link: gtk::Label,
+    link_timer: Timer,
+    pub picture_timer: Timer,
+    pub drop_hint: gtk::Box,
+    pub drag_left: Cell<Option<Instant>>,
     pub field: Rc<Field>,
     pub find: Rc<FindBar>,
     pub toast: gtk::Box,
     pub toast_timer: Timer,
     pub site_card: Rc<SiteCard>,
-    all: gtk::Box,
+    pub extras: crate::extras::Extras,
+    dark: OnceCell<glib::SignalHandlerId>,
 }
 
 impl Window {
-    pub fn new(app: &Rc<App>) -> Rc<Self> {
+    pub fn new(app: &Rc<App>, profile: &Rc<Profile>, space: &str, little: bool) -> Rc<Self> {
         let win = adw::ApplicationWindow::builder().application(&app.gtk).title("Seek").default_width(1280).default_height(820);
         let win = win.css_classes(["seek-window"]).build();
-        let width = app.settings.borrow().values["sidebar_width"].as_i64().unwrap_or(232) as i32;
-        let column = Column::new(width);
+        if profile.private {
+            win.add_css_class("private");
+        }
+        let column = Column::new(app.number("sidebar_width") as i32, &app.text("sidebar_side"));
         let bar = Bar::new();
         let stack = gtk::Stack::builder().vexpand(true).build();
-        stack.add_named(&gtk::Box::default(), Some("empty"));
-        let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        page.append(&bar.root);
-        page.append(&stack);
-        let card = gtk::Overlay::builder().child(&page).css_classes(["card"]).overflow(gtk::Overflow::Hidden).hexpand(true).vexpand(true);
-        let card = card.margin_top(GAP).margin_bottom(GAP).margin_start(GAP).margin_end(GAP).build();
+        let empty = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).valign(Align::Center).build();
+        if profile.private {
+            empty.append(&gtk::Label::builder().label("Private window").css_classes(["empty-title"]).build());
+            let text = "History, cookies and sign-ins from here are gone once you close it.\n\
+                        Downloads and bookmarks stay, and sites can still see you.";
+            empty.append(&gtk::Label::builder().label(text).css_classes(["empty-words"]).justify(gtk::Justification::Center).wrap(true).build());
+        }
+        let empty_go = gtk::Button::builder().label("Search or enter address").halign(Align::Center).tooltip_text("New Tab (Ctrl+T)");
+        let empty_go = empty_go.css_classes(["empty-go"]).build();
+        empty.append(&empty_go);
+        stack.add_named(&empty, Some("empty"));
+        // Over a tab that is waking: its page as it was.
+        let cover = Cover::new();
+        let pages = gtk::Overlay::builder().child(&stack).hexpand(true).build();
+        pages.add_overlay(&cover.root);
+        let beside = gtk::Box::default(); // the page, and the panel for questions
+        beside.append(&pages);
+        let over_page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        over_page.append(&bar.root);
+        over_page.append(&beside);
+        let card = gtk::Overlay::builder().child(&over_page).css_classes(["card"]).overflow(gtk::Overflow::Hidden).hexpand(true).vexpand(true);
+        let card = card.build();
         let progress = gtk::ProgressBar::builder().valign(Align::Start).can_target(false).visible(false).css_classes(["loading-line"]).build();
         card.add_overlay(&progress);
+        // A Peek covers the page; what Seek itself shows (the hovered link, a toast,
+        // the find bar, the field) stacks above it.
+        let extras = crate::extras::Extras::new(&card);
         let link = gtk::Label::builder().halign(Align::Start).valign(Align::End).can_target(false).visible(false).max_width_chars(90);
         let link = link.ellipsize(pango::EllipsizeMode::Middle).css_classes(["status-line"]).build();
         card.add_overlay(&link);
@@ -70,37 +128,69 @@ impl Window {
         card.add_overlay(&find.root);
         let field = Field::new();
         card.add_overlay(&field.root);
-        let all = gtk::Box::default();
-        all.append(&column.root);
-        all.append(&card);
-        win.set_content(Some(&Lens::new(&all)));
+        let drop_hint = gtk::Box::builder().visible(false).can_target(false).css_classes(["drop-hint"]).build();
+        card.add_overlay(&drop_hint);
+        // An overlay over everything, where a folded column slides out.
+        let grid = gtk::Grid::new();
+        let root = gtk::Overlay::builder().child(&grid).build();
+        win.set_content(Some(&Lens::new(&root)));
 
         let w = Rc::new(Self {
             app: app.clone(),
             win,
+            little,
+            profile: Held::new(profile.clone()),
+            space: Held::new(space.into()),
+            parked: Held::default(),
             tabs: Held::default(),
-            active: Held::default(),
-            closed: Held::default(),
+            front: Held::default(),
+            closed: RefCell::default(),
+            closing: Cell::new(false),
             folded: Cell::new(false),
+            folding: Folding::new(Lift::new(&column.root)),
+            touched: Cell::new(None),
             column,
             bar,
+            root,
+            grid,
             card,
             stack,
+            empty,
+            empty_go,
+            over_page,
+            beside,
+            cover,
             progress,
             link,
+            link_timer: Timer::default(),
+            picture_timer: Timer::default(),
+            drop_hint,
+            drag_left: Cell::new(None),
             field,
             find,
             toast,
             toast_timer: Timer::default(),
             site_card: SiteCard::new(),
-            all,
+            extras,
+            dark: OnceCell::new(),
         });
+        w.column.belongs_to(&w);
         w.field.belongs_to(&w);
         w.find.belongs_to(&w);
         w.site_card.belongs_to(&w);
+        w.extras.belong_to(&w);
+        w.set_card_gap(GAP);
+        w.place_column();
         w.listen();
+        w.watch_drops();
+        w.watch_edges();
+        dots::watch(&w.column.controls, &w.root);
         w.show_bar();
-        w.refresh();
+        w.show_marks(app.is_on("bookmarks_bar"));
+        if !space.is_empty() {
+            w.spaces_changed();
+        }
+        w.show();
         w
     }
 
@@ -111,353 +201,249 @@ impl Window {
             if s.is_dark() { w.win.add_css_class("dark") } else { w.win.remove_css_class("dark") }
         });
         follow(&style);
-        style.connect_dark_notify(follow);
-        w.column.fold.connect_clicked(clone!(#[weak] w, move |_| w.fold(true)));
+        let _ = w.dark.set(style.connect_dark_notify(follow));
+        w.empty_go.connect_clicked(clone!(#[weak] w, move |_| w.field.open(Mode::New)));
         w.bar.tabs.connect_clicked(clone!(#[weak] w, move |_| w.fold(false)));
         w.bar.back.connect_clicked(clone!(#[weak] w, move |_| w.step_active(true)));
         w.bar.forward.connect_clicked(clone!(#[weak] w, move |_| w.step_active(false)));
-        w.bar.reload.connect_clicked(clone!(#[weak] w, move |_| w.with_view(|v| if v.is_loading() { v.stop_loading() } else { v.reload() })));
+        w.bar.reload.connect_clicked(clone!(#[weak] w, move |_| if let Some(v) = w.active().and_then(|t| t.view()) {
+            use webkit::prelude::WebViewExt;
+            if v.is_loading() { v.stop_loading() } else { v.reload() }
+        }));
         w.bar.address.connect_clicked(clone!(#[weak] w, move |_| w.field.open(Mode::Here)));
-        let press = gtk::GestureClick::new();
-        press.connect_released(clone!(#[weak] w, move |_, _, _, _| w.field.open(Mode::New)));
-        w.column.new_tab.add_controller(press);
-        let menu = Menu::new();
-        menu.popover.add_css_class("menu");
-        w.column.menu.set_popover(Some(&menu.popover));
-        w.column.menu.set_create_popup_func(clone!(#[weak] w, move |_| w.fill_menu(&menu)));
+        w.bar.film.connect_clicked(clone!(#[weak] w, move |_| w.app.toggle_float(w.active().as_ref())));
+        for (button, fill) in [(&w.column.menu, Self::fill_menu as fn(&Rc<Self>, &Menu)), (&w.bar.more, Self::fill_page_menu)] {
+            let menu = Menu::new();
+            menu.popover.add_css_class("menu");
+            button.set_popover(Some(&menu.popover));
+            button.set_create_popup_func(clone!(#[weak] w, move |_| fill(&w, &menu)));
+        }
         for site in [&w.column.site, &w.bar.site] {
             site.connect_clicked(clone!(#[weak] w, move |b| if let Some(tab) = w.active() { w.open_site_card(&tab, Some(b.clone().upcast())) }));
         }
-        // A click anywhere else puts the site card away.
+        // A click anywhere else puts the site card away. Only watched: the press goes on
+        // to whatever it was for.
         let away = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
         away.connect_pressed(clone!(#[weak] w, move |g, _, x, y| {
-            let own = g.current_event().and_then(|e| e.surface()) == w.win.surface();
-            if own && w.site_card.is_open() && !w.site_card.hangs_from(w.win.pick(x, y, gtk::PickFlags::DEFAULT).as_ref()) {
+            w.touched.set(Some(Instant::now()));
+            if w.own_event(g) && w.site_card.is_open() && !w.site_card.hangs_from(w.win.pick(x, y, gtk::PickFlags::DEFAULT).as_ref()) {
                 w.site_card.close();
             }
         }));
         w.win.add_controller(away);
+        let pointer = gtk::EventControllerMotion::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+        pointer.connect_motion(clone!(#[weak] w, move |_, x, y| w.mind_the_link(x, y)));
+        w.card.add_controller(pointer);
 
-        let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
-        keys.connect_key_pressed(clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_, key, _, held| {
-            if w.key(key, held) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        let typed = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+        typed.connect_key_pressed(clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_, key, _, held| {
+            w.touched.set(Some(Instant::now()));
+            if keys::pressed(&w, key, held) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         }));
-        w.win.add_controller(keys);
+        typed.connect_key_released(clone!(#[weak] w, move |_, key, _, _| {
+            if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+                w.extras.switcher.take();
+            }
+        }));
+        w.win.add_controller(typed);
         w.win.connect_default_width_notify(clone!(#[weak] w, move |_| w.field.place(&w)));
+        w.win.connect_maximized_notify(clone!(#[weak] w, move |_| w.field.place(&w)));
+        w.win.connect_is_active_notify(clone!(#[weak] w, move |win| if !win.is_active() {
+            w.left();
+            w.lower();
+        }));
         w.win.connect_close_request(clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_| {
-            w.site_card.end();
-            w.app.closing(&w);
+            w.close_up();
             glib::Propagation::Proceed
         }));
     }
 
-    /// What the window shows, under the lens.
-    pub fn all(&self) -> &gtk::Widget {
-        self.all.upcast_ref()
+    fn close_up(self: &Rc<Self>) {
+        if self.closing.replace(true) {
+            return;
+        }
+        self.left();
+        self.site_card.end();
+        self.extras.gone(self);
+        gtk::prelude::GtkWindowExt::set_focus(&self.win, None::<&gtk::Widget>);
+        self.cover.lift(0);
+        self.folding.stop();
+        for timer in [&self.link_timer, &self.picture_timer, &self.toast_timer] {
+            timer.stop();
+        }
+        if let Some(told) = self.dark.get() {
+            // A window closed twice would ask for a handler that is gone.
+            let told = unsafe { glib::translate::FromGlib::from_glib(told.as_raw()) };
+            adw::StyleManager::default().disconnect(told);
+        }
+        // The session is saved first, while every tab still has its view and history;
+        // then the tabs give back their turns to load for good.
+        self.app.closing(self);
+        let all = self.all_tabs();
+        all.iter().for_each(|t| self.separate(t, false));
+        all.iter().for_each(|t| self.app.leave_queue(t));
+        all.iter().for_each(|t| self.let_go(t));
     }
 
-    // -- tabs ------------------------------------------------------------------------
+    /// The window isn't the one in use any more.
+    pub fn left(&self) {
+        self.site_card.close();
+        self.extras.left();
+    }
+
+    /// Whether the event happened on this window itself, not in a popover over it.
+    pub fn own_event(&self, controller: &impl IsA<gtk::EventController>) -> bool {
+        controller.as_ref().current_event().is_none_or(|e| e.surface() == self.win.surface())
+    }
+
+    /// What the window shows, under the lens.
+    pub fn all(&self) -> &gtk::Widget {
+        self.root.upcast_ref()
+    }
+
+    // -- which tab is in front --------------------------------------------------------
 
     pub fn active(&self) -> Option<Rc<Tab>> {
-        self.active.get()
+        self.front.get()
+    }
+
+    pub fn set_active(&self, tab: Option<Rc<Tab>>) {
+        self.front.set(tab);
+    }
+
+    /// Whether it is one of the row on screen.
+    pub fn has(&self, tab: &Rc<Tab>) -> bool {
+        self.tabs.get().iter().any(|t| Rc::ptr_eq(t, tab))
     }
 
     pub fn on_screen(&self, tab: &Rc<Tab>) -> bool {
-        self.active().is_some_and(|a| Rc::ptr_eq(&a, tab))
+        let front = self.active().is_some_and(|a| a.both().iter().any(|t| Rc::ptr_eq(t, tab)));
+        front || self.extras.peek.tab().is_some_and(|t| Rc::ptr_eq(&t, tab))
     }
 
-    fn with_view(&self, act: impl Fn(&webkit::WebView)) {
-        if let Some(view) = self.active().and_then(|t| t.view()) {
-            act(&view);
-        }
-    }
-
-    fn step_active(self: &Rc<Self>, back: bool) {
-        if let Some(tab) = self.active() {
-            self.step(&tab, back);
-        }
-    }
-
-    pub fn open_tab(self: &Rc<Self>, url: &str, select: bool) -> Rc<Tab> {
-        self.open_at(url, None, select)
-    }
-
-    pub fn open_at(self: &Rc<Self>, url: &str, at: Option<usize>, select: bool) -> Rc<Tab> {
-        let tab = self.add(&json!({"url": url, "title": "", "pinned": false}), at);
-        if select {
-            self.select(&tab);
-        } else {
-            self.wake(&tab);
-        }
-        tab
-    }
-
-    /// A tab from a record, asleep, at a place or the end.
-    pub fn add(self: &Rc<Self>, record: &Value, at: Option<usize>) -> Rc<Tab> {
-        let (w, tab) = (self, Rc::new(Tab::new(record)));
-        self.wire(&tab);
-        tab.close.connect_clicked(clone!(#[weak] w, #[weak] tab, move |_| {
-            // The button goes with its row, so not while GTK is still at it.
-            glib::idle_add_local_once(move || w.close_tab(&tab));
-        }));
-        self.stack.add_child(&tab.page);
-        let tabs = self.tabs.get();
-        let pins = tabs.iter().filter(|t| t.pinned.get()).count();
-        let at = if tab.pinned.get() { pins } else { at.unwrap_or(tabs.len()).clamp(pins, tabs.len()) };
-        self.tabs.update(|tabs| tabs.insert(at, tab.clone()));
-        self.refresh();
-        tab
-    }
-
-    /// What a press on its row does.
-    pub fn wire(self: &Rc<Self>, tab: &Rc<Tab>) {
-        let (w, row) = (self, tab.row.get());
-        if let Some(pin) = row.downcast_ref::<gtk::Button>() {
-            pin.connect_clicked(clone!(#[weak] w, #[weak] tab, move |_| w.select(&tab)));
-        }
-        let click = gtk::GestureClick::builder().button(0).build();
-        click.connect_pressed(clone!(#[weak] w, #[weak] tab, move |g, _, _, _| match g.current_button() {
-            1 => w.select(&tab),
-            2 => later(move || w.close_tab(&tab)),
-            3 => later(move || w.open_site_card(&tab, None)),
-            _ => {}
-        }));
-        row.add_controller(click);
-    }
-
-    pub fn select(self: &Rc<Self>, tab: &Rc<Tab>) {
-        if let Some(left) = self.active.get().filter(|a| !Rc::ptr_eq(a, tab)) {
-            left.last_active.set(now()); // from here on it's idle
-        }
-        self.site_card.close();
-        self.active.set(Some(tab.clone()));
-        tab.last_active.set(now());
-        tab.ahead.set(None);
-        self.wake(tab);
-        self.stack.set_visible_child(&tab.page);
-        self.column.select(Some(tab));
-        self.show();
-        self.link.set_visible(false);
-        self.find.again();
-        if !self.field.root.is_visible() {
-            if let Some(view) = tab.view() {
-                view.grab_focus();
-            }
-        }
-        self.app.save_soon();
-    }
-
-    pub fn close_tab(self: &Rc<Self>, tab: &Rc<Tab>) {
-        self.close(tab, true);
-    }
-
-    /// Not to be opened again with Ctrl+Shift+T.
-    pub fn close_without_trace(self: &Rc<Self>, tab: &Rc<Tab>) {
-        self.close(tab, false);
-    }
-
-    fn close(self: &Rc<Self>, tab: &Rc<Tab>, traced: bool) {
-        let Some(at) = self.tabs.get().iter().position(|t| Rc::ptr_eq(t, tab)) else { return };
-        if tab.pinned.get() {
-            // A pin isn't closed: it's put down, and goes home next time.
-            self.drop_view(tab);
-            self.drop_native(tab);
-            tab.url.set(tab.home.get().unwrap_or_else(|| tab.url.get()));
-            tab.show();
-        } else {
-            if traced {
-                let record = tab.record(self.on_screen(tab));
-                self.closed.update(|closed| {
-                    closed.push((record, at));
-                    if closed.len() > 30 {
-                        closed.remove(0);
-                    }
-                });
-            }
-            self.tabs.update(|tabs| tabs.remove(at));
-            self.drop_view(tab);
-            self.drop_native(tab);
-            self.stack.remove(&tab.page);
-        }
-        if self.on_screen(tab) {
-            self.active.take();
-            let next = {
-                let tabs = self.tabs.get();
-                let loose = |t: &&Rc<Tab>| !t.pinned.get();
-                tabs.get(at).filter(loose).or_else(|| tabs.iter().rfind(loose)).cloned()
-            };
-            match next {
-                Some(next) => self.select(&next),
-                None => self.stack.set_visible_child_name("empty"),
-            }
-        }
-        self.refresh();
-        self.app.save_soon();
-    }
-
-    pub fn can_reopen(&self) -> bool {
-        !self.closed.get().is_empty()
-    }
-
-    pub fn reopen(self: &Rc<Self>) {
-        let last = self.closed.update(|closed| closed.pop());
-        if let Some((record, at)) = last {
-            let tab = self.add(&record, Some(at));
-            self.select(&tab);
-        }
-    }
-
-    fn cycle(self: &Rc<Self>, step: i32) {
-        let tabs = self.tabs.get();
-        let at = tabs.iter().position(|t| self.active().is_some_and(|a| Rc::ptr_eq(&a, t)));
-        if let Some(at) = at {
-            self.select(&tabs[(at as i32 + step).rem_euclid(tabs.len() as i32) as usize]);
-        }
+    /// The tab the page's shortcuts act on: the Peek's while one is open.
+    pub fn page_tab(&self) -> Option<Rc<Tab>> {
+        self.extras.peek.tab().or_else(|| self.active())
     }
 
     // -- what shows --------------------------------------------------------------------
 
-    pub fn refresh(&self) {
-        self.column.set_tabs(&self.tabs.get(), self.active.get().as_ref());
-        self.show();
+    pub fn update_row(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if self.has(tab) {
+            self.column.update(tab);
+        } else if self.space_of(tab).is_none() {
+            return; // a peek's tab is not in the column
+        }
+        self.show_players();
     }
 
-    pub fn changed(&self, tab: &Rc<Tab>) {
-        tab.show();
-        if self.on_screen(tab) {
+    pub fn changed(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if self.closing.get() {
+            return;
+        }
+        if !self.has(tab) {
+            if self.extras.peek.tab().is_some_and(|t| Rc::ptr_eq(&t, tab)) {
+                self.extras.peek.update();
+            } else if self.space_of(tab).is_some() {
+                self.app.save_soon();
+            }
+            return;
+        }
+        self.update_row(tab);
+        if self.active().is_some_and(|a| Rc::ptr_eq(&a, tab)) {
             self.show();
+            self.app.save_soon();
+        }
+    }
+
+    pub fn update_progress(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if self.extras.peek.tab().is_some_and(|t| Rc::ptr_eq(&t, tab)) {
+            self.extras.peek.update();
+        } else if self.active().is_some_and(|a| Rc::ptr_eq(&a, tab)) {
+            self.bar.show(Some(tab));
+            self.show_progress();
         }
     }
 
     pub fn show_progress(&self) {
+        use webkit::prelude::WebViewExt;
         let view = self.active().and_then(|t| t.view());
-        self.progress.set_visible(view.as_ref().is_some_and(|v| v.is_loading()));
-        self.progress.set_fraction(view.map_or(0.0, |v| v.estimated_load_progress()));
+        let done = view.filter(|v| v.is_loading()).map_or(1.0, |v| v.estimated_load_progress());
+        self.progress.set_visible(done < 1.0);
+        self.progress.set_fraction(done.max(0.08));
     }
 
-    pub fn show(&self) {
+    /// What the bar, the foot and the title say of the tab in front.
+    pub fn show(self: &Rc<Self>) {
         let tab = self.active();
         self.bar.show(tab.as_ref());
+        if self.field.root.is_visible() {
+            self.field.place(self); // the bar has other buttons for another page
+        }
         self.show_progress();
         self.column.set_site(tab.as_ref());
-        let title = tab.map_or("Seek".into(), |t| format!("{} — Seek", t.shown_title()));
-        self.win.set_title(Some(&title));
+        self.win.set_title(Some(&tab.map_or("Seek".into(), |t| t.shown_title())));
     }
 
-    pub fn fold(&self, on: bool) {
-        self.site_card.close();
-        self.folded.set(on);
-        self.column.root.set_visible(!on);
-        self.bar.tabs.set_visible(on);
+    pub fn show_nothing(self: &Rc<Self>) {
+        self.stack.set_visible_child(&self.empty);
+        self.show();
     }
 
-    pub fn show_bar(&self) {
-        self.bar.root.set_visible(self.app.is_on("show_address"));
+    /// The row above the page, unless it's switched off (Settings, Appearance). With
+    /// the tabs at the bottom it is there for the window's own buttons.
+    pub fn show_bar(self: &Rc<Self>) {
+        let on = self.app.is_on("show_address") || self.column.side.get() == "bottom";
+        self.bar.root.set_visible(on);
+        self.empty_go.set_visible(!on); // the row has the same
+        self.column.bar_says.set(on);
+        self.show();
     }
 
-    fn zoom_active(&self, by: f64) {
-        if let Some(tab) = self.active() {
-            self.zoom(by, &tab);
+    pub fn set_card_gap(&self, gap: i32) {
+        self.card.set_margin_top(gap);
+        self.card.set_margin_bottom(gap);
+        self.card.set_margin_start(gap);
+        self.card.set_margin_end(gap);
+    }
+
+    /// The address of the link the pointer is on, or None as it leaves.
+    pub fn show_link(self: &Rc<Self>, uri: Option<&str>) {
+        self.link_timer.stop();
+        if let Some(uri) = uri.filter(|_| self.app.is_on("status_line")) {
+            let short: String = uri.chars().take(400).collect();
+            self.link.set_label(bare(&names::address(&short)));
+            self.link.set_visible(true);
+        } else if self.link.is_visible() {
+            let w = self;
+            self.link_timer.start(LINK_MS, clone!(#[weak] w, move || w.hide_link()));
         }
     }
 
-    fn with_tab(&self, act: impl FnOnce(&Rc<Tab>)) {
-        if let Some(tab) = self.active() {
-            act(&tab);
-        }
+    pub fn hide_link(&self) {
+        self.link_timer.stop();
+        self.link.set_visible(false);
+        self.link.set_halign(Align::Start);
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key, held: gdk::ModifierType) -> bool {
-        use gdk::{Key as K, ModifierType as M};
-        if self.win.visible_dialog().is_some() {
-            return false; // the dialog has the keys; nothing acts behind it
+    /// The link's address steps aside when the pointer comes to it.
+    fn mind_the_link(&self, x: f64, y: f64) {
+        if !self.link.is_visible() || self.link.halign() != Align::Start {
+            return;
         }
-        let held = held & gtk::accelerator_get_default_mod_mask();
-        if key == K::Escape && held.is_empty() && self.site_card.is_open() {
-            self.site_card.close(); // first, wherever the caret is
-            return true;
-        }
-        let (ctrl, alt) = (held == M::CONTROL_MASK, held == M::ALT_MASK);
-        let both = held == M::CONTROL_MASK | M::SHIFT_MASK;
-        let low = key.to_lower();
-        if let Some(n) = low.to_unicode().and_then(|c| c.to_digit(10)).filter(|n| *n > 0 && (ctrl || alt)) {
-            let tab = {
-                let tabs = self.tabs.get();
-                if n == 9 { tabs.last().cloned() } else { tabs.get((n as usize).min(tabs.len()).wrapping_sub(1)).cloned() }
-            };
-            if let Some(tab) = tab {
-                self.select(&tab);
+        if let Some(b) = self.link.compute_bounds(&self.card) {
+            if x < f64::from(b.x() + b.width()) + 24.0 && y > f64::from(b.y()) - 24.0 {
+                self.link.set_halign(Align::End);
+                self.card.queue_allocate(); // which places it; the label alone wouldn't move
             }
-            return true;
         }
-        match low {
-            K::F5 if held.is_empty() => self.with_view(|v| v.reload()),
-            K::F6 if held.is_empty() => self.field.open(Mode::Here),
-            K::F11 if held.is_empty() => self.toggle_fullscreen(),
-            K::F12 if held.is_empty() => self.inspect(),
-            K::Escape if held.is_empty() => {
-                self.with_view(|v| if v.is_loading() { v.stop_loading() });
-                return false;
-            }
-            K::Left if alt => self.step_active(true),
-            K::Right if alt => self.step_active(false),
-            K::question if held.contains(M::CONTROL_MASK) => crate::shortcuts::show(&self.win),
-            K::c if held == M::CONTROL_MASK | M::ALT_MASK => self.copy_clean(),
-            K::t if both => self.reopen(),
-            K::r if both => self.with_tab(|t| self.toggle_reader(t)),
-            K::h if both => self.with_tab(|t| self.start_hiding(t)),
-            K::c if both => self.with_tab(|t| self.copy_url(t)),
-            K::g if both => self.find.step(-1),
-            K::i if both => self.inspect(),
-            K::ISO_Left_Tab if held.contains(M::CONTROL_MASK) => self.cycle(-1),
-            _ if !ctrl => return false,
-            K::t => self.field.open(Mode::New),
-            K::l => self.field.open(Mode::Here),
-            K::k => self.field.open(Mode::Tabs),
-            K::w => if let Some(tab) = self.active() { self.close_tab(&tab) },
-            K::n => self.app.fresh_window(),
-            K::r => self.with_view(|v| v.reload()),
-            K::s => self.fold(!self.folded.get()),
-            K::q => self.app.quit(),
-            K::Tab | K::Page_Down => self.cycle(1),
-            K::Page_Up => self.cycle(-1),
-            K::plus | K::equal | K::KP_Add => self.zoom_active(0.1),
-            K::minus | K::KP_Subtract => self.zoom_active(-0.1),
-            K::_0 => self.zoom_active(0.0),
-            K::f => self.open_find(),
-            K::g => self.find.step(1),
-            K::i => self.with_tab(|t| self.open_site_card(t, None)),
-            K::h => self.open_page("history"),
-            K::j => self.open_page("downloads"),
-            K::comma => self.open_page("settings"),
-            K::p => self.with_tab(|t| self.print_page(t)),
-            K::d => self.with_tab(|t| self.toggle_pin(t)),
-            K::bracketleft => self.step_active(true),
-            K::bracketright => self.step_active(false),
-            K::slash => crate::shortcuts::show(&self.win),
-            _ => return false,
-        }
-        true
     }
 
-    // -- the session ----------------------------------------------------------------------
-
-    pub fn record(&self) -> Value {
-        let tabs = self.tabs.get();
-        let active = tabs.iter().position(|t| self.active().is_some_and(|a| Rc::ptr_eq(&a, t))).unwrap_or(0);
-        let (width, height) = self.win.default_size();
-        json!({"tabs": tabs.iter().map(|t| t.record(self.on_screen(t))).collect::<Vec<_>>(), "active": active, "sidebar": !self.folded.get(),
-               "size": [width, height], "folded": self.folded.get(), "splits": [], "space": "home", "parked": [], "groups": []})
-    }
-
-    /// As it was, from session::parse_window. Only the tab in front loads.
-    pub fn restore(self: &Rc<Self>, record: &Value) {
-        let size = |i: usize| record["size"][i].as_i64().unwrap_or(session::DEFAULT_SIZE[i]) as i32;
-        self.win.set_default_size(size(0), size(1));
-        let tabs: Vec<_> = record["tabs"].as_array().into_iter().flatten().map(|t| self.add(t, None)).collect();
-        if let Some(tab) = tabs.get(record["active"].as_u64().unwrap_or(0) as usize) {
-            self.select(tab);
+    /// The tab's page has something to show, or never will.
+    pub fn page_came(&self, tab: &Rc<Tab>, after: u64) {
+        crate::covers::forget(tab);
+        if self.cover.is_of(tab) {
+            self.cover.lift(after);
         }
-        self.fold(record["folded"] == json!(true));
     }
 }

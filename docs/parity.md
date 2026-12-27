@@ -117,3 +117,11 @@ To try it: `cd rust && cargo run --release`. It keeps to a folder of its own (`~
 - [ ] Every check of `tests/drive.py`, run on the Rust Seek
 - [ ] Memory and speed, measured against the Python one. So far, 27 Dec, the same one page in each: Seek itself 71 MB, against 109 in Python; with the ad blocker and two sites full of ads, 66; the pages' own processes are WebKit's in both. Fair only when the rest is in
 - [ ] A person's test of every feature
+
+## Where it stands (27 Dec 2026)
+
+The commit after e16eeca is work in progress and **does not build**; e16eeca is the last that does. Written, never
+compiled or tried: the tab column with groups, spaces and dragging, split view, Peek, previews, the Ctrl+Tab cards, the
+floating video, the little window, the bookmarks bar and card, private windows, the new window/tab/app wiring.
+`aside.rs`, `signin.rs`, `dusk.rs`, `glass.rs` and `pin.rs` are empty stand-ins. Not begun: passwords, importing, the
+sync page, boards and bookmarks pages, AI models, welcome, news, skins. Next: `cargo build --release --offline` until it compiles.

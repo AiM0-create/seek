@@ -2,7 +2,7 @@
 //! page's process, and the settings every view shares.
 
 use gtk::{glib, glib::prelude::*};
-use seek_core::storage::{self, Folders};
+use seek_core::storage;
 use seek_core::{address, names, url};
 use std::path::Path;
 use std::rc::Rc;
@@ -17,13 +17,12 @@ const PAGE_MEMORY_MB: u32 = 512;
 
 pub struct Engine {
     context: webkit::WebContext,
-    pub session: webkit::NetworkSession,
     pub content: Content,
     pub settings: webkit::Settings,
 }
 
 impl Engine {
-    pub fn new(folders: &Folders, settings: &storage::Settings, shield: Rc<Shield>) -> Self {
+    pub fn new(settings: &storage::Settings, shield: Rc<Shield>) -> Self {
         let on = |key: &str| settings.values.get(key) == Some(&true.into());
 
         let mut limits = webkit::MemoryPressureSettings::new();
@@ -37,15 +36,6 @@ impl Engine {
         languages.truncate(2);
         context.set_spell_checking_languages(if languages.is_empty() { &["en_US"] } else { &languages });
 
-        let text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
-        let session = webkit::NetworkSession::new(Some(&text(folders.data.join("web"))), Some(&text(folders.cache.join("web"))));
-        session.set_itp_enabled(true); // Intelligent Tracking Prevention
-        if let Some(data) = session.website_data_manager() {
-            data.set_favicons_enabled(true);
-        }
-        if let Some(cookies) = session.cookie_manager() {
-            cookies.set_persistent_storage(&text(folders.data.join("cookies.sqlite")), webkit::CookiePersistentStorage::Sqlite);
-        }
         let shared = webkit::Settings::new();
         shared.set_enable_developer_extras(true);
         shared.set_enable_smooth_scrolling(on("smooth_scrolling"));
@@ -57,24 +47,16 @@ impl Engine {
         shared.set_media_playback_requires_user_gesture(false);
         shared.set_minimum_font_size(settings.values.get("smallest_text").and_then(|n| n.as_u64()).unwrap_or(0) as u32);
         let content = Content::new(shield, on("block_ads"), on("camera"));
-        let engine = Self { context, session, content, settings: shared };
-        engine.set_cookies(on("block_third_party_cookies"));
-        engine
+        Self { context, content, settings: shared }
     }
 
-    pub fn set_cookies(&self, block_third_party: bool) {
-        use webkit::CookieAcceptPolicy::{Always, NoThirdParty};
-        if let Some(cookies) = self.session.cookie_manager() {
-            cookies.set_accept_policy(if block_third_party { NoThirdParty } else { Always });
-        }
-    }
-
-    /// `related`: the page that opens this one, whose session and process it shares.
-    pub fn view(&self, related: Option<&webkit::WebView>, content: &webkit::UserContentManager) -> webkit::WebView {
+    /// `from`: the page that opens this one, whose session and process it shares; or
+    /// the session.
+    pub fn view(&self, from: Result<&webkit::WebView, &webkit::NetworkSession>, content: &webkit::UserContentManager) -> webkit::WebView {
         let view = webkit::WebView::builder().settings(&self.settings).user_content_manager(content).vexpand(true);
-        match related {
-            Some(related) => view.related_view(related),
-            None => view.network_session(&self.session).web_context(&self.context),
+        match from {
+            Ok(related) => view.related_view(related),
+            Err(session) => view.network_session(session).web_context(&self.context),
         }
         .build()
     }
@@ -158,4 +140,9 @@ pub fn letter(address: &str, title: &str) -> Option<String> {
         return host.chars().next().map(|c| c.to_uppercase().collect());
     }
     title.chars().find(|c| c.is_alphabetic()).map(|c| c.to_uppercase().collect())
+}
+
+/// example.co.uk of www.example.co.uk; the host itself if it has none.
+pub fn base_domain(host: &str) -> String {
+    soup::tld_get_base_domain(host).map(String::from).unwrap_or_else(|_| host.into())
 }

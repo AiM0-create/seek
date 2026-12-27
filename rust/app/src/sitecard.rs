@@ -131,14 +131,7 @@ impl SiteCard {
         }
         self.tab.set(Some(tab.clone()));
         self.anchor.set(anchor.cloned());
-        let place = anchor.filter(|a| a.is_mapped()).and_then(|a| a.compute_bounds(root));
-        let (rect, side) = match place {
-            Some(b) => (gdk::Rectangle::new(b.x() as i32, b.y() as i32, (b.width() as i32).max(1), (b.height() as i32).max(1)), side),
-            None => {
-                let corner = w.card.compute_bounds(root).map_or((8, 8), |b| (b.x() as i32, b.y() as i32));
-                (gdk::Rectangle::new(corner.0 + 24, corner.1 + 8, 1, 1), PositionType::Bottom)
-            }
-        };
+        let (rect, side) = self.place(&w, anchor.map(|a| (a, side)));
         self.popover.set_pointing_to(Some(&rect));
         self.popover.set_position(side);
         // Beside a row, its top lines up with the row's; a little off what it hangs from.
@@ -163,6 +156,17 @@ impl SiteCard {
         self.scroller.vadjustment().set_value(0.0);
         self.popover.popup();
         self.bin.come_in();
+    }
+
+    /// Where a card hanging from this goes, in the window: beside it, or in the page's
+    /// top corner when it isn't there.
+    pub fn place(&self, w: &Window, from: Option<(&gtk::Widget, PositionType)>) -> (gdk::Rectangle, PositionType) {
+        let root = w.all();
+        if let Some((b, side)) = from.filter(|(a, _)| a.is_mapped()).and_then(|(a, side)| Some((a.compute_bounds(root)?, side))) {
+            return (gdk::Rectangle::new(b.x() as i32, b.y() as i32, (b.width() as i32).max(1), (b.height() as i32).max(1)), side);
+        }
+        let corner = w.card.compute_bounds(root).map_or((8, 8), |b| (b.x() as i32, b.y() as i32));
+        (gdk::Rectangle::new(corner.0 + 24, corner.1 + 8, 1, 1), PositionType::Bottom)
     }
 
     /// Whether `widget` is what opened the card, or inside it.
@@ -300,7 +304,7 @@ impl SiteCard {
         let text = label("Keep this site awake", "card-text");
         text.set_tooltip_text(Some("Its tabs never sleep or close by themselves. They hold their memory for as long as they're open"));
         line.append(&text);
-        line.append(&switch(w.app.kept_awake(host), clone!(#[weak] w, #[to_owned] host, move |on| w.app.keep_awake(&host, on))));
+        line.append(&switch(w.app.awake_for(&w.profile.get(), host), clone!(#[weak] w, #[to_owned] host, move |on| w.app.keep_awake(&w.profile.get(), &host, on))));
         all.append(&line);
     }
 
@@ -332,7 +336,7 @@ impl SiteCard {
 
     /// What the site was allowed or refused this session.
     fn permissions(self: &Rc<Self>, all: &gtk::Box, w: &Rc<Window>, host: &str) {
-        let given = w.app.permissions.of(host);
+        let given = w.profile.get().permissions.of(host);
         if given.is_empty() {
             return;
         }
@@ -344,7 +348,7 @@ impl SiteCard {
             line.append(&gtk::Label::builder().label(if may { "Allowed" } else { "Refused" }).css_classes(["card-dim"]).build());
             let forget = pill("Forget", &format!("Ask again next time {} wants your {}", display(host), name.to_lowercase()));
             forget.connect_clicked(clone!(#[weak(rename_to = card)] self, #[weak] w, #[to_owned] host, move |_| {
-                w.app.permissions.forget(&host, kind);
+                w.profile.get().permissions.forget(&host, kind);
                 card.again();
             }));
             line.append(&forget);

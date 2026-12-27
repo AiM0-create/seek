@@ -11,10 +11,13 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 use webkit::prelude::*;
 
-use crate::ask::ask;
+use crate::actions::later;
+use crate::ask::ask_in;
+use crate::covers;
 use crate::engine::{host_of, origin, WORLD};
 use crate::pages;
 use crate::permissions;
+use crate::context;
 use crate::tab::{now, Tab};
 use crate::window::Window;
 
@@ -25,9 +28,19 @@ const STIRRED_S: f64 = 10.0 * 60.0; // a page that changed its title with nobody
 const HTTPS_WAIT: Duration = Duration::from_secs(4); // for a site that never answers over https
 const CRASHES: usize = 2; // a page that stops more often than this in CRASH_WINDOW isn't loaded again
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
-const STOPPED: &str = r#"<!doctype html><meta name="color-scheme" content="light dark"><title>This page keeps stopping</title>
+/// Other computers' files: opened by itself, a link to one tells them who you are.
+const NEVER_OUT: [&str; 14] =
+    ["smb", "cifs", "nfs", "sftp", "ftp", "ftps", "dav", "davs", "afp", "ssh", "telnet", "vnc", "rdp", "file"];
+const WEB: [&str; 9] = ["http", "https", "file", "about", "data", "blob", "javascript", "webkit", "view-source"];
+
+/// A page of Seek's own words, in place of a website's.
+fn notice(title: &str, text: &str) -> String {
+    format!(
+        r#"<!doctype html><meta name="color-scheme" content="light dark"><title>{title}</title>
 <body style="font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center">
-<h1 style="font-size:22px;margin:0 0 .4em">This page keeps stopping</h1><p style="margin:0;opacity:.7">Seek has stopped loading it. Press Ctrl+R to try again.</p>"#;
+<h1 style="font-size:22px;margin:0 0 .4em">{title}</h1><p style="margin:0;opacity:.7">{text}</p>"#
+    )
+}
 
 impl Window {
     /// Its page, if it has none yet: as it was left, or its address. In turn,
@@ -86,7 +99,7 @@ impl Window {
             Some(session) => engine.content.giving(&host, &session),
             None => engine.content.for_host(&host),
         };
-        let view = engine.view(None, &content);
+        let view = engine.view(Err(tab.profile.session()), &content);
         self.adopt(tab, &view);
         let state = tab.state.take().map(|s| glib::Bytes::from_owned(glib::base64_decode(&s)));
         if let Some(state) = state {
@@ -104,76 +117,100 @@ impl Window {
     // its process ends: that isn't news about the tab.
 
     fn adopt(self: &Rc<Self>, tab: &Rc<Tab>, view: &webkit::WebView) {
-        let w = self;
+        tab.say(None);
         tab.page.append(view);
         tab.view.set(Some(view.clone()));
         tab.here.set(String::new());
-        view.connect_uri_notify(clone!(#[weak] w, #[weak] tab, move |v| {
-            let uri = v.uri().unwrap_or_default();
+        // The tab may be in another window by then: `heard` asks it which.
+        let heard = {
+            let tab = Rc::downgrade(tab);
+            move |v: &webkit::WebView| {
+                let tab = tab.upgrade()?;
+                let w = tab.window()?;
+                tab.has(v).then_some((w, tab))
+            }
+        };
+        view.connect_uri_notify(clone!(#[strong] heard, move |v| {
+            let (uri, Some((w, tab))) = (v.uri().unwrap_or_default(), heard(v)) else { return };
             // A page on its way: its address shows when it's here.
-            if tab.has(v) && !uri.is_empty() && origin(&uri) == origin(&tab.here.get()) {
+            if !uri.is_empty() && origin(&uri) == origin(&tab.here.get()) {
                 tab.here.set(uri.to_string());
                 tab.url.set(uri.into());
                 w.changed(&tab);
             }
         }));
-        view.connect_title_notify(clone!(#[weak] w, #[weak] tab, move |v| {
-            let title = v.title().unwrap_or_default();
-            if !tab.has(v) || title.is_empty() && !tab.title.get().is_empty() && v.is_loading() {
+        view.connect_title_notify(clone!(#[strong] heard, move |v| {
+            let (title, Some((w, tab))) = (v.title().unwrap_or_default(), heard(v)) else { return };
+            if title.is_empty() && !tab.title.get().is_empty() && v.is_loading() {
                 return; // a new page is on its way: the old name until it has one
             }
             if title != tab.title.get() && now() - tab.last_active.get() > SETTLED_S && !w.on_screen(&tab) {
                 tab.stirred.set(now());
             }
-            w.app.history.borrow_mut().set_title(&tab.url.get(), &title);
+            if !title.is_empty() && !tab.profile.private {
+                tab.profile.history().borrow_mut().set_title(&tab.url.get(), &title);
+            }
             tab.title.set(title.into());
             w.changed(&tab);
         }));
-        view.connect_favicon_notify(clone!(#[weak] tab, move |v| if tab.has(v) { tab.show() }));
-        view.connect_is_playing_audio_notify(clone!(#[weak] tab, move |v| {
-            tab.sound.set_visible(v.is_playing_audio());
-            if v.is_playing_audio() {
-                tab.began.set(tab.began.get().or_else(|| Some(now())));
-            } else if tab.began.take().is_some_and(|since| now() - since >= TRACK_S) {
-                tab.heard.set(now());
-            }
+        view.connect_favicon_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) {
+            tab.favicon.set(v.favicon());
+            w.update_row(&tab);
         }));
-        view.connect_is_loading_notify(clone!(#[weak] w, #[weak] tab, move |_| w.changed(&tab)));
-        view.connect_estimated_load_progress_notify(clone!(#[weak] w, move |_| w.show_progress()));
-        view.connect_load_changed(clone!(#[weak] w, #[weak] tab, move |v, event| if tab.has(v) { w.load_changed(&tab, v, event) }));
-        view.connect_load_failed(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |v, _, uri, error| {
-            match tab.upgraded.get() {
-                Some(plain) if uri.starts_with("https:") && w.plain_http(&tab, v, &plain) => return true,
-                Some(plain) if plain == uri => return true, // stopped by try_https: https is on its way
-                _ => {}
+        view.connect_is_playing_audio_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) {
+            tab.quiet.set(false);
+            w.listen_to(&tab);
+            w.sounded(&tab);
+        }));
+        view.connect_is_loading_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.update_progress(&tab) }));
+        view.connect_estimated_load_progress_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.update_progress(&tab) }));
+        view.connect_is_web_process_responsive_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.answering(&tab, v) }));
+        view.connect_load_changed(clone!(#[strong] heard, move |v, event| if let Some((w, tab)) = heard(v) { w.load_changed(&tab, v, event) }));
+        view.connect_load_failed(clone!(#[strong] heard, move |v, _, uri, error| heard(v).is_some_and(|(w, tab)| w.load_failed(&tab, v, uri, error))));
+        view.connect_load_failed_with_tls_errors(clone!(#[strong] heard, move |v, uri, certificate, _| {
+            if let Some((w, tab)) = heard(v) {
+                w.not_proven(&tab, v, uri, certificate);
             }
-            if error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) {
-                if !v.is_loading() {
-                    w.stay(&tab); // stopped, or it became a download
+            true
+        }));
+        view.connect_permission_request(clone!(#[strong] heard, move |v, request| {
+            match heard(v) {
+                Some((_, tab)) => permissions::asked(&tab, request),
+                None => request.deny(),
+            }
+            true
+        }));
+        view.connect_enter_fullscreen(clone!(#[strong] heard, move |v| {
+            if let Some((w, tab)) = heard(v) {
+                w.page_fullscreen(Some(&tab));
+            }
+            false
+        }));
+        view.connect_leave_fullscreen(clone!(#[strong] heard, move |v| {
+            if let Some((w, tab)) = heard(v) {
+                if let Some(pair) = tab.pair.get() {
+                    pair.solo(None);
                 }
-                return false;
+                w.page_fullscreen(None);
             }
-            tab.failed.set(true);
-            tab.failing.set(true); // the page that says so is a load of its own
-            tab.url.set(uri.into());
-            v.load_alternate_html(&crate::app::failed(uri, error.message()), uri, None);
-            true
+            false
         }));
-        view.connect_load_failed_with_tls_errors(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |v, uri, certificate, _| {
-            w.not_proven(&tab, v, uri, certificate);
-            true
-        }));
-        view.connect_permission_request(clone!(#[weak] w, #[weak] tab, #[upgrade_or] false, move |_, request| {
-            permissions::asked(&w, &tab, request);
-            true
+        view.connect_context_menu(clone!(#[strong] heard, move |v, menu, hit| {
+            if let Some((w, tab)) = heard(v) {
+                context::fill(&w, &tab, menu, hit);
+            }
+            false
         }));
         if let Some(found) = view.find_controller() {
-            found.connect_counted_matches(clone!(#[weak] w, move |_, n| w.find.counted(n)));
-            found.connect_failed_to_find_text(clone!(#[weak] w, move |_| w.find.counted(0)));
+            let find = clone!(#[weak] tab, #[upgrade_or] None, move || tab.window());
+            found.connect_counted_matches(clone!(#[strong] find, move |_, n| if let Some(w) = find() { w.find.counted(n) }));
+            found.connect_failed_to_find_text(move |_| if let Some(w) = find() { w.find.counted(0) });
         }
-        view.connect_web_process_terminated(clone!(#[weak] tab, move |v, reason| {
-            if reason != webkit::WebProcessTerminationReason::TerminatedByApi && tab.has(v) {
-                tab.crashed(v);
+        view.connect_web_process_terminated(clone!(#[strong] heard, move |v, reason| {
+            if reason != webkit::WebProcessTerminationReason::TerminatedByApi {
+                if let Some((w, tab)) = heard(v) {
+                    w.crashed(&tab, v);
+                }
             }
         }));
         // What the page asks for, until it has it: a page still sending or waiting
@@ -189,25 +226,128 @@ impl Window {
                 going.borrow_mut().remove(&key);
             });
         });
-        view.connect_mouse_target_changed(clone!(#[weak] w, move |_, hit, _| {
-            let uri = hit.link_uri().filter(|_| hit.context_is_link() && w.app.is_on("status_line"));
-            if let Some(uri) = &uri {
-                let short: String = uri.chars().take(400).collect();
-                w.link.set_label(bare(&names::address(&short)));
+        view.connect_mouse_target_changed(clone!(#[strong] heard, move |v, hit, _| if let Some((w, _)) = heard(v) {
+            w.show_link(hit.link_uri().filter(|_| hit.context_is_link()).as_deref());
+        }));
+        view.connect_create(clone!(#[strong] heard, move |v, action| {
+            let (w, tab) = heard(v)?;
+            Some(w.pop_up(&tab, v, action).upcast())
+        }));
+        // The page closed itself.
+        view.connect_close(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { later(move || w.close_for_good(&tab)) }));
+        view.connect_decide_policy(clone!(#[strong] heard, move |v, decision, kind| heard(v).is_some_and(|(w, tab)| w.decide(&tab, decision, kind))));
+        // A mouse's own Back and Forward.
+        let mouse = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        mouse.connect_pressed(clone!(#[weak] tab, move |g, _, _, _| {
+            let back = match g.current_button() {
+                8 => true,
+                9 => false,
+                _ => return,
+            };
+            g.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(w) = tab.window() {
+                w.step(&tab, back);
             }
-            w.link.set_visible(uri.is_some());
         }));
-        view.connect_create(clone!(#[weak] w, #[weak] tab, #[upgrade_or] None, move |v, action| {
-            let uri = action.clone().request().and_then(|r| r.uri()).unwrap_or_default();
-            Some(w.pop_up(&tab, v, &uri).upcast())
-        }));
-        view.connect_close(clone!(#[weak] w, #[weak] tab, move |v| {
-            if tab.has(v) {
-                glib::idle_add_local_once(move || w.close_tab(&tab));
+        view.add_controller(mouse);
+        self.update_row(tab);
+    }
+
+    fn load_failed(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str, error: &glib::Error) -> bool {
+        match tab.upgraded.get() {
+            Some(plain) if uri.starts_with("https:") && self.plain_http(tab, v, &plain) => return true,
+            Some(plain) if plain == uri => return true, // stopped by try_https: https is on its way
+            _ => {}
+        }
+        let stopped = error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange);
+        if stopped {
+            if !v.is_loading() {
+                self.stay(tab); // stopped, or it became a download
+            }
+        } else {
+            tab.asked.set(None);
+            tab.url.set(uri.into());
+            tab.here.set(uri.into()); // the page saying so takes its place
+            if uri.starts_with("http") {
+                tab.failed.set(true);
+                tab.failing.set(true); // the page that says so is a load of its own
+                v.load_alternate_html(&crate::app::failed(uri, error.message()), uri, None);
+            }
+            self.changed(tab);
+        }
+        self.page_came(tab, 0);
+        self.app.release(tab);
+        !stopped && uri.starts_with("http")
+    }
+
+    /// Ask the page whether what plays in it is muted.
+    pub fn listen_to(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(view) = tab.view().filter(|v| v.is_playing_audio()) else { return };
+        ask_page(&view, "__seek.quiet()", clone!(#[weak] tab, move |quiet| {
+            if let Some(w) = tab.window().filter(|_| tab.view().is_some() && tab.quiet.replace(quiet) != quiet) {
+                w.sounded(&tab);
             }
         }));
-        view.connect_decide_policy(clone!(#[weak] w, #[upgrade_or] false, move |_, decision, kind| w.decide(decision, kind)));
-        tab.show();
+    }
+
+    /// Ask the page whether it has a video to float.
+    pub fn look_for_film(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(view) = tab.view().filter(|_| !tab.floating.get()) else { return };
+        ask_page(&view, "__seek.floats()", clone!(#[weak] tab, move |film| {
+            if let Some(w) = tab.window().filter(|_| tab.view().is_some() && !tab.floating.get() && tab.film.replace(film) != film) {
+                w.changed(&tab);
+            }
+        }));
+    }
+
+    fn sounded(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if tab.audible() && !tab.hushed.get() {
+            tab.halted.set(false); // playing again, whoever started it
+            tab.began.set(tab.began.get().or_else(|| Some(now())));
+        } else if tab.began.take().is_some_and(|since| now() - since >= TRACK_S) {
+            tab.heard.set(now());
+        }
+        self.update_row(tab);
+    }
+
+    /// Its page stopped answering, or answers again. Only that page hangs: the window
+    /// and the other tabs go on, and here is the way out.
+    fn answering(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView) {
+        if v.is_web_process_responsive() {
+            if let Some(d) = tab.stuck.take() {
+                d.close();
+            }
+            return;
+        }
+        if tab.stuck.get().is_some() || !self.on_screen(tab) {
+            return;
+        }
+        let who = Some(host_of(&tab.here.get())).filter(|h| !h.is_empty()).unwrap_or("It".into());
+        let text = format!("{who} has been busy for a while. You can wait, or stop it. Your other tabs aren't affected.");
+        let answered = clone!(#[weak] tab, #[weak] v, move |yes| {
+            tab.stuck.set(None);
+            if yes == Some(true) && tab.has(&v) {
+                v.terminate_web_process();
+                let page = notice("You stopped this page", "It wasn't responding. Press Ctrl+R to load it again.");
+                v.load_alternate_html(&page, &tab.url.get(), None);
+            }
+        });
+        tab.stuck.set(ask_in(tab, "This page isn't responding", Some(&text), "Wait", "Stop Page", true, answered));
+    }
+
+    fn crashed(&self, tab: &Rc<Tab>, view: &webkit::WebView) {
+        let often = tab.crashes.update(|all| {
+            all.retain(|t| t.elapsed() < CRASH_WINDOW);
+            all.push(Instant::now());
+            all.len() > CRASHES
+        });
+        if often {
+            tab.crashes.set(vec![]);
+            let page = notice("This page keeps stopping", "Seek has stopped loading it. Press Ctrl+R to try again.");
+            return view.load_alternate_html(&page, &tab.url.get(), None);
+        }
+        self.toast("This page stopped working, so it was reloaded");
+        glib::timeout_add_local_once(Duration::from_millis(500), clone!(#[weak] view, move || view.reload()));
     }
 
     fn load_changed(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, event: webkit::LoadEvent) {
@@ -230,11 +370,14 @@ impl Window {
             }
             webkit::LoadEvent::Committed => {
                 tab.asked.set(None);
+                tab.apps.set(None);
                 tab.upgraded.set(None);
+                tab.posting.set(false);
+                tab.film.set(false);
                 tab.reading.set(false);
                 tab.close_dialogs();
                 tab.here.set(uri.to_string());
-                let zoom = self.app.zoom_of(&host_of(&uri));
+                let zoom = tab.profile.zoom_of(&host_of(&uri));
                 if (v.zoom_level() - zoom).abs() > 1e-3 {
                     v.set_zoom_level(zoom);
                 }
@@ -244,12 +387,14 @@ impl Window {
                 if !uri.is_empty() {
                     tab.url.set(uri.into());
                 }
+                self.page_came(tab, covers::AFTER_COMMIT_MS);
             }
             webkit::LoadEvent::Finished => {
                 self.app.engine.content.given(v);
                 self.app.release(tab);
-                if !tab.failed.get() {
-                    self.app.history.borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
+                self.page_came(tab, 0);
+                if !tab.failed.get() && !tab.profile.private {
+                    tab.profile.history().borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
                 }
                 if let Some((x, y)) = tab.scroll.take() {
                     run(v, &format!("__seek.scrollTo({x},{y})"));
@@ -277,7 +422,7 @@ impl Window {
     /// fixed when a view is made: so, a new view. Whether that is so.
     fn other_way(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str) -> bool {
         let content = &self.app.engine.content;
-        if !uri.starts_with("http") || content.view_blocks(v) == content.blocks(&host_of(uri)) {
+        if !uri.starts_with("http") || tab.floating.get() || content.view_blocks(v) == content.blocks(&host_of(uri)) {
             return false;
         }
         v.stop_loading();
@@ -292,10 +437,12 @@ impl Window {
         if !tab.has(v) || self.app.find(tab.id).is_none() {
             return;
         }
+        // In the floating window it comes home first.
+        self.app.unfloat_if(tab);
         let state = tab.state_now();
         self.drop_view(tab);
         tab.url.set(uri.into());
-        let view = self.app.engine.view(None, &self.app.engine.content.for_host(&host_of(uri)));
+        let view = self.app.engine.view(Err(tab.profile.session()), &self.app.engine.content.for_host(&host_of(uri)));
         self.adopt(tab, &view);
         if let Some(state) = state {
             view.restore_session_state(&webkit::WebViewSessionState::new(&glib::Bytes::from_owned(glib::base64_decode(&state))));
@@ -313,7 +460,7 @@ impl Window {
         let Some(parts) = links::split(uri).filter(|p| p.scheme == "http") else { return false };
         let host = parts.host().unwrap_or_default();
         let usual = matches!(parts.port(), Ok(None | Some(80)));
-        if !usual || !self.app.is_on("https_first") || is_local(&host) || self.app.http_only.get().contains(&host) {
+        if !usual || tab.posting.get() || !self.app.is_on("https_first") || is_local(&host) || tab.profile.http_only.get().contains(&host) {
             return false;
         }
         let rest = uri.split_once("://").map_or("", |s| s.1);
@@ -336,7 +483,7 @@ impl Window {
             return false;
         }
         tab.upgraded.set(None);
-        self.app.http_only.update(|all| all.insert(links::split(uri).and_then(|p| p.host()).unwrap_or_default()));
+        tab.profile.http_only.update(|all| all.insert(links::split(uri).and_then(|p| p.host()).unwrap_or_default()));
         v.load_uri(uri);
         true
     }
@@ -359,14 +506,11 @@ impl Window {
         }
         let host = links::split(uri).and_then(|p| p.host()).unwrap_or_else(|| uri.into());
         v.stop_loading();
-        let number = tab.dialogs.get().iter().map(|d| d.0 + 1).max().unwrap_or(0);
-        let answered = clone!(#[weak(rename_to = w)] self, #[weak] tab, #[weak] v, #[strong] certificate, #[strong] host, #[to_owned] uri, move |yes| {
-            tab.dialogs.update(|all| all.retain(|d| d.0 != number));
-            if !tab.has(&v) {
-                return;
-            }
+        let answered = clone!(#[weak] tab, #[weak] v, #[strong] certificate, #[strong] host, #[to_owned] uri, move |yes| {
+            let Some(w) = tab.window().filter(|_| tab.has(&v)) else { return };
+            w.app.release(&tab); // WebKit says no more about it
             if yes == Some(true) {
-                w.app.engine.session.allow_tls_certificate_for_host(&certificate, &host);
+                tab.profile.session().allow_tls_certificate_for_host(&certificate, &host);
                 tab.asked.set(Some(uri.clone()));
                 tab.url.set(uri.clone());
                 v.load_uri(&uri);
@@ -376,16 +520,15 @@ impl Window {
         });
         let text = "Its certificate isn't valid, so someone could be reading or changing what you send it. Continue only if you know this \
                     site, like a device on your own network.";
-        let d = ask(&self.win, &format!("{host} isn't proving who it is"), Some(text), "Go Back", "Continue Anyway", false, answered);
-        tab.dialogs.update(|all| all.push((number, d)));
+        ask_in(tab, &format!("{host} isn't proving who it is"), Some(text), "Go Back", "Continue Anyway", true, answered);
     }
 
     /// The link that opened this tab was a file, which is being written: back to
     /// where it was. Any sooner, and the download would go with the tab.
     pub fn only_a_download(self: &Rc<Self>, tab: &Rc<Tab>) {
-        let Some(opener) = tab.tied.get() else { return };
+        let Some(opener) = tab.brought_by.get() else { return };
         if tab.here.get() == "about:blank" {
-            if let Some(opener) = opener.upgrade().filter(|_| self.on_screen(tab)) {
+            if let Some(opener) = opener.upgrade().filter(|o| self.has(o) && self.active().is_some_and(|a| Rc::ptr_eq(&a, tab))) {
                 self.select(&opener);
             }
             self.close_without_trace(tab);
@@ -393,14 +536,19 @@ impl Window {
     }
 
     /// The page `opener` opens a tab: its process is the new page's too.
-    fn pop_up(self: &Rc<Self>, opener: &Rc<Tab>, v: &webkit::WebView, uri: &str) -> webkit::WebView {
+    fn pop_up(self: &Rc<Self>, opener: &Rc<Tab>, v: &webkit::WebView, action: &webkit::NavigationAction) -> webkit::WebView {
+        let uri = action.clone().request().and_then(|r| r.uri()).unwrap_or_default();
+        let after = self.peek_opens(opener, action);
         let engine = &self.app.engine;
-        let view = engine.view(Some(v), &engine.content.for_host(&host_of(uri)));
-        let at = self.tabs.get().iter().position(|t| Rc::ptr_eq(t, opener)).map(|i| i + 1);
+        let view = engine.view(Ok(v), &engine.content.for_host(&host_of(&uri)));
         // Blank until its page comes: until then the opener can write in it.
-        let tab = self.add(&json!({"url": "about:blank", "title": "", "pinned": false}), at);
+        let tab = self.add(&json!({"url": "about:blank", "title": "", "pinned": false}), Some(&after));
+        self.refresh_rows(true);
         self.adopt(&tab, &view);
         tab.here.set("about:blank".into());
+        if !uri.is_empty() && uri != "about:blank" {
+            tab.brought_by.set(Some(Rc::downgrade(opener)));
+        }
         let mut kin = opener.kin.get();
         if kin.is_empty() {
             kin.push(Rc::downgrade(opener));
@@ -410,35 +558,95 @@ impl Window {
             t.kin.set(kin.clone());
         }
         tab.tied.set(Some(Rc::downgrade(opener))); // until its page says otherwise
-        self.select(&tab);
+        self.show_tab(&tab);
         view
     }
 
-    fn decide(self: &Rc<Self>, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
-        match kind {
-            webkit::PolicyDecisionType::Response => {
-                let response = decision.downcast_ref::<webkit::ResponsePolicyDecision>();
-                if response.is_some_and(|r| !r.is_mime_type_supported() && r.is_main_frame_main_resource()) {
-                    decision.download();
-                    return true;
-                }
+    fn decide(self: &Rc<Self>, tab: &Rc<Tab>, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
+        if kind == webkit::PolicyDecisionType::Response {
+            let response = decision.downcast_ref::<webkit::ResponsePolicyDecision>();
+            let web = |r: &webkit::ResponsePolicyDecision| r.response().and_then(|r| r.uri()).is_some_and(|u| u.starts_with("http"));
+            let file = response.is_some_and(|r| !r.is_mime_type_supported() && web(r));
+            if file {
+                decision.download();
             }
-            webkit::PolicyDecisionType::NavigationAction => {
-                let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|d| d.navigation_action());
-                let Some(action) = action.filter(|a| a.is_user_gesture()) else { return false };
-                // The middle button, or Ctrl: in a tab behind this one.
-                let behind = action.mouse_button() == 2 || action.modifiers() & gdk::ModifierType::CONTROL_MASK.bits() != 0;
-                if behind && action.navigation_type() == webkit::NavigationType::LinkClicked {
-                    if let Some(uri) = action.request().and_then(|r| r.uri()) {
-                        decision.ignore();
-                        self.open_tab(&uri, false);
-                        return true;
-                    }
-                }
-            }
-            _ => {}
+            return file;
         }
-        false
+        let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|d| d.navigation_action());
+        let Some(mut action) = action else { return false };
+        let Some(request) = action.request() else { return false };
+        let uri = request.uri().unwrap_or_default();
+        let scheme = uri.split(':').next().unwrap_or("").to_lowercase();
+        if scheme == "seek" {
+            decision.ignore(); // a website has no business opening Seek's pages
+            return true;
+        }
+        tab.posting.set(request.http_method().is_some_and(|m| m == "POST"));
+        if tab.posting.get() || action.navigation_type() == webkit::NavigationType::FormSubmitted {
+            self.form_sent(tab);
+        }
+        if !WEB.contains(&scheme.as_str()) {
+            self.ask_outside(tab, &uri, &scheme, action.is_user_gesture());
+            decision.ignore();
+            return true;
+        }
+        // A link click, in this page or for a new window (target=_blank).
+        if action.navigation_type() != webkit::NavigationType::LinkClicked {
+            return false;
+        }
+        let held = gdk::ModifierType::from_bits_truncate(action.modifiers());
+        let shift = held.contains(gdk::ModifierType::SHIFT_MASK);
+        if action.mouse_button() == 2 || held.contains(gdk::ModifierType::CONTROL_MASK) {
+            self.open_from(&uri, tab, shift);
+        } else if held.contains(gdk::ModifierType::ALT_MASK) {
+            self.open_beside(&uri, tab);
+        } else if shift && self.app.is_on("peek") {
+            self.peek_at(&uri, tab);
+        } else if shift {
+            self.open_after(&uri, Some(tab), true);
+        } else {
+            return false;
+        }
+        decision.ignore();
+        true
+    }
+
+    /// A link another app opens. The site is asked about by name first: any page, or
+    /// an ad in it, can send one.
+    fn ask_outside(self: &Rc<Self>, tab: &Rc<Tab>, uri: &str, scheme: &str, gesture: bool) {
+        if NEVER_OUT.contains(&scheme) || uri.is_empty() {
+            return;
+        }
+        if scheme == "mailto" && gesture {
+            return self.open_outside(uri, scheme);
+        }
+        // Refused before for this page, unless this one was clicked; or asked now.
+        if tab.apps.get() == Some(true) || tab.apps.get() == Some(false) && !gesture {
+            return;
+        }
+        let Some(app) = gtk::gio::AppInfo::default_for_uri_scheme(scheme) else {
+            if gesture {
+                self.toast(&format!("No app opens {scheme}: links"));
+            }
+            return;
+        };
+        tab.apps.set(Some(true));
+        let who = Some(host_of(&tab.here.get())).filter(|h| !h.is_empty()).unwrap_or("This page".into());
+        let w = self;
+        let answered = clone!(#[weak] w, #[weak] tab, #[to_owned] uri, #[to_owned] scheme, move |yes| {
+            tab.apps.set(if yes == Some(true) { None } else { Some(false) });
+            if yes == Some(true) {
+                w.open_outside(&uri, &scheme);
+            }
+        });
+        ask_in(tab, &format!("Open {}?", app.display_name()), Some(&format!("{who} wants to open a link in it.")), "Cancel", "Open", false, answered);
+    }
+
+    fn open_outside(self: &Rc<Self>, uri: &str, scheme: &str) {
+        let (w, scheme) = (self, scheme.to_string());
+        gtk::UriLauncher::new(uri).launch(Some(&self.win), None::<&gtk::gio::Cancellable>, clone!(#[weak] w, move |said| if said.is_err() {
+            w.toast(&format!("No app opens {scheme}: links"));
+        }));
     }
 
     /// Somebody said so.
@@ -455,11 +663,13 @@ impl Window {
         let off = webkit::MediaCaptureState::None;
         let captures = [v.camera_capture_state(), v.microphone_capture_state(), v.display_capture_state()];
         let kin: Vec<_> = tab.kin.get().iter().filter_map(Weak::upgrade).filter(|t| !Rc::ptr_eq(t, tab)).collect();
-        let host = host_of(&tab.url.get());
         let sending = |since: &Option<Instant>| since.is_some_and(|s| s.elapsed() < SENDING);
         self.on_screen(tab)
             || tab.pinned.get()
-            || self.app.kept_awake(&host)
+            || self.app.kept_awake(tab)
+            || tab.floating.get()
+            || !tab.dialogs.get().is_empty()
+            || tab.halted.get()
             || v.is_playing_audio()
             || captures.iter().any(|state| *state != off)
             || v.is_loading()
@@ -473,6 +683,10 @@ impl Window {
     /// `early` when it is busy either.
     pub async fn sleep(self: Rc<Self>, tab: Rc<Tab>, early: bool) {
         let Some(view) = tab.view() else { return self.app.release(&tab) };
+        if tab.floating.get() {
+            return;
+        }
+        covers::save(&tab, &view).await;
         let state = tab.state_now();
         let busy = if early { "await __seek.busy() || " } else { "" }; // asked last, typed() is what was typed meanwhile too
         let ask = format!(
@@ -504,8 +718,12 @@ impl Window {
         let Some(view) = tab.view.take() else { return };
         tab.going.set(Default::default());
         tab.began.set(None);
-        tab.sound.set_visible(false);
-        tab.page.remove(&view);
+        tab.halted.set(false);
+        tab.hushed.set(false);
+        if view.parent().as_ref() == Some(tab.page.upcast_ref()) {
+            tab.page.remove(&view);
+        }
+        tab.say(Some(&glib::markup_escape_text(&tab.shown_title())));
         self.app.engine.content.let_go(&view);
         let kin: Vec<_> = tab.kin.take().iter().filter_map(Weak::upgrade).filter(|t| !Rc::ptr_eq(t, tab)).collect();
         tab.tied.set(None);
@@ -538,21 +756,14 @@ impl Tab {
         let shares = |t: &Weak<Tab>| t.upgrade().is_some_and(|t| t.id != self.id && t.view().is_some());
         !self.going.get().borrow().is_empty() || now() - self.stirred.get() < STIRRED_S || self.kin.get().iter().any(shares)
     }
-
-    fn crashed(&self, view: &webkit::WebView) {
-        let often = self.crashes.update(|all| {
-            all.retain(|t| t.elapsed() < CRASH_WINDOW);
-            all.push(Instant::now());
-            all.len() > CRASHES
-        });
-        if often {
-            self.crashes.set(vec![]);
-            return view.load_alternate_html(STOPPED, &self.url.get(), None);
-        }
-        glib::timeout_add_local_once(Duration::from_millis(500), clone!(#[weak] view, move || view.reload()));
-    }
 }
 
 pub fn run(view: &webkit::WebView, script: &str) {
     view.evaluate_javascript(script, Some(WORLD), None, None::<&gtk::gio::Cancellable>, |_| {});
+}
+
+/// What the page answers to a yes-or-no question; no when it can't.
+pub fn ask_page(view: &webkit::WebView, script: &str, said: impl FnOnce(bool) + 'static) {
+    let none = None::<&gtk::gio::Cancellable>;
+    view.evaluate_javascript(script, Some(WORLD), None, none, move |v| said(v.is_ok_and(|v| v.to_boolean())));
 }

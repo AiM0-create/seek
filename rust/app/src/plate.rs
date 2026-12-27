@@ -121,6 +121,37 @@ pub fn steps(values: &'static [i64], chosen: i64, default: i64, text: fn(i64) ->
     all
 }
 
+/// A field for a name of at most so many letters.
+pub fn name_entry(text: &str, most: usize) -> gtk::Entry {
+    gtk::Entry::builder().text(text).max_length(most as i32).placeholder_text("Name").build()
+}
+
+/// A question with something to fill in. done() with what is in `entry`, trimmed,
+/// once it is agreed to; Return agrees.
+pub fn form(
+    parent: &impl IsA<gtk::Widget>, title: &str, text: &str, content: &impl IsA<gtk::Widget>, yes: &str, entry: Option<&gtk::Entry>,
+    done: impl FnOnce(String) + 'static,
+) -> adw::AlertDialog {
+    let d = adw::AlertDialog::new(Some(title), Some(text).filter(|t| !t.is_empty()));
+    d.set_extra_child(Some(content));
+    d.add_responses(&[("cancel", "Cancel"), ("yes", yes)]);
+    d.set_response_appearance("yes", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("yes"));
+    d.set_close_response("cancel");
+    let entry = entry.cloned();
+    if let Some(e) = &entry {
+        e.set_activates_default(true);
+    }
+    let field = entry.clone();
+    d.clone().choose(Some(parent), None::<&gtk::gio::Cancellable>, move |said| if said == "yes" {
+        done(field.map(|e| e.text().trim().to_string()).unwrap_or_default());
+    });
+    if let Some(e) = entry {
+        e.grab_focus();
+    }
+    d
+}
+
 /// A row of a card: a title, a quieter line under it, what goes at its end.
 #[derive(Clone)]
 pub struct Line {

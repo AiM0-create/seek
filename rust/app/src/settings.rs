@@ -11,7 +11,10 @@ use crate::ask::ask;
 use crate::engine::host_of;
 use crate::page::run;
 use crate::tab::now;
-use crate::ease;
+use crate::profile::Profile;
+use crate::tab::Tab;
+use crate::window::Window;
+use crate::{ease, glass};
 
 impl App {
     pub fn read(&self, name: &str) -> Option<Value> {
@@ -53,10 +56,19 @@ impl App {
                 "dark" => adw::ColorScheme::ForceDark,
                 _ => adw::ColorScheme::Default,
             }),
-            "show_address" => self.windows.get().iter().for_each(|w| w.show_bar()),
+            "show_address" => self.windows.get().iter().filter(|w| !w.card.has_css_class("bare")).for_each(|w| w.show_bar()),
             "smooth_scrolling" => web.set_enable_smooth_scrolling(on),
             "smallest_text" => web.set_minimum_font_size(self.number(key) as u32),
-            "block_third_party_cookies" => self.engine.set_cookies(on),
+            "block_third_party_cookies" => {
+                self.profiles.get().values().chain(self.private.get().iter()).for_each(|p| p.apply_cookies());
+            }
+            "bookmarks_bar" => {
+                // A page in full screen gets it back afterwards.
+                self.windows.get().iter().filter(|w| !w.card.has_css_class("bare")).for_each(|w| w.show_marks(on));
+            }
+            "sidebar_side" => self.windows.get().iter().for_each(|w| w.set_column_side(&self.text(key))),
+            "darken_pages" | "darken_sites" => self.dusk.refresh(self),
+            "glass" | "glass_strength" | "glass_texture" => glass::show(self),
             "block_ads" => {
                 self.engine.content.block_ads.set(on);
                 self.shield.tell_pages(on);
@@ -73,6 +85,9 @@ impl App {
     pub fn ask_restart(self: &Rc<Self>, title: &str) {
         let Some(w) = self.front() else { return };
         let mut text = "It counts once Seek has started again. Your tabs come back.".to_string();
+        if !self.main_windows(true).is_empty() {
+            text += " Private windows close for good.";
+        }
         if self.downloads.items.get().iter().any(|i| i.state() == seek_core::downloads::State::Underway) {
             text += " The downloads under way stop.";
         }
@@ -85,24 +100,33 @@ impl App {
 
     // -- forgetting ---------------------------------------------------------------------
 
-    pub fn clear_history(&self) {
-        self.history.borrow_mut().clear(None);
+    /// ", in <this space>" where others keep theirs.
+    pub fn whose(&self, w: &Window) -> String {
+        let spaces = self.spaces.borrow();
+        let several = spaces.list.iter().any(|s| s.profile != spaces.list[0].profile);
+        if !several || w.space.get().is_empty() {
+            return String::new();
+        }
+        let names: Vec<_> = spaces.using(&w.profile.get().key).iter().map(|s| s.name.clone()).collect();
+        format!(" in {}", names.join(", "))
+    }
+
+    pub fn clear_history(&self, profile: &Profile) {
+        profile.history().borrow_mut().clear(None);
         for name in ["session.json", "archive.json"] {
             storage::forget_copies(&self.folders.data.join(name));
         }
+        self.dusk.forget();
+        self.empty_covers(); // pictures of pages, too
         self.toast("History cleared");
     }
 
-    pub fn clear_site_data(self: &Rc<Self>) {
-        let Some(data) = self.engine.session.website_data_manager() else { return };
+    pub fn clear_site_data(self: &Rc<Self>, profile: &Rc<Profile>) {
         let app = self;
-        let said = clone!(#[weak] app, move |said: Result<(), glib::Error>| match said {
+        profile.clear(clone!(#[weak] app, move |said| match said {
             Ok(()) => app.toast("Cookies and site data cleared"),
             Err(e) => app.toast(&format!("Couldn't clear site data: {}", e.message())),
-        });
-        let said = glib::thread_guard::ThreadGuard::new(said); // it is called on this thread, though the binding doesn't know
-        let all = webkit::WebsiteDataTypes::all();
-        data.clear(all, glib::TimeSpan::from_seconds(0), None::<&gtk::gio::Cancellable>, move |r| (said.into_inner())(r));
+        }));
     }
 
     /// The tabs Seek closed by itself, latest first.
@@ -116,21 +140,20 @@ impl App {
 
     // -- kept for a site --------------------------------------------------------------------
 
-    pub fn zoom_of(&self, host: &str) -> f64 {
-        self.zooms.borrow().get(host)
+    pub fn awake_for(&self, profile: &Profile, host: &str) -> bool {
+        profile.awake.get().contains(host)
+            || self.settings.borrow().values["awake_sites"].as_array().is_some_and(|s| s.iter().any(|x| x == host))
     }
 
-    pub fn keep_zoom(&self, host: &str, zoom: f64) {
-        self.zooms.borrow_mut().set(host, zoom);
-        let record = self.zooms.borrow().record();
-        self.write("zoom.json", record, false);
+    pub fn kept_awake(&self, tab: &Tab) -> bool {
+        self.awake_for(&tab.profile, &host_of(&tab.url.get()))
     }
 
-    pub fn kept_awake(&self, host: &str) -> bool {
-        self.settings.borrow().values["awake_sites"].as_array().is_some_and(|s| s.iter().any(|x| x == host))
-    }
-
-    pub fn keep_awake(self: &Rc<Self>, host: &str, on: bool) {
+    pub fn keep_awake(self: &Rc<Self>, profile: &Profile, host: &str, on: bool) {
+        profile.awake.update(|all| if on && profile.private { all.insert(host.to_string()) } else { all.remove(host) });
+        if on && profile.private {
+            return; // written nowhere
+        }
         let mut sites: Vec<String> = {
             let settings = self.settings.borrow();
             settings.values["awake_sites"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(String::from)).collect()
@@ -193,6 +216,11 @@ impl App {
                 self.hidden_changed();
             }
             Some("picker-done") => self.picking.set(None),
+            Some("dusk") => self.dusk.heard(self, &said),
+            Some("forms") => self.forms_heard(&said),
+            // They don't say whose they are.
+            Some("sound") => self.all_tabs().iter().for_each(|(w, t)| w.listen_to(t)),
+            Some("film") => self.all_tabs().iter().for_each(|(w, t)| w.look_for_film(t)),
             Some("camera-off") => self.camera_wanted(said["host"].as_str().unwrap_or("")),
             _ => {}
         }
@@ -202,7 +230,7 @@ impl App {
     /// a site.
     fn camera_wanted(self: &Rc<Self>, host: &str) {
         let Some(w) = self.front() else { return };
-        let there = w.active().is_some_and(|t| host_of(&t.here.get()) == host);
+        let there = w.page_tab().is_some_and(|t| host_of(&t.here.get()) == host);
         if host.is_empty() || !there || self.is_on("camera") || !self.told_camera.update(|all| all.insert(host.to_string())) {
             return;
         }

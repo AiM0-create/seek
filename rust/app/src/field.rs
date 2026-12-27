@@ -196,7 +196,7 @@ impl Field {
             return None;
         }
         let w = self.window()?;
-        address::site_for(&self.own(), |h| w.app.history.borrow_mut().visits(h))
+        address::site_for(&self.own(), |h| w.profile.get().history().borrow_mut().visits(h))
     }
 
     fn step(&self, by: i32) {
@@ -269,12 +269,12 @@ impl Field {
             if !typed.is_empty() {
                 rows.push(row("system-search-symbolic", format!("Search {} for “{typed}”", site.name), "", Target::Url(site.url(typed))));
             }
-            let past = w.app.history.borrow().searches(site, typed, if typed.is_empty() { 5 } else { 3 });
+            let past = w.profile.get().history().borrow().searches(site, typed, if typed.is_empty() { 5 } else { 3 });
             let past = past.into_iter().filter(|p| p != typed);
             rows.extend(past.map(|p| row("document-open-recent-symbolic", p.clone(), site.name, Target::Url(site.url(&p)))));
         } else if !typed.is_empty() {
             let (mut url, mut is_search) = address_for(text, &w.app.settings.borrow());
-            let past = w.app.history.borrow_mut().search(text, 8);
+            let past = w.profile.get().history().borrow_mut().search(text, 8);
             if let Some((first, _)) = past.first().filter(|_| complete && !text.contains(' ') && !text.contains("://")) {
                 // Finish the address from history, as it is typed.
                 let (whole, low) = (bare(first).trim_end_matches('/'), typed.to_lowercase());

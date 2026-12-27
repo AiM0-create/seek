@@ -10,11 +10,17 @@ use std::time::{Duration, Instant};
 
 const QUIET: Duration = Duration::from_millis(1500);
 const LIGHT_MS: u32 = 160;
+const QUICK_MS: u32 = 140;
 
 /// (response in seconds, damping)
 pub type Kind = (f64, f64);
 pub const GLIDE: Kind = (0.34, 0.82);
 pub const SETTLE: Kind = (0.30, 0.86);
+pub const PRESS: Kind = (0.22, 0.9);
+pub const OUT: Kind = (0.14, 0.86);
+pub const IN: Kind = (0.13, 1.0);
+/// No spring: there in QUICK_MS.
+pub const QUICK: Kind = (0.0, 0.0);
 
 thread_local!(static ENDS: Cell<Option<Instant>> = const { Cell::new(None) });
 
@@ -47,9 +53,10 @@ pub fn animate(widget: &impl IsA<gtk::Widget>, from: f64, to: f64, kind: Kind, s
     }
     let target = adw::CallbackAnimationTarget::new(step);
     let (response, damping) = kind;
-    let animation: adw::Animation = if light() {
-        note(LIGHT_MS);
-        adw::TimedAnimation::builder().widget(widget).value_from(from).value_to(to).duration(LIGHT_MS).target(&target).build().upcast()
+    let animation: adw::Animation = if kind == QUICK || light() {
+        let ms = if kind == QUICK { QUICK_MS } else { LIGHT_MS };
+        note(ms);
+        adw::TimedAnimation::builder().widget(widget).value_from(from).value_to(to).duration(ms).target(&target).build().upcast()
     } else {
         let params = adw::SpringParams::new(damping, 1.0, (2.0 * PI / response).powi(2));
         let spring = adw::SpringAnimation::new(widget, from, to, params, target);
@@ -58,6 +65,42 @@ pub fn animate(widget: &impl IsA<gtk::Widget>, from: f64, to: f64, kind: Kind, s
     };
     animation.play();
     Some(animation)
+}
+
+/// One thing that moves: starting it again, or stopping it, leaves it where it is
+/// and the end of the last move untold.
+#[derive(Default)]
+pub struct Moving(std::cell::RefCell<Option<adw::Animation>>);
+
+impl Moving {
+    /// Whether one was running.
+    pub fn stop(&self) -> bool {
+        self.0.take().is_some_and(|a| {
+            let ran = a.state() == adw::AnimationState::Playing;
+            a.pause();
+            ran
+        })
+    }
+
+    pub fn go(&self, widget: &impl IsA<gtk::Widget>, from: f64, to: f64, kind: Kind, step: impl Fn(f64) + 'static, done: impl FnOnce() + 'static) {
+        self.stop();
+        match animate(widget, from, to, kind, step) {
+            Some(animation) => {
+                let done = Cell::new(Some(done));
+                animation.connect_done(move |_| if let Some(done) = done.take() { done() });
+                self.0.replace(Some(animation));
+            }
+            None => done(),
+        }
+    }
+
+    /// Not past its end on the way, for what can't be less than nothing.
+    pub fn go_clamped(&self, widget: &impl IsA<gtk::Widget>, from: f64, to: f64, kind: Kind, step: impl Fn(f64) + 'static) {
+        self.go(widget, from, to, kind, step, || {});
+        if let Some(spring) = self.0.borrow().as_ref().and_then(|a| a.downcast_ref::<adw::SpringAnimation>()) {
+            spring.set_clamp(true);
+        }
+    }
 }
 
 glib::wrapper! {
@@ -89,6 +132,23 @@ impl ScaleBin {
         };
         show(0.0);
         glib::subclass::prelude::ObjectSubclassIsExt::imp(self).moving.replace(animate(self, 0.0, 1.0, SETTLE, show));
+    }
+
+    /// It gives a little under a press, and comes back.
+    pub fn press(&self, down: bool) {
+        let own = glib::subclass::prelude::ObjectSubclassIsExt::imp(self);
+        let bin = self.downgrade();
+        let show = move |v: f64| {
+            if let Some(bin) = bin.upgrade() {
+                glib::subclass::prelude::ObjectSubclassIsExt::imp(&bin).scale.set(v as f32);
+                bin.queue_allocate();
+            }
+        };
+        let from = own.scale.get().into();
+        if let Some(moving) = own.moving.take() {
+            moving.pause();
+        }
+        own.moving.replace(animate(self, from, if down { 0.97 } else { 1.0 }, PRESS, show));
     }
 
     /// Fully there at once, whatever was moving.

@@ -78,7 +78,7 @@ impl Here {
     pub fn link(&self, line: &plate::Line, url: &str) -> gtk::Button {
         let open = |select: bool| {
             let (here, url) = (self.clone(), url.to_string());
-            move || here.with(|w, tab| drop(w.open_beside(&url, tab, select)))
+            move || here.with(|w, tab| drop(w.open_after(&url, Some(tab), select)))
         };
         let b = plate::pressed(line, open(true));
         let (aside, behind) = (gtk::GestureClick::builder().button(2).build(), open(false));

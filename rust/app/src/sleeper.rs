@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::App;
-use crate::engine::host_of;
 use crate::tab::{now, Tab};
 use crate::window::Window;
 
@@ -128,8 +127,8 @@ impl App {
         }
         for w in self.windows.get() {
             let mut closed = 0;
-            for tab in w.tabs.get() {
-                let kept = w.on_screen(&tab) || tab.pinned.get() || self.kept_awake(&host_of(&tab.url.get()));
+            for tab in w.all_tabs() {
+                let kept = w.on_screen(&tab) || tab.pinned.get() || self.kept_awake(&tab);
                 if kept || tab.last_active.get() > now() - wait {
                     continue;
                 }

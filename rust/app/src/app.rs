@@ -2,10 +2,10 @@
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, glib::clone};
-use seek_core::history::History;
-use seek_core::storage::{Folders, Settings, Store, Zoom};
+use seek_core::spaces::{self, Spaces};
+use seek_core::storage::{Folders, Settings, Store};
 use seek_core::{address, loadqueue, memory, session};
-use serde_json::Value;
+use serde_json::{Value};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
@@ -16,18 +16,22 @@ use crate::downloads::Downloads;
 use crate::engine::{host_of, Engine};
 use crate::field::Mode;
 use crate::held::Held;
-use crate::permissions::Permissions;
-use crate::settings::{hidden_from, zooms_from};
+use crate::cookies::last_look;
+use crate::dusk::Dusk;
+use crate::float::Floating;
+use crate::profile::Profile;
+use crate::settings::hidden_from;
 use crate::shield::Shield;
 use crate::tab::Tab;
+use crate::timer::Timer;
+use crate::watchers::Watchers;
 use crate::window::Window;
 
-const SAVE_DELAY: Duration = Duration::from_millis(1500);
+const SAVE_DELAY: u64 = 1500;
 
 pub struct App {
     pub gtk: adw::Application,
     pub settings: RefCell<Settings>,
-    pub history: RefCell<History>,
     pub engine: Engine,
     pub shield: Rc<Shield>,
     /// Whose turn it is to load (sleeper.rs).
@@ -36,22 +40,31 @@ pub struct App {
     /// Tabs are being put to sleep.
     pub at_it: Cell<bool>,
     pub downloads: Downloads,
-    pub permissions: Permissions,
+    pub spaces: RefCell<Spaces>,
+    pub spaces_watchers: Watchers,
+    /// By their key; made the first time.
+    pub profiles: Held<BTreeMap<String, Rc<Profile>>>,
+    /// The private windows', for as long as there is one.
+    pub private: Held<Option<Rc<Profile>>>,
+    pub floating: Held<Option<Floating>>,
+    pub dusk: Dusk,
     /// What you've hidden: site to selectors.
     pub hidden: Held<BTreeMap<String, Vec<String>>>,
-    pub zooms: RefCell<Zoom>,
     /// The tab in which something to hide is being picked.
     pub picking: Cell<Option<u64>>,
     pub told_camera: Held<BTreeSet<String>>,
-    /// Hosts found to have no https, until Seek quits.
-    pub http_only: Held<BTreeSet<String>>,
     pub store: RefCell<Store>,
     pub folders: Folders,
     pub windows: Held<Vec<Rc<Window>>>,
     /// Start again once it has quit.
     pub again: Cell<bool>,
-    saving: Cell<bool>,
+    saving: Timer,
     quitting: Cell<bool>,
+    restoring: Cell<bool>,
+    /// An ordinary window has opened: the session is ours to write.
+    had_main: Cell<bool>,
+    /// Seek has started itself again: the tabs come back whatever Settings says.
+    came_again: bool,
 }
 
 pub fn run() -> glib::ExitCode {
@@ -75,7 +88,7 @@ pub fn run() -> glib::ExitCode {
     let code = gtk.run();
     if app.get().is_some_and(|app| app.again.get()) {
         if let Ok(seek) = std::env::current_exe() {
-            let trouble = std::process::Command::new(seek).exec(); // comes back only if it fails
+            let trouble = std::process::Command::new(seek).env("SEEK_AGAIN", "1").exec(); // comes back only if it fails
             eprintln!("seek: couldn't start again: {trouble}");
         }
     }
@@ -85,6 +98,8 @@ pub fn run() -> glib::ExitCode {
 impl App {
     fn new(gtk: &adw::Application) -> Result<Self, Box<dyn std::error::Error>> {
         glib::set_application_name("Seek");
+        // GTK would add this to the icon theme, throwing it away and loading it again.
+        gtk.set_resource_base_path(None);
         let folders = Folders::new()?;
         let store = Store::default();
         let settings = Settings::parse(store.read(&folders.config.join("settings.json")));
@@ -96,36 +111,51 @@ impl App {
         let shield = Shield::new(&folders.data, &store, settings.values["block_ads"] == Value::Bool(true))?;
         Ok(Self {
             gtk: gtk.clone(),
-            history: RefCell::new(History::open(&folders.data.join("history.sqlite"))?),
-            engine: Engine::new(&folders, &settings, shield.clone()),
+            engine: Engine::new(&settings, shield.clone()),
             shield,
             queue: RefCell::new(loadqueue::LoadQueue::new(loadqueue::turns())),
             looking: Cell::new(false),
             at_it: Cell::new(false),
             settings: RefCell::new(settings),
             downloads: Downloads::default(),
-            permissions: Permissions::default(),
+            spaces: RefCell::new(Spaces::parse(store.read(&folders.data.join("spaces.json")).as_ref())),
+            spaces_watchers: Watchers::default(),
+            profiles: Held::default(),
+            private: Held::default(),
+            floating: Held::default(),
+            dusk: Dusk::default(),
             hidden: Held::new(hidden_from(store.read(&folders.data.join("hidden.json")))),
-            zooms: RefCell::new(zooms_from(store.read(&folders.data.join("zoom.json")))),
             picking: Cell::new(None),
             told_camera: Held::default(),
-            http_only: Held::default(),
             again: Cell::new(false),
             store: RefCell::new(store),
             folders,
             windows: Held::default(),
-            saving: Cell::new(false),
+            saving: Timer::default(),
             quitting: Cell::new(false),
+            restoring: Cell::new(false),
+            had_main: Cell::new(false),
+            came_again: std::env::var_os("SEEK_AGAIN").is_some(),
         })
     }
 
     /// What it hears, and the settings that are at work from the start.
     fn begin(self: &Rc<Self>) {
         let app = self;
+        std::env::remove_var("SEEK_AGAIN");
+        // Logging out and shutting down are quitting, with everything kept.
+        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            glib::unix_signal_add_local(sig, clone!(#[weak] app, #[upgrade_or] glib::ControlFlow::Break, move || {
+                app.quit();
+                glib::ControlFlow::Break
+            }));
+        }
+        self.store.borrow_mut().on_trouble = Some(Box::new(clone!(#[weak] app, move |text: &str| app.cant_save(text))));
+        self.empty_covers();
+        self.clear_gone();
         self.read_downloads();
-        self.engine.session.connect_download_started(clone!(#[weak] app, move |_, download| app.download_started(download, false)));
         self.engine.content.heard.set(Some(Rc::new(clone!(#[weak] app, move |said: &str| app.heard(said)))));
-        for key in ["theme", "colour_help", "strong_contrast", "underline_links"] {
+        for key in ["theme", "colour_help", "strong_contrast", "underline_links", "glass", "darken_pages"] {
             self.setting_came(key);
         }
         if self.is_on("less_motion") {
@@ -133,21 +163,132 @@ impl App {
         }
     }
 
-    fn activate(self: &Rc<Self>) {
-        if let Some(w) = self.front() {
-            return w.win.present();
-        }
-        if !self.restore() {
-            self.fresh_window();
+    /// Said once in a while: with a full disk every save fails.
+    fn cant_save(self: &Rc<Self>, text: &str) {
+        thread_local!(static SAID: Cell<Option<std::time::Instant>> = const { Cell::new(None) });
+        if SAID.get().is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+            SAID.set(Some(std::time::Instant::now()));
+            let (app, text) = (self, text.to_string());
+            crate::actions::later(clone!(#[weak] app, move || app.toast(&text)));
         }
     }
 
-    fn open(self: &Rc<Self>, files: &[gio::File]) {
-        let w = self.front().or_else(|| self.restore().then(|| self.front()).flatten()).unwrap_or_else(|| self.new_window());
-        for (i, file) in files.iter().enumerate() {
-            w.open_tab(&file.uri(), i + 1 == files.len());
+    pub fn empty_covers(&self) {
+        let _ = std::fs::remove_dir_all(self.folders.cache.join("covers"));
+    }
+
+    // -- spaces and their profiles ------------------------------------------------------
+
+    /// The folders of profiles deleted last time, which were still in use then.
+    fn clear_gone(&self) {
+        if self.spaces.borrow().gone.is_empty() {
+            return;
         }
-        w.win.present();
+        for key in std::mem::take(&mut self.spaces.borrow_mut().gone) {
+            if let Some((data, cache)) = spaces::folders(&self.folders, &key).filter(|_| !key.is_empty()) {
+                let _ = (std::fs::remove_dir_all(data), std::fs::remove_dir_all(cache));
+            }
+        }
+        self.save_spaces();
+    }
+
+    fn save_spaces(&self) {
+        let record = self.spaces.borrow().record();
+        self.write("spaces.json", record, true);
+    }
+
+    /// `act` on them, then keep them and show them again wherever they are.
+    pub fn change_spaces<R>(self: &Rc<Self>, act: impl FnOnce(&mut Spaces) -> R) -> R {
+        let said = act(&mut self.spaces.borrow_mut());
+        self.save_spaces();
+        for w in self.windows.get().iter().filter(|w| !w.space.get().is_empty()) {
+            w.spaces_changed();
+        }
+        self.spaces_watchers.tell("spaces");
+        said
+    }
+
+    /// The profile of that name, made the first time; None if it's gone.
+    pub fn profile_named(self: &Rc<Self>, key: &str) -> Option<Rc<Profile>> {
+        if let Some(profile) = self.profiles.get().remove(key) {
+            return Some(profile);
+        }
+        if !key.is_empty() && self.spaces.borrow().using(key).is_empty() {
+            return None;
+        }
+        let profile = Profile::new(self, key, false);
+        self.profiles.update(|all| all.insert(key.into(), profile.clone()));
+        Some(profile)
+    }
+
+    /// The first.
+    pub fn profile(self: &Rc<Self>) -> Rc<Profile> {
+        self.profile_named("").expect("it is always there")
+    }
+
+    pub fn profile_of(self: &Rc<Self>, space: &str) -> Option<Rc<Profile>> {
+        let key = self.spaces.borrow().get(space)?.profile.clone();
+        self.profile_named(&key)
+    }
+
+    pub fn profile_of_first(self: &Rc<Self>) -> Rc<Profile> {
+        let first = self.spaces.borrow().list[0].id.clone();
+        self.profile_of(&first).unwrap_or_else(|| self.profile())
+    }
+
+    /// Its tabs close in every window, and what only it used is erased.
+    pub fn delete_space(self: &Rc<Self>, space: &str) {
+        if !self.spaces.borrow().several() {
+            return;
+        }
+        let Some(profile) = self.profile_of(space) else { return };
+        for w in self.windows.get() {
+            let shows_it = w.little && self.spaces.borrow().using(&w.profile.get().key).iter().all(|s| s.id == space);
+            if shows_it && !w.profile.get().private {
+                w.win.close();
+            } else {
+                w.drop_space(space);
+            }
+        }
+        if self.change_spaces(|all| all.remove(space)) == Some(true) {
+            if !profile.key.is_empty() {
+                self.profiles.update(|all| all.remove(&profile.key));
+            }
+            profile.erase();
+        }
+        self.save_soon();
+    }
+
+    // -- windows --------------------------------------------------------------------------
+
+    fn activate(self: &Rc<Self>) {
+        if let Some(w) = self.main_windows(false).last() {
+            return w.win.present();
+        }
+        if !self.restore() {
+            let w = self.new_window(false);
+            if self.settings.borrow().first_run && std::env::var_os("SEEK_NO_WELCOME").is_none() {
+                w.open_page("welcome");
+            } else {
+                w.field.open(Mode::New);
+            }
+        }
+        let app = self;
+        glib::timeout_add_local_once(Duration::from_millis(1500), clone!(#[weak] app, move || app.tell_news()));
+        glib::timeout_add_local_once(Duration::from_secs(3), clone!(#[weak] app, move || app.wake_sync()));
+    }
+
+    fn open(self: &Rc<Self>, files: &[gio::File]) {
+        for (i, file) in files.iter().enumerate() {
+            let url = file.uri();
+            if self.is_on("little_window") && url.starts_with("http") {
+                self.little_window(&url).win.present();
+            } else {
+                let w = self.main_window(None);
+                w.open_tab(&url, i + 1 == files.len()); // the others open behind it, and load in turn
+                w.win.present();
+            }
+        }
     }
 
     pub fn front(&self) -> Option<Rc<Window>> {
@@ -155,87 +296,159 @@ impl App {
         windows.iter().find(|w| w.win.is_active()).or(windows.last()).cloned()
     }
 
-    pub fn new_window(self: &Rc<Self>) -> Rc<Window> {
-        let w = Window::new(self);
-        self.quitting.set(false);
+    pub fn main_windows(&self, private: bool) -> Vec<Rc<Window>> {
+        self.windows.get().into_iter().filter(|w| !w.little && w.profile.get().private == private).collect()
+    }
+
+    /// The window for something kept or opened from a little one: the last ordinary
+    /// one, last time's, or a new one.
+    pub fn main_window(self: &Rc<Self>, profile: Option<&Rc<Profile>>) -> Rc<Window> {
+        let private = profile.is_some_and(|p| p.private);
+        let last = || self.main_windows(private).pop();
+        last().or_else(|| if !private && self.restore() { last() } else { None }).unwrap_or_else(|| self.window(private, None))
+    }
+
+    /// One as big as the one it's opened from.
+    pub fn new_window(self: &Rc<Self>, private: bool) -> Rc<Window> {
+        let front = self.front();
+        let w = self.window(private, None);
+        if let Some(front) = front.filter(|f| !f.little) {
+            let (width, height) = front.win.default_size();
+            w.win.set_default_size(width, height);
+            if front.win.is_maximized() {
+                w.win.maximize();
+            }
+        }
+        w.win.present();
+        if private || !self.main_windows(false).is_empty() {
+            w.show_nothing();
+            w.field.open(Mode::New);
+        }
+        w
+    }
+
+    /// One not shown yet.
+    pub fn window(self: &Rc<Self>, private: bool, space: Option<&str>) -> Rc<Window> {
+        if private {
+            let profile = self.private.get().unwrap_or_else(|| Profile::new(self, "", true));
+            self.private.set(Some(profile.clone()));
+            return self.add_window(&profile, "", false);
+        }
+        let front = self.front().map(|w| w.space.get());
+        let wanted = space.map(String::from).or(front).unwrap_or_default();
+        let id = {
+            let spaces = self.spaces.borrow();
+            spaces.get(&wanted).unwrap_or(&spaces.list[0]).id.clone()
+        };
+        let profile = self.profile_of(&id).unwrap_or_else(|| self.profile());
+        self.quitting.set(false); // an ordinary window again: keep saving
+        self.had_main.set(true);
+        self.add_window(&profile, &id, false)
+    }
+
+    pub fn add_window(self: &Rc<Self>, profile: &Rc<Profile>, space: &str, little: bool) -> Rc<Window> {
+        let w = Window::new(self, profile, space, little);
         w.win.connect_is_active_notify(|win| if !win.is_active() { memory::trim_if_grown() });
         self.windows.update(|all| all.push(w.clone()));
         w
     }
 
-    /// An empty one, ready to type in.
-    pub fn fresh_window(self: &Rc<Self>) {
-        let w = self.new_window();
-        w.win.present();
-        w.field.open(Mode::New);
-    }
-
-    /// The window is going. The last one's tabs are what comes back next time.
+    /// The window is going, its tabs still as they were. The last ordinary one's are
+    /// what comes back next time.
     pub fn closing(self: &Rc<Self>, w: &Rc<Window>) {
-        if self.windows.get().len() == 1 && !self.quitting.get() {
+        w.keep_size();
+        let mains = self.main_windows(false);
+        if mains.len() == 1 && Rc::ptr_eq(&mains[0], w) {
             self.save();
             self.quitting.set(true);
         }
-        self.windows.update(|all| all.retain(|x| !Rc::ptr_eq(x, w)));
-        for tab in w.tabs.take() {
-            w.drop_view(&tab);
+        if self.floating.get().is_some_and(|f| f.tab.window().is_some_and(|x| Rc::ptr_eq(&x, w))) {
+            self.unfloat(false);
         }
-        self.save_soon();
+        self.windows.update(|all| all.retain(|x| !Rc::ptr_eq(x, w)));
+        let private = w.profile.get().private;
+        if private && !self.windows.get().iter().any(|x| x.profile.get().private) {
+            self.private.set(None); // everything private goes with it
+            self.forget_private();
+        }
+        if !self.quitting.get() && !private && !w.little {
+            self.save();
+        }
+        if self.windows.get().is_empty() {
+            // Unless a window has opened since (a link handed over just now).
+            self.go(|app| app.windows.get().is_empty());
+        }
     }
 
     pub fn quit(self: &Rc<Self>) {
-        if !self.quitting.get() {
-            self.save();
-            self.quitting.set(true);
-        }
-        self.gtk.quit();
+        self.save();
+        self.quitting.set(true);
+        self.unfloat(false);
+        self.go(|_| true);
+    }
+
+    /// Quit once the session cookies set last are written, if `still` says so by then.
+    fn go(self: &Rc<Self>, still: fn(&App) -> bool) {
+        let hold = self.gtk.hold(); // with its last window gone, GTK would end it here
+        let app = self.clone();
+        let jars = self.profiles.get().values().filter_map(|p| p.jar.clone()).collect();
+        last_look(jars, move || crate::actions::later(move || {
+            if still(&app) {
+                app.empty_covers(); // no pictures of pages left behind
+                app.gtk.quit();
+            }
+            drop(hold);
+        }));
     }
 
     // -- the session ------------------------------------------------------------------
 
     fn restore(self: &Rc<Self>) -> bool {
-        if self.settings.borrow().values["restore_session"] != Value::Bool(true) {
+        if !self.is_on("restore_session") && !self.came_again {
             return false;
         }
-        let stored = self.store.borrow().read(&self.folders.data.join("session.json"));
-        let windows = session::parse_session(&stored.unwrap_or_default());
+        let windows = session::parse_session(&self.read("session.json").unwrap_or_default());
+        self.restoring.set(true);
         for record in &windows {
-            let w = self.new_window();
-            w.restore(record);
-            w.win.present();
+            self.window(false, record["space"].as_str()).restore(record);
         }
+        self.restoring.set(false);
         !windows.is_empty()
     }
 
     pub fn save_soon(self: &Rc<Self>) {
-        if !self.saving.replace(true) {
-            glib::timeout_add_local_once(SAVE_DELAY, clone!(#[weak(rename_to = app)] self, move || {
-                app.saving.set(false);
-                app.save();
-            }));
+        if !self.saving.is_running() && !self.quitting.get() && !self.restoring.get() {
+            let app = self;
+            self.saving.start(SAVE_DELAY, clone!(#[weak] app, move || app.save()));
         }
     }
 
     fn save(&self) {
-        if self.quitting.get() {
-            return;
+        self.saving.stop();
+        if !self.had_main.get() || self.quitting.get() {
+            return; // only links from other apps so far: last time's session stands
         }
-        let windows: Vec<_> = self.windows.get().iter().map(|w| w.record()).collect();
-        self.store.borrow_mut().write(&self.folders.data.join("session.json"), session::session_record(windows), true);
+        let windows: Vec<_> = self.main_windows(false).iter().filter(|w| !w.all_tabs().is_empty()).map(|w| w.record()).collect();
+        self.write("session.json", session::session_record(windows), true);
     }
 
     pub fn number(&self, key: &str) -> f64 {
         self.settings.borrow().values.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0)
     }
 
+    /// Every window's, its other spaces' and its Peek's too.
     pub fn all_tabs(&self) -> Vec<(Rc<Window>, Rc<Tab>)> {
-        self.windows.get().iter().flat_map(|w| w.tabs.get().into_iter().map(|t| (w.clone(), t))).collect()
+        let all = |w: &Rc<Window>| w.all_tabs().into_iter().chain(w.extras.peek.tab()).map(|t| (w.clone(), t)).collect::<Vec<_>>();
+        self.windows.get().iter().flat_map(all).collect()
     }
 
     /// The tab with this id and its window, unless it was closed.
     pub fn find(&self, id: u64) -> Option<(Rc<Window>, Rc<Tab>)> {
         self.all_tabs().into_iter().find(|(_, t)| t.id == id)
     }
+
+    fn tell_news(self: &Rc<Self>) {}
+    fn wake_sync(self: &Rc<Self>) {}
 
     pub fn search_name(&self) -> String {
         let settings = self.settings.borrow();

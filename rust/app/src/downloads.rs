@@ -17,6 +17,7 @@ use crate::app::App;
 use crate::engine::host_of;
 use crate::held::Held;
 use crate::tab::now;
+use crate::profile::Profile;
 use crate::watchers::Watchers;
 use crate::window::Window;
 
@@ -100,7 +101,7 @@ impl App {
     }
 
     /// A download WebKit has just begun.
-    pub fn download_started(self: &Rc<Self>, download: &webkit::Download, private: bool) {
+    pub fn download_started(self: &Rc<Self>, download: &webkit::Download, profile: &Rc<Profile>) {
         let request = download.request();
         let url = request.as_ref().and_then(|r| r.uri()).unwrap_or_default().to_string();
         let page = download.web_view().and_then(|v| v.uri()).map(|u| host_of(&u)).unwrap_or_default();
@@ -115,9 +116,9 @@ impl App {
             state: State::Underway,
             size: 0.0,
             when: now(),
-            profile: String::new(),
+            profile: profile.key.clone(),
             site: hosts.first().cloned().unwrap_or_default(),
-        }, private);
+        }, profile.private);
         item.download.set(Some(download.clone()));
         let app = self;
         download.connect_decide_destination(clone!(#[weak] app, #[strong] item, #[upgrade_or] false, move |d, name| {
@@ -195,20 +196,32 @@ impl App {
     }
 
     /// From the beginning, in its place in the list.
-    pub fn download_again(&self, item: &Rc<Item>) {
+    pub fn download_again(self: &Rc<Self>, item: &Rc<Item>) {
         let (url, site) = { (item.is.borrow().url.clone(), item.is.borrow().site.clone()) };
         if url.is_empty() || !self.downloads.items.get().iter().any(|i| Rc::ptr_eq(i, item)) {
             return;
         }
         self.downloads.items.update(|all| all.retain(|i| !Rc::ptr_eq(i, item)));
         self.downloads.again.update(|all| all.push((url.clone(), site)));
-        self.engine.session.download_uri(&url);
+        // Signed in as it was; a space that has gone, as the first.
+        let private = self.private.get().filter(|_| item.private);
+        let profile = private.or_else(|| self.profile_named(&item.is.borrow().profile)).unwrap_or_else(|| self.profile());
+        profile.session().download_uri(&url);
         self.downloads_changed();
     }
 
     /// Out of the list; the file stays where it is.
     pub fn forget_download(&self, item: &Rc<Item>) {
         self.downloads.items.update(|all| all.retain(|i| !Rc::ptr_eq(i, item) || i.state() == State::Underway));
+        self.downloads_changed();
+    }
+
+    /// The last private window has gone.
+    pub fn forget_private(&self) {
+        for i in self.downloads.items.get().iter().filter(|i| i.private) {
+            i.stop();
+        }
+        self.downloads.items.update(|all| all.retain(|i| !i.private));
         self.downloads_changed();
     }
 

@@ -275,13 +275,13 @@ fn site_folders(app: &Rc<App>) -> String {
 
 fn clear_history(_: &Rc<Settings>, w: &Rc<Window>) {
     let app = w.app.clone();
-    sure(&w.win, "Clear all history?", "Every page you've visited is forgotten. This can't be undone.", "Clear", move || app.clear_history());
+    sure(&w.win, &format!("Clear all history{}?", app.whose(w)), "Every page you've visited is forgotten. This can't be undone.", "Clear", move || app.clear_history(&profile));
 }
 
 fn clear_site_data(_: &Rc<Settings>, w: &Rc<Window>) {
     let app = w.app.clone();
     let text = "You'll be signed out of every site. This can't be undone.";
-    sure(&w.win, "Clear all cookies and site data?", text, "Clear", move || app.clear_site_data());
+    sure(&w.win, &format!("Clear all cookies and site data{}?", app.whose(w)), text, "Clear", move || app.clear_site_data(&profile));
 }
 
 fn update_lists(_: &Rc<Settings>, w: &Rc<Window>) {

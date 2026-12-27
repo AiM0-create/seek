@@ -9,6 +9,7 @@ pub mod downloads;
 pub mod folders;
 pub mod groups;
 pub mod history;
+pub mod jar;
 pub mod loadqueue;
 pub mod memory;
 pub mod names;

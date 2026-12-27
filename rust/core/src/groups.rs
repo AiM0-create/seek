@@ -128,7 +128,7 @@ pub fn arranged(tabs: &[Seat]) -> Row {
     out
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Heading(String),
     Tab(u64),

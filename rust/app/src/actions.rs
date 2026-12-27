@@ -50,29 +50,6 @@ impl Window {
 
     // -- Seek's own pages, and the way back from them ----------------------------------
 
-    /// One of Seek's own pages ("history", or its address). From another of them it
-    /// opens in the same tab, and Back returns; else in the tab that has it, or a
-    /// new one.
-    pub fn open_page(self: &Rc<Self>, page: &str) {
-        let url = if page.starts_with(pages::SCHEME) { page.into() } else { format!("{}{page}", pages::SCHEME) };
-        let kind = pages::kind_of(&url);
-        let here = self.active();
-        if let Some(here) = here.as_ref().filter(|t| t.native.get().is_some() && !t.pinned.get() && pages::kind_of(&t.url.get()) != kind) {
-            return self.visit(here, &url);
-        }
-        let same = |t: &Rc<Tab>| pages::kind_of(&t.url.get()) == kind;
-        match here.into_iter().chain(self.tabs.get()).find(same) {
-            Some(tab) => self.select(&tab),
-            None => drop(self.open_tab(&url, true)),
-        }
-    }
-
-    /// From a page of Seek's own: beside its tab.
-    pub fn open_beside(self: &Rc<Self>, url: &str, tab: &Rc<Tab>, select: bool) -> Rc<Tab> {
-        let at = self.tabs.get().iter().position(|t| Rc::ptr_eq(t, tab)).map(|i| i + 1);
-        self.open_at(url, at, select)
-    }
-
     /// An address somebody chose, in this tab.
     pub fn load(self: &Rc<Self>, tab: &Rc<Tab>, url: &str) {
         if let Some(page) = tab.native.get().filter(|_| url != tab.url.get()) {
@@ -142,8 +119,9 @@ impl Window {
         }
     }
 
-    pub fn copy_clean(&self) {
-        let url = self.active().map(|t| t.url.get()).unwrap_or_default();
+    /// The address without what only tells the site who shared it.
+    pub fn copy_clean(&self, url: Option<&str>) {
+        let url = url.map(String::from).or_else(|| Some(self.page_tab()?.url.get())).unwrap_or_default();
         if !url.is_empty() {
             self.win.clipboard().set_text(&seek_core::address::clean(&url));
             self.toast("Clean link copied");
@@ -155,7 +133,7 @@ impl Window {
         let Some(view) = tab.view() else { return };
         let zoom = if by == 0.0 { 1.0 } else { Zoom::clamp(view.zoom_level() + by) };
         view.set_zoom_level(zoom);
-        self.app.keep_zoom(&host_of(&tab.url.get()), zoom);
+        tab.profile.keep_zoom(&host_of(&tab.url.get()), zoom);
         self.toast(&format!("{:.0}%", zoom * 100.0));
     }
 
@@ -198,7 +176,7 @@ impl Window {
     }
 
     pub fn inspect(&self) {
-        if let Some(inspector) = self.active().and_then(|t| t.view()).and_then(|v| v.inspector()) {
+        if let Some(inspector) = self.page_tab().and_then(|t| t.view()).and_then(|v| v.inspector()) {
             inspector.show();
         }
     }
@@ -219,15 +197,40 @@ impl Window {
                 return;
             }
         }
-        let foot: gtk::Widget = self.column.site.clone().upcast();
-        let row = || Some(tab.row.get()).filter(|r| r.is_mapped()).or(Some(foot.clone()));
-        let anchor = anchor.or_else(row);
-        let side = match &anchor {
-            Some(a) if *a == foot => PositionType::Top,
-            Some(a) if a.is_ancestor(&self.bar.root) => PositionType::Bottom,
-            _ => PositionType::Right,
-        };
+        let anchor = anchor.or_else(|| self.column.anchor_for(tab)).or_else(|| Some(self.column.site.clone().upcast()));
+        let side = anchor.as_ref().map_or(PositionType::Bottom, |a| self.side_of(a));
         card.open(tab, anchor.as_ref(), side);
+    }
+
+    /// Where a card hanging from this goes.
+    pub fn side_of(&self, anchor: &gtk::Widget) -> PositionType {
+        match self.column.side.get().as_str() {
+            _ if anchor.is_ancestor(&self.bar.root) => PositionType::Bottom,
+            "top" => PositionType::Bottom,
+            "bottom" => PositionType::Top,
+            _ if *anchor == self.column.site => PositionType::Top,
+            "right" => PositionType::Left,
+            _ => PositionType::Right,
+        }
+    }
+
+    /// The page as one file that opens again in Seek, without its SVG pictures: WebKit
+    /// takes those for frames.
+    pub fn save_page(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(view) = tab.view() else { return };
+        let clear = |c: char| if c.is_control() || "\\/:*?\"<>|".contains(c) { ' ' } else { c };
+        let name: String = tab.title.get().chars().map(clear).collect();
+        let name: String = name.trim_matches([' ', '.']).chars().take(80).collect();
+        let name = if name.is_empty() { "page".into() } else { name };
+        let (w, none) = (self, None::<&gtk::gio::Cancellable>);
+        let dialog = gtk::FileDialog::builder().title("Save page").initial_name(format!("{name}.mhtml")).build();
+        dialog.save(Some(&self.win), none, clone!(#[weak] w, move |file| {
+            let Ok(file) = file else { return }; // put away
+            view.save_to_file(&file, webkit::SaveMode::Mhtml, None::<&gtk::gio::Cancellable>, clone!(#[weak] w, move |said| match said {
+                Ok(()) => w.toast("The page is saved"),
+                Err(e) => w.toast(&format!("The page couldn't be saved: {}", e.message())),
+            }));
+        }));
     }
 
     pub fn set_blocking(self: &Rc<Self>, host: &str, on: bool) {
@@ -241,22 +244,6 @@ impl Window {
         self.toast(&format!("Blocking {} for {host}", if on { "on" } else { "off" }));
     }
 
-    pub fn toggle_pin(self: &Rc<Self>, tab: &Rc<Tab>) {
-        let pin = !tab.pinned.get();
-        self.tabs.update(|all| all.retain(|t| !Rc::ptr_eq(t, tab)));
-        self.refresh(); // its row goes
-        tab.dress(pin);
-        tab.home.set(pin.then(|| tab.url.get()));
-        self.wire(tab);
-        self.tabs.update(|all| {
-            let pins = all.iter().filter(|t| t.pinned.get()).count();
-            all.insert(pins, tab.clone());
-        });
-        self.refresh();
-        self.app.save_soon();
-        self.toast(if pin { "Pinned" } else { "Unpinned" });
-    }
-
     // -- the main menu --------------------------------------------------------------------------
 
     pub fn fill_menu(self: &Rc<Self>, menu: &Menu) {
@@ -266,7 +253,8 @@ impl Window {
             menu.item(label, key, clone!(#[weak] w, move || act(&w)));
         };
         item("New Tab", "Ctrl+T", |w| w.field.open(Mode::New));
-        item("New Window", "Ctrl+N", |w| w.app.fresh_window());
+        item("New Window", "Ctrl+N", |w| drop(w.app.new_window(false)));
+        item("New Private Window", "Ctrl+Shift+N", |w| drop(w.app.new_window(true)));
         if self.can_reopen() {
             item("Reopen Closed Tab", "Ctrl+Shift+T", |w| w.reopen());
         }

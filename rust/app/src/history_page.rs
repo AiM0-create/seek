@@ -46,7 +46,7 @@ impl History {
     fn clear(self: &Rc<Self>, since: Option<f64>) {
         let page = self;
         let go = clone!(#[weak] page, move || {
-            page.here.with(|w, _| w.app.history.borrow_mut().clear(since));
+            page.here.with(|_, tab| tab.profile.history().borrow_mut().clear(since));
             page.fill();
         });
         if since.is_some() {
@@ -57,18 +57,17 @@ impl History {
     }
 
     fn fill(self: &Rc<Self>) {
-        let Some((w, _)) = self.here.both() else { return };
+        let Some((_, tab)) = self.here.both() else { return };
         let text = self.list.text();
         if *self.typed.borrow() != text {
             self.typed.replace(text.clone());
             self.limit.set(AT_ONCE);
         }
-        let entries = w.app.history.borrow().entries(&text, Some(self.limit.get() + 1));
+        let entries = tab.profile.history().borrow().entries(&text, Some(self.limit.get() + 1));
         plate::empty(&self.list.groups);
         if entries.is_empty() {
             return self.list.nothing(if text.is_empty() { "Pages you visit are listed here" } else { "Nothing matches" });
         }
-        let icons = w.app.engine.session.website_data_manager().and_then(|m| m.favicon_database());
         let mut day: Option<(String, gtk::Box, Rc<RefCell<Vec<String>>>)> = None;
         for (url, title, last) in entries.iter().take(self.limit.get()) {
             let name = day_name(*last, now());
@@ -81,7 +80,7 @@ impl History {
             }
             if let Some((_, card, urls)) = &day {
                 urls.borrow_mut().push(url.clone());
-                card.append(&self.row(url, title, *last, urls, icons.as_ref()));
+                card.append(&self.row(url, title, *last, urls));
             }
         }
         if entries.len() > self.limit.get() {
@@ -101,11 +100,11 @@ impl History {
     }
 
     fn forget(self: &Rc<Self>, urls: Vec<String>) {
-        self.here.with(|w, _| w.app.history.borrow_mut().delete(&urls, true));
+        self.here.with(|_, tab| tab.profile.history().borrow_mut().delete(&urls, true));
         self.later();
     }
 
-    fn row(self: &Rc<Self>, url: &str, title: &str, last: f64, urls: &Rc<RefCell<Vec<String>>>, icons: Option<&webkit::FaviconDatabase>) -> gtk::Box {
+    fn row(self: &Rc<Self>, url: &str, title: &str, last: f64, urls: &Rc<RefCell<Vec<String>>>) -> gtk::Box {
         let holder = gtk::Box::builder().valign(gtk::Align::Center).build();
         let letter = plate::letter(url, title);
         holder.append(&letter);
@@ -113,7 +112,7 @@ impl History {
         let line = Line::new(if title.is_empty() { bare(url) } else { title }, bare(url)).address().start(&holder).end(&clock(last));
         row.append(&self.here.link(&line, url));
         let x = clone!(#[weak(rename_to = page)] self, #[weak] row, #[strong] urls, #[to_owned] url, move || {
-            page.here.with(|w, _| w.app.history.borrow_mut().delete(std::slice::from_ref(&url), true));
+            page.here.with(|_, tab| tab.profile.history().borrow_mut().delete(std::slice::from_ref(&url), true));
             urls.borrow_mut().retain(|u| *u != url);
             if urls.borrow().is_empty() {
                 return page.later();
@@ -124,14 +123,10 @@ impl History {
         x.set_margin_end(8);
         row.append(&x);
         // The site's icon, if it was kept on this computer. Nothing is fetched.
-        if let Some(icons) = icons.filter(|_| url.starts_with("http")) {
-            icons.favicon(url, None::<&gtk::gio::Cancellable>, clone!(#[weak] holder, #[weak] letter, move |found| {
-                if let (Ok(picture), true) = (found, letter.parent().is_some()) {
-                    holder.remove(&letter);
-                    holder.append(&gtk::Image::builder().paintable(&picture).pixel_size(18).build());
-                }
-            }));
-        }
+        self.here.with(|_, tab| tab.profile.favicon(url, clone!(#[weak] holder, #[weak] letter, move |picture| if letter.parent().is_some() {
+            holder.remove(&letter);
+            holder.append(&gtk::Image::builder().paintable(&picture).pixel_size(18).build());
+        })));
         row
     }
 }
@@ -186,7 +181,7 @@ impl Closed {
                 let item = item.clone();
                 here.soon(move |w, tab| {
                     w.app.set_archive(w.app.archive().into_iter().filter(|r| *r != item).collect());
-                    w.open_beside(&item.0, tab, true);
+                    w.open_after(&item.0, Some(tab), true);
                 });
             });
             b.set_tooltip_text(Some("Open it again"));

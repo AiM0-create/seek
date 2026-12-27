@@ -1,8 +1,8 @@
-//! One tab: what is known of it, and its row in the column. What its page does
+//! One tab: what is known of it. Its row is the column's, and what its page does
 //! is in page.rs.
 
 use adw::prelude::*;
-use gtk::{glib, pango};
+use gtk::{gdk, glib};
 use seek_core::history::bare;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -12,7 +12,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use webkit::prelude::*;
 
-use crate::{engine, held::Held, pages, pages::Page};
+use crate::group::Group;
+use crate::held::Held;
+use crate::pages::Page;
+use crate::profile::Profile;
+use crate::split::Pair;
+use crate::window::Window;
 
 /// What a page is asking for now, and since when, if it sends something.
 pub type Going = Rc<RefCell<HashMap<u64, Option<Instant>>>>;
@@ -71,30 +76,60 @@ pub struct Tab {
     pub upgraded: Held<Option<String>>,
     /// What its page is asking.
     pub dialogs: Held<Vec<(usize, adw::AlertDialog)>>,
-    pub icon: gtk::Box,
-    pub label: gtk::Label,
-    pub sound: gtk::Image,
-    pub close: gtk::Button,
-    /// The row, or the square of a pin.
-    pub row: Held<gtk::Widget>,
+    /// Its window: another one, once it has been dragged there.
+    pub inside: Held<Weak<Window>>,
+    /// Its sign-ins, for good: the window may show another space.
+    pub profile: Rc<Profile>,
+    pub favicon: Held<Option<gdk::Texture>>,
+    /// The group or folder it's in.
+    pub group: Held<Option<Rc<Group>>>,
+    /// The split it's in.
+    pub pair: Held<Option<Pair>>,
+    /// The tab it lines up after.
+    pub opener: Held<Weak<Tab>>,
+    /// The tab whose link opened it: if that brought only a file, it closes.
+    pub brought_by: Held<Option<Weak<Tab>>>,
+    /// When it was last left, for Ctrl+Tab; 0 if never looked at.
+    pub left: Cell<f64>,
+    /// A small picture of its page (pictures.rs).
+    pub picture: Held<Option<gdk::Texture>>,
+    /// Since when it has been playing, as the column has it; 0: it isn't.
+    pub sounding: Cell<f64>,
+    /// Paused from the column's player; muted by it, its sound out of reach.
+    pub halted: Cell<bool>,
+    pub hushed: Cell<bool>,
+    /// What plays in it is muted; a video in it can be floated.
+    pub quiet: Cell<bool>,
+    pub film: Cell<bool>,
+    pub floating: Cell<bool>,
+    /// Another app being asked about: None, not yet; false, refused for this page.
+    pub apps: Cell<Option<bool>>,
+    /// The question about a page that doesn't answer.
+    pub stuck: Held<Option<adw::AlertDialog>>,
+    /// A form is on its way: not to be asked for again.
+    pub posting: Cell<bool>,
+    placeholder: gtk::Label,
 }
 
 impl Tab {
     /// From a session's record (session::parse_tab), or one made like it.
-    pub fn new(record: &Value) -> Self {
+    pub fn new(record: &Value, profile: &Rc<Profile>) -> Rc<Self> {
         let text = |key: &str| record[key].as_str().map(String::from);
         let pinned = record["pinned"] == json!(true);
-        let icon = gtk::Box::builder().valign(gtk::Align::Center).halign(gtk::Align::Center).width_request(16).height_request(16).build();
-        let label = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).css_classes(["title"]).build();
-        let sound = gtk::Image::builder().icon_name("audio-volume-high-symbolic").pixel_size(12).visible(false).css_classes(["audio"]).build();
-        let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).tooltip_text("Close Tab");
-        let close = close.css_classes(["tab-close"]).build();
-        let tab = Self {
+        let placeholder = gtk::Label::builder().css_classes(["placeholder"]).vexpand(true).build();
+        placeholder.connect_activate_link(|label, _| {
+            if let Some(app) = label.root().and_downcast::<gtk::Window>().and_then(|w| w.application()) {
+                app.activate_action("bring-back", None);
+            }
+            glib::Propagation::Stop
+        });
+        let left = record["left"].as_f64();
+        let tab = Rc::new(Self {
             id: MADE.fetch_add(1, Ordering::Relaxed),
             url: Held::new(text("url").unwrap_or_default()),
             title: Held::new(text("title").unwrap_or_default()),
             pinned: Cell::new(pinned),
-            home: Held::new(text("home")),
+            home: Held::new(text("home").or_else(|| text("url").filter(|_| pinned))),
             state: Held::new(text("state")),
             view: Held::default(),
             page: gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["page"]).build(),
@@ -103,7 +138,7 @@ impl Tab {
             here: Held::default(),
             asked: Held::default(),
             wanted: Cell::new(false),
-            last_active: Cell::new(record["left"].as_f64().unwrap_or_else(now)),
+            last_active: Cell::new(left.unwrap_or_else(now)),
             ahead: Cell::new(None),
             began: Cell::new(None),
             heard: Cell::new(0.0),
@@ -122,37 +157,48 @@ impl Tab {
             reading: Cell::new(false),
             upgraded: Held::default(),
             dialogs: Held::default(),
-            icon,
-            label,
-            sound,
-            close,
-            row: Held::new(gtk::Box::default().upcast()),
-        };
-        tab.dress(pinned);
+            inside: Held::default(),
+            profile: profile.clone(),
+            favicon: Held::default(),
+            group: Held::default(),
+            pair: Held::default(),
+            opener: Held::default(),
+            brought_by: Held::default(),
+            left: Cell::new(left.unwrap_or(0.0)),
+            picture: Held::default(),
+            sounding: Cell::new(0.0),
+            halted: Cell::new(false),
+            hushed: Cell::new(false),
+            quiet: Cell::new(false),
+            film: Cell::new(false),
+            floating: Cell::new(false),
+            apps: Cell::new(None),
+            stuck: Held::default(),
+            posting: Cell::new(false),
+            placeholder,
+        });
+        tab.page.append(&tab.placeholder);
         tab
     }
 
-    /// A row of its own, or the square of a pin, from the same parts.
-    pub fn dress(&self, pinned: bool) {
-        self.pinned.set(pinned);
-        if let Some(old) = self.icon.parent() {
-            match old.downcast_ref::<gtk::Button>() {
-                Some(pin) => pin.set_child(None::<&gtk::Widget>),
-                None => while let Some(part) = old.first_child() {
-                    part.unparent();
-                },
-            }
-        }
-        self.row.set(if pinned {
-            gtk::Button::builder().child(&self.icon).css_classes(["pin"]).width_request(30).height_request(30).build().upcast()
-        } else {
-            let row = gtk::Box::builder().spacing(8).css_classes(["tab-row"]).height_request(crate::column::ROW).build();
-            for w in [self.icon.upcast_ref::<gtk::Widget>(), self.label.upcast_ref(), self.sound.upcast_ref(), self.close.upcast_ref()] {
-                row.append(w);
-            }
-            row.upcast()
-        });
-        self.show();
+    pub fn window(&self) -> Option<Rc<Window>> {
+        self.inside.get().upgrade()
+    }
+
+    /// The two of its split, in their order; or just itself.
+    pub fn both(self: &Rc<Self>) -> Vec<Rc<Tab>> {
+        self.pair.get().map_or_else(|| vec![self.clone()], |p| p.tabs())
+    }
+
+    /// Playing something that can be heard.
+    pub fn audible(&self) -> bool {
+        !self.quiet.get() && self.view().is_some_and(|v| v.is_playing_audio())
+    }
+
+    /// In place of its page, while there is none here; None: there is.
+    pub fn say(&self, markup: Option<&str>) {
+        self.placeholder.set_markup(markup.unwrap_or(""));
+        self.placeholder.set_visible(markup.is_some());
     }
 
     /// Whether its page was put away, or has not come yet.
@@ -189,37 +235,6 @@ impl Tab {
         self.url.get().starts_with("https://") && !self.failed.get() && !self.view().is_some_and(bad)
     }
 
-    /// Its row, as things are.
-    pub fn show(&self) {
-        let title = self.shown_title();
-        self.label.set_label(&title);
-        let (row, pinned) = (self.row.get(), self.pinned.get());
-        if pinned {
-            row.set_tooltip_text(Some(&title));
-        }
-        if self.asleep() {
-            row.add_css_class("asleep");
-        } else {
-            row.remove_css_class("asleep");
-        }
-        while let Some(old) = self.icon.first_child() {
-            self.icon.remove(&old);
-        }
-        if let Some(name) = pages::icon_of(&self.url.get()) {
-            self.icon.append(&gtk::Image::builder().icon_name(name).pixel_size(16).build());
-        } else if let Some(picture) = self.view().and_then(|v| v.favicon()) {
-            let image = gtk::Image::from_paintable(Some(&picture));
-            image.set_pixel_size(16);
-            self.icon.append(&image);
-        } else if let Some(letter) = engine::letter(&self.url.get(), &self.title.get()) {
-            let label = gtk::Label::builder().label(letter).css_classes([if pinned { "pin-letter" } else { "letter" }]);
-            self.icon.append(&label.width_request(16).height_request(16).build());
-        } else {
-            let globe = gtk::Image::builder().icon_name("network-workgroup-symbolic").pixel_size(16);
-            self.icon.append(&globe.css_classes([if pinned { "pin-globe" } else { "letter-globe" }]).build());
-        }
-    }
-
     /// Its back/forward history, as it is written down.
     pub fn state_now(&self) -> Option<String> {
         let state = self.view().and_then(|v| v.session_state()).and_then(|s| s.serialize());
@@ -230,6 +245,6 @@ impl Tab {
         let state = self.state_now().or_else(|| self.state.get());
         let left = if on_screen { now() } else { self.last_active.get() } as i64;
         json!({"url": self.url.get(), "title": self.title.get(), "pinned": self.pinned.get(), "home": self.home.get(),
-               "state": state, "left": left, "group": null})
+               "state": state, "left": left, "group": self.group.get().map(|g| g.id.clone())})
     }
 }

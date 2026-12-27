@@ -7,11 +7,10 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use webkit::prelude::*;
 
-use crate::ask::ask;
+use crate::ask::ask_in;
 use crate::engine::host_of;
 use crate::held::Held;
 use crate::tab::Tab;
-use crate::window::Window;
 
 pub const KINDS: [(&str, &str); 4] =
     [("camera", "Camera"), ("microphone", "Microphone"), ("location", "Location"), ("notifications", "Notifications")];
@@ -68,7 +67,7 @@ fn wanted(request: &webkit::PermissionRequest) -> Option<(&'static str, Vec<&'st
 }
 
 /// The page in `tab` asks for something: answered once, now or when somebody has.
-pub fn asked(w: &Rc<Window>, tab: &Rc<Tab>, request: &webkit::PermissionRequest) {
+pub fn asked(tab: &Rc<Tab>, request: &webkit::PermissionRequest) {
     let Some((what, mut kinds)) = wanted(request) else {
         // Games and films; harmless, and expected.
         let fine = request.is::<webkit::PointerLockPermissionRequest>() || request.is::<webkit::MediaKeySystemPermissionRequest>();
@@ -80,23 +79,20 @@ pub fn asked(w: &Rc<Window>, tab: &Rc<Tab>, request: &webkit::PermissionRequest)
     if host.is_empty() {
         kinds.clear(); // nobody to remember it for
     }
-    match w.app.permissions.answer(&host, &kinds) {
+    match tab.profile.permissions.answer(&host, &kinds) {
         Some(true) => return request.allow(),
         Some(false) => return request.deny(),
         None => {}
     }
     let who = if host.is_empty() { "This page".into() } else { display(&host) };
-    let number = tab.dialogs.get().iter().map(|d| d.0 + 1).max().unwrap_or(0);
-    let answered = clone!(#[weak] w, #[weak] tab, #[strong] request, #[upgrade_or_else] || (), move |yes: Option<bool>| {
-        tab.dialogs.update(|all| all.retain(|d| d.0 != number));
+    let answered = clone!(#[weak] tab, #[strong] request, #[upgrade_or_else] || (), move |yes: Option<bool>| {
         // Escape, or the tab going, is no answer: denied this time, not remembered.
         if let Some(yes) = yes {
-            kinds.iter().for_each(|kind| w.app.permissions.set(&host, kind, yes));
+            kinds.iter().for_each(|kind| tab.profile.permissions.set(&host, kind, yes));
         }
         if yes == Some(true) { request.allow() } else { request.deny() }
     });
-    let d = ask(&w.win, &format!("{who} wants to {what}"), None, "Don't Allow", "Allow", false, answered);
-    tab.dialogs.update(|all| all.push((number, d)));
+    ask_in(tab, &format!("{who} wants to {what}"), None, "Don't Allow", "Allow", false, answered);
 }
 
 impl Tab {
