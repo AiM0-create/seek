@@ -2,6 +2,7 @@
 
 ## Next
 
+- **Escape as a page starts no longer leaves its tab loading for ever.** The tab says it was stopped, and Reload brings the page.
 - **No crash when the pointer leaves a tab's icon.** Moving off the icon of a tab in the column could close Seek.
 - **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
 - **Collapsed tabs come out sooner.** They no longer wait for the pointer to touch the very edge: at the top or bottom, being

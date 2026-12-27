@@ -371,7 +371,6 @@ def first(s):
     check("field suggests open tabs and history", any("Second Page" in r for r in got) and len(got) > 1, got)
     s.snap("04-suggestions")
     s.key("Escape")
-    s.pointer.key("Escape")
     s.until(lambda: not s.win().field, 2)
     s.key("k", C)
     time.sleep(0.3)
@@ -470,7 +469,6 @@ def layout(s):
     """Sizes, the highlight, folding, the field, Peek, the load queue and many tabs."""
     s.ask("scheme", value="light")
     s.key("Escape")
-    s.pointer.key("Escape")
     a = s.open(f"{BASE}/article.html")
     b = s.open(f"{BASE}/page2.html", select=False)
     pin = s.open(f"{BASE}/page2.html?pin", select=False)
@@ -627,7 +625,7 @@ def layout(s):
 @phase()
 def lifecycle(s):
     """Pages, tabs and windows really go when closed; Peek, floating videos and dialogs go with their tabs."""
-    s.pointer.key("Escape")
+    s.key("Escape")
     a = s.open(f"{BASE}/tick.html?listen")
     t1 = s.open(f"{BASE}/page2.html?free1")
     s.ask("watch", tab=t1)
@@ -1243,7 +1241,6 @@ def field_bar(s):
     time.sleep(0.3)
     check("Backspace takes the chip away", not s.one(css="field-chip", shown=False).shown)
     s.key("Escape")
-    s.pointer.key("Escape")
     s.until(lambda: not s.win().field, 3)
 
     u = s.open(f"{BASE}/page2.html?k1")
@@ -3579,3 +3576,39 @@ def links(s):
     s.ask("answer", value="yes")
     check("Continue Anyway does", s.until(lambda: s.tab(bad).title == "Unproven", 8), s.tab(bad))
     check("and it is never called safe", s.until(lambda: any("unsafe" in x.css for x in s.tree() if x.shown), 3), [x.css for x in s.tree() if "lock" in " ".join(x.css)])
+
+
+# -- every setting, changed and put back ----------------------------------------------------------------------------------------
+
+@phase()
+def settings(s):
+    s.key("Escape")
+    t = s.open(f"{BASE}/article.html")
+    usual = json.loads(Path(__file__).parent.parent.joinpath("rust/core/src/settings.json").read_text())
+    s.page("settings")
+    plate = lambda: s.one(css="plate")  # noqa: E731
+    sections = s.find(css="section", type="GtkButton", of=plate())
+    names = [s.texts(x)[0] for x in sections if s.texts(x)]
+    check("the rail has its sections", len(names) >= 5, (names, [(x.type, x.css) for x in s.tree(plate()) if x.type == "GtkButton"][:12]))
+    n = 0
+    for name in names:
+        s.press(name)
+        time.sleep(0.3)
+        for x in s.find(type="GtkSwitch", of=plate()):
+            s.press(x)
+            time.sleep(0.08)
+            s.press(x)
+            n += 1
+    check("every switch goes there and back", n >= 20, n)
+    now = s.state().settings
+    odd = {k: (v, now.get(k)) for k, v in usual.items() if isinstance(v, bool) and now.get(k) is not None and now.get(k) != v}
+    check("and leaves its setting as it was", not odd, odd)
+    s.ask("select", tab=t)
+    s.ask("undialog")
+    s.until(lambda: not s.win().dialog, 3)
+    for key, values in {"theme": ("dark", "light", "system"), "colour_help": ("red", "green", "blue", "grey", "off"), "sidebar_side": ("top", "right", "bottom", "left")}.items():
+        for v in values:
+            s.set(key, v)
+            time.sleep(0.25)
+            s.snap(f"46-{key}-{v}")
+    check("the page is still there", s.js(t, "document.title") == s.tab(t).title)
