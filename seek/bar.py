@@ -27,7 +27,7 @@ class AddressBar(Gtk.WindowHandle):
         self.back = self._button("go-previous-symbolic", "Back (Alt+←)", lambda t: t.back())
         self.forward = self._button("go-next-symbolic", "Forward (Alt+→)", lambda t: t.forward())
         self.reload = self._button("view-refresh-symbolic", "Reload (Ctrl+R)",
-                                   lambda t: t.view and (t.view.stop_loading() if t.view.is_loading() else t.view.reload()))
+                                   lambda t: t.view and (t.stop() if t.view.is_loading() else t.view.reload()))
         self.label = Gtk.Label(xalign=0, hexpand=True)
         self.label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.address = Gtk.Button(child=self.label, hexpand=True, valign=Gtk.Align.CENTER, margin_start=6, margin_end=6)

@@ -1225,6 +1225,17 @@ def lifecycle(app):
           f"popup {[t.url for t in got]} in front {bool(got) and w.active is got[0]}; Peek kept as a tab "
           f"{ptab in w.tabs}; Peek open {peek.is_open()}; window.opener {opener}")
 
+    # -- Escape as a page starts: it stops, says so, and comes when it is tried again
+    st = w.open_tab(f"{BASE}/page2.html?stopped", select=True)
+    yield ("wait", 30)
+    st.loading = True
+    key(w, Gdk.KEY_Escape)
+    said = yield ("until", lambda: st.title == "Stopped" and not st.view.is_loading(), 5)
+    st.view.reload()
+    came = yield ("until", lambda: st.title == "Second Page", 8)
+    check("escape_as_a_page_starts", said and came, f"said so {said}; came when reloaded {came}: {st.title!r}")
+    w.close_tab(st)
+
     # -- floating video: Ctrl+W on a floating pin, and a blocking toggle
     logs = LogCount()
     logs.on()
