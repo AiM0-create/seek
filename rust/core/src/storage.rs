@@ -128,6 +128,14 @@ fn write(path: &Path, value: &Value, copy: bool, keep: bool) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// 32 letters and digits nobody has had: a bookmark's name, a profile's folder.
+pub fn fresh_id() -> String {
+    let mut bytes = [0u8; 16];
+    let read = fs::File::open("/dev/urandom").and_then(|mut f| io::Read::read_exact(&mut f, &mut bytes));
+    assert!(read.is_ok(), "this computer gives no random numbers");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// What was kept beside path goes too: it was cleared.
 pub fn forget_copies(path: &Path) {
     for what in ["bak", "damaged", "tmp"] {
@@ -229,7 +237,7 @@ impl Settings {
 // -- downloads -----------------------------------------------------------------------
 
 /// Characters that can't be seen (Unicode's Cc and Cf).
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x890..=0x891 | 0x8E2 | 0x180E
             | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB

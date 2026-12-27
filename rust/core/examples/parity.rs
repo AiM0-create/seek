@@ -1,7 +1,7 @@
 //! Asked by tests/rust_parity.py: one JSON question a line, one JSON answer.
 
 use seek_core::{
-    address, archive, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, storage, url,
+    address, archive, boards, bookmarks, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, spaces, storage, syncing, url,
 };
 use serde_json::{json, Value};
 use std::io::{stdin, stdout, BufRead, Write};
@@ -100,6 +100,81 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let host = hosts.first().map_or("", |h| h.as_str());
                 json!([folder, missing, folders::site_for(&settings, host), folders::with_site(&settings, host, Some("/x")),
                        folders::with_site(&settings, host, None)])
+            }
+            "marks" => {
+                // Ids are new by nature: the tree is told by its titles and addresses.
+                fn bare(v: &Value) -> Value {
+                    v.as_array().into_iter().flatten().map(|n| match n.get("children") {
+                        Some(c) => json!([n["title"], bare(c), n.get("from")]),
+                        None => json!([n["title"], n["url"], n.get("from")]),
+                    }).collect()
+                }
+                let mut b = bookmarks::Bookmarks::new(Some(&q[1]));
+                let found = b.search(s(2), 9);
+                let one = b.find(s(3)).map(|n| n.title.clone());
+                let home: Vec<_> = b.home().iter().map(|n| n.title.clone()).collect();
+                let counts = b.merge(bookmarks::parse(Some(&q[4])), Some("x"));
+                let merged = bare(&b.record());
+                let html = b.to_html(7);
+                let back = bare(&bookmarks::record(&bookmarks::from_html(&html)));
+                b.drop_from("x");
+                json!([found, one, home, counts, merged, html, back, bare(&b.record())])
+            }
+            "html" => {
+                fn bare(all: &[bookmarks::Node]) -> Value {
+                    all.iter().map(|n| match n.url() {
+                        Some(u) => json!([n.title, u]),
+                        None => json!([n.title, bare(n.children())]),
+                    }).collect()
+                }
+                bare(&bookmarks::from_html(s(1)))
+            }
+            "shift" => {
+                let mut b = bookmarks::Bookmarks::new(Some(&q[1]));
+                let done = b.shift(s(2), q[3].as_str(), q[4].as_str());
+                let after = b.record();
+                let was = b.remove(s(2));
+                let gone = b.record();
+                let back = was.is_some_and(|w| b.put_back(w));
+                json!([done, after, gone, back, b.record()])
+            }
+            "boards" => boards::record(&boards::parse(Some(&q[1]))),
+            "video" => json!([boards::youtube(s(1)), boards::kind_of(s(1))]),
+            "spaces" => spaces::Spaces::parse(Some(&q[1])).record(),
+            "beats" => json!(syncing::beats(&q[1], &q[2])),
+            "agree" => {
+                use syncing::Of;
+                let of = |n: &str| Of::ALL.into_iter().find(|o| o.name() == n).unwrap_or(Of::Settings);
+                let current: Vec<_> = q[1].as_array().into_iter().flatten().map(|c| (of(c[0].as_str().unwrap_or("")), c[1].as_object().cloned().unwrap_or_default())).collect();
+                let joined: Vec<_> = q[3].as_array().into_iter().flatten().filter_map(Value::as_str).map(of).collect();
+                let theirs: Vec<_> = q[4].as_array().into_iter().flatten().map(syncing::valid).collect();
+                let all = syncing::agree(&current, &syncing::valid(&q[2]), &joined, &theirs, "me", f(5));
+                json!([all, Of::ALL.map(|o| syncing::live(&all, o))])
+            }
+            "grown" => {
+                let tree = syncing::grown(q[1].as_object().unwrap_or(&Default::default()));
+                let mut mine = bookmarks::parse(Some(&q[2]));
+                syncing::adopt(&mut mine, &tree);
+                json!([bookmarks::record(&tree), syncing::flat(&tree), bookmarks::record(&mine)])
+            }
+            "visits" => syncing::visits(q[1].as_array().map_or(&[], Vec::as_slice)),
+            "row" => {
+                let seats: Vec<groups::Seat> = q[1].as_array().into_iter().flatten().map(|t| groups::Seat {
+                    id: t[0].as_u64().unwrap_or(0), pinned: t[1] == json!(true), group: t[2].as_str().map(String::from),
+                    both: serde_json::from_value(t[3].clone()).unwrap_or_default(),
+                }).collect();
+                let folded = |g: &str| q[2].as_array().is_some_and(|a| a.contains(&json!(g)));
+                let (tab, n) = (q[3].as_u64().unwrap_or(0), q[4].as_u64().unwrap_or(0));
+                let told = |r: Vec<groups::Seat>| r.into_iter().map(|t| json!([t.id, t.group])).collect::<Value>();
+                let lines: Vec<Value> = groups::lines(&seats, Some(tab), folded).into_iter().map(|l| match l {
+                    groups::Line::Heading(g) => json!(g),
+                    groups::Line::Tab(t) => json!(t),
+                }).collect();
+                json!([told(groups::arranged(&seats)), told(groups::together(&seats)), lines, told(groups::put(&seats, tab, n as usize)),
+                       told(groups::put_out(&seats, tab)), groups::stepped(&seats, tab, true, folded).map(told),
+                       groups::stepped(&seats, tab, false, folded).map(told),
+                       groups::by_site(&seats, |t| [None, Some("g"), Some("s"), Some("t")][t as usize % 4].map(String::from), |g| g.to_string()),
+                       groups::of(&seats).iter().map(|g| told(groups::moved(&seats, g, seats.iter().find(|t| t.id == n && t.group.as_ref() != Some(g)).map(|t| t.id)))).collect::<Vec<_>>()])
             }
             "connection" => json!(sitecard::connection(s(1), q[2] == json!(true))),
             "heading" => json!(sitecard::heading(s(1), s(2))),

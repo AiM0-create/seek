@@ -3,6 +3,8 @@
 
 pub mod address;
 pub mod archive;
+pub mod boards;
+pub mod bookmarks;
 pub mod downloads;
 pub mod folders;
 pub mod groups;
@@ -13,5 +15,7 @@ pub mod names;
 pub mod session;
 pub mod settings_index;
 pub mod sitecard;
+pub mod spaces;
 pub mod storage;
+pub mod syncing;
 pub mod url;

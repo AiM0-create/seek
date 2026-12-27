@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp())
 os.environ["SEEK_PROFILE"] = str(TMP / "profile")
-from seek import address, archive, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, storage  # noqa: E402
+from seek import address, archive, boards, bookmarks, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, spaces, storage, syncing  # noqa: E402
 
 R = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
 rust = subprocess.Popen([ROOT / "rust/target/release/examples/parity"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -288,6 +288,187 @@ for i in range(6000):
         same("heading", sitecard.heading(t, title), t, title)
 for t in ("file:///a/b.txt", "file:///", "file:", "file:///a//b/", "file:///%20x/y", "file:a/b", "https://www.A.com:80/x", "https://u@h.com"):
     same("heading", sitecard.heading(t, ""), t, "")
+
+# -- bookmarks, boards, spaces
+def a_bookmark(deep=0):
+    if R.random() < 0.3 and deep < 4:
+        return record({"id": lambda _: f"f{R.randrange(12)}", "title": lambda _: R.choice(["Home", "Work", "", "A & <b>"]),
+                       "children": lambda d: [a_bookmark(d + 1) for _ in range(R.randrange(4))], "from": lambda _: R.choice("xy")}, deep)
+    return record({"id": lambda _: f"b{R.randrange(40)}", "title": lambda _: R.choice(["News today", "Blue sky", "É't\"é", "", " x ", "a\nb"]),
+                   "url": lambda _: R.choice(["https://", "http://www.", "ftp://"]) + R.choice(["a.com", "b.org/x?q=1&r='2'", "news.net/", "É.de"]),
+                   "from": lambda _: R.choice("xy")})
+
+
+def whole(nodes, seen):
+    """As Seek keeps it: no id twice."""
+    out = []
+    for n in nodes:
+        if n["id"] not in seen:
+            seen.add(n["id"])
+            out.append({**n, "children": whole(n["children"], seen)} if "children" in n else n)
+    return out
+
+
+def plain(nodes):
+    return [[n["title"], plain(n["children"]) if "children" in n else n["url"], n.get("from")] for n in nodes]
+
+
+def two(nodes):
+    return [[n["title"], two(n["children"]) if "children" in n else n["url"]] for n in nodes]
+
+
+def marks_of(tree):
+    (TMP / "b.json").write_text(json.dumps(tree))
+    return bookmarks.Bookmarks(TMP / "b.json")
+
+
+bookmarks.time.time, clock = lambda: 7, bookmarks.time.time
+for _ in range(2500):
+    tree, more = ([a_bookmark() for _ in range(R.randrange(8))] for _ in range(2))
+    b, text, url = marks_of(tree), R.choice(["ne", "a.com", "blue s", "É", "https://www.a", "x", "org b"]), R.choice(["http://a.com", "https://b.org/x?q=1&r='2'", ""])
+    found, one = b.search(text, 9), b.find(url)
+    first = [found, one and one["title"], [n["title"] for n in b.home()], b.merge(more, "x"), plain(b.tree), b.to_html()]
+    first.append(plain(bookmarks.from_html(first[-1])))
+    b.drop_from("x")
+    same("marks", [*first, plain(b.tree)], tree, text, url, more)
+    tree = whole(bookmarks._checked(tree), set())
+    ids = [n["id"] for n, _p, _l in marks_of(tree).walk()] + ["none"]
+    b, node, into, before = marks_of(tree), R.choice(ids), R.choice([None, *ids]), R.choice([None, *ids])
+    n, i = b.by_id(node), b.by_id(into)
+    if n is not None and (i is None or bookmarks.is_folder(i)):
+        done, after = b.move(n, i, b.by_id(before)), json.loads(json.dumps(b.tree))
+        back = b.remove(b.by_id(node))
+        gone = json.loads(json.dumps(b.tree))
+        back()
+        same("shift", [done, after, gone, True, b.tree], tree, node, i and into, before if b.by_id(before) else None)
+bookmarks.time.time = clock
+HTML = ["<DL><p>", "</DL><p>", "<DT><H3 X='1'>", "</H3>", "Name", " & ", "&amp;", "&#39;", '<A HREF="https://a.com/?a=1&amp;b=2" ADD_DATE="1">', "</A>",
+        "<a href=http://b.com>", "<!-- <a> -->", "<b>", "\n", "<A>", "<HR>", "<a href='ftp://x'>"]
+for _ in range(4000):
+    t = "".join(R.choice(HTML) for _ in range(R.randrange(20)))
+    same("html", two(bookmarks.from_html(t)), t)
+KEY = "0123456789abcdef" * 2
+
+
+def a_board(_=0):
+    return record({"id": lambda _: R.choice("ab"), "title": lambda _: R.choice(["", "T"]), "items": several(lambda _: record({
+        "id": lambda _: R.choice("xyz"), "kind": lambda _: R.choice(["link", "video", "picture", "note", "?"]), "url": lambda _: R.choice(["https://a.com", "x", "file:///a"]),
+        "title": lambda _: "t", "note": lambda _: "n", "pic": lambda _: R.choice([KEY, KEY + ".png", KEY + ".PNG", KEY + "/x", ""]),
+        "w": lambda _: R.randrange(-1, 5), "h": lambda _: R.choice([5, 200000, 1.5]), "when": lambda _: R.choice([5, 5.5])})),
+        "skin": lambda _: R.choice([["blue", "dots"], ["", "?"], ["x"]])})
+
+
+for _ in range(2000):
+    data = R.choice([anything(), [R.choice([a_board(), anything()]) for _ in range(R.randrange(4))]])
+    same("boards", boards._checked(data), data)
+    data = R.choice([anything(), record({"spaces": several(lambda _: record({"id": lambda _: R.choice("abc"), "name": lambda _: R.choice([" ", "Work", "é" * 60]),
+                     "icon": lambda _: R.choice([*spaces.ICONS, "x"]), "colour": lambda _: R.randrange(-1, 8), "profile": lambda _: R.choice(["", KEY, KEY[::-1], "x"])})),
+                     "gone": lambda _: [R.choice([KEY, KEY[::-1], "../x", 5]) for _ in range(3)]})])
+    had, gone = spaces.parse(data)
+    same("spaces", {"spaces": [x.record() for x in had], "gone": gone}, data)
+    t = R.choice(["https://www.youtube.com/watch?v=", "https://youtu.be/", "https://m.youtube.com/shorts/", "https://music.youtube.com/watch?a=1&v=", "https://vimeo.com/",
+                  "https://youtube.com/embed", "http://youtube-nocookie.com/live/"]) + R.choice(["dQw4w9WgXcQ", "12345", "", "abc", "1234567/x", "a b c d e", "_-_-_-_"])
+    same("video", [boards.youtube(t), boards.kind_of(t)], t)
+
+# -- what computers agree on
+VALUES = [None, "a", "it's", 'say "a"', "é\u200b\u00a0", 1, 1.0, 0.5, 1e-7, 1e20, True, False, ["a", 2], {"title": "x", "in": "root"}, {"in": "root", "title": "x"}]
+
+
+def an_item():
+    return R.choice([[R.choice(VALUES), R.choice([0, 5, 5.0, 7.25, 1000, -1]), R.choice(["me", "you", ""])], anything()]) if R.random() < 0.2 else [
+        R.choice(VALUES), R.choice([0, 5, 7.25, 1000]), R.choice(["me", "you"])]
+
+
+KEYS = [f"{p}{n}" for p in ("bm:", "order:", "pw:", "set:", "new:") for n in range(7)]
+for _ in range(5000):
+    a, b = [syncing.valid({"k": an_item()}).get("k", ["a", 1, "me"]) for _ in range(2)]
+    same("beats", syncing.beats(a, b), a, b)
+    kinds = R.sample(list(syncing.KINDS), R.randrange(4))
+    current = [[k, {x: R.choice(VALUES[1:]) for x in KEYS if x.startswith(syncing.KINDS[k]) and R.random() < R.choice([0, 0.8])}] for k in kinds]
+    maps = [{k: an_item() for k in KEYS if R.random() < 0.6} for _ in range(R.randrange(1, 4))]
+    joined, now_ = R.sample(list(syncing.KINDS), R.randrange(4)), R.choice([3.5, 900.5, 4e7 + 0.5])
+    all_ = syncing.agree(dict(current), syncing.valid(maps[0]), joined, [syncing.valid(m) for m in maps[1:]], "me", now_)
+    same("agree", [all_, [syncing.live(all_, k) for k in syncing.KINDS]], current, maps[0], joined, maps[1:], now_)
+for _ in range(3000):
+    items = {}
+    for n in range(R.randrange(9)):
+        items[f"bm:{n}"] = R.choice([{"title": f"T{n % 3}", "in": R.choice(["root", "9", *"01234567"])}, record({"title": lambda _: "x", "in": lambda _: "1",
+                                    "url": lambda _: R.choice(["https://a.com", "https://b.com", "x"]), "from": lambda _: "z"})])
+        items[f"order:{R.choice(['root', *'0123'])}"] = R.sample(["0", "1", "2", "3", "4", 5, "1"], 4)
+    if any(isinstance(v, dict) and isinstance(v.get("in"), (list, dict)) for v in items.values()):
+        continue
+    tree, mine = syncing.grown(items), bookmarks._checked([a_bookmark() for _ in range(4)])
+    mine = [{"id": f"m{i}", "title": R.choice(["T0", "T1", "x"]), **R.choice([{"children": []}, {"url": "https://a.com"}])} for i in range(5)]
+    was = json.loads(json.dumps(mine))
+    syncing.adopt(mine, tree)
+    same("grown", [tree, syncing.flat(tree), mine], items, was)
+    maps = [R.choice([anything(), record({"visits": lambda _: {R.choice("abcd"): R.choice([[R.choice(["", "A", "B"]), R.choice([1, 2.5, 0]), R.choice([5, 9.5, 20])], anything()]) for _ in range(5)},
+                                          "gone": lambda _: {R.choice("abcd"): R.choice([5, 9.5, -1, "x"]) for _ in range(2)},
+                                          "cleared": lambda _: [R.choice([[1, 5], [1.0, 5], [6, 9.5], [1], "x"]) for _ in range(2)]})]) for _ in range(3)]
+    want = syncing.visits(maps)
+    want["cleared"].sort(key=lambda c: (c[1], c[0]))
+    if not any(type(x) is float and x.is_integer() for c in want["cleared"] for x in c) and "[1.0, 5]" not in json.dumps(maps):
+        same("visits", want, maps)
+
+
+# -- a row of tabs and its groups
+class T:
+    pair = None
+
+    def __init__(self, id, pinned, group):
+        self.id, self.pinned, self.group, self.both = id, pinned, group, (self,)
+
+
+class Two:
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+        a.pair = b.pair = self
+        a.both = b.both = (a, b)
+
+    def other(self, t):
+        return self.b if t is self.a else self.a
+
+
+def a_row(kinds, seed):
+    r, gs = random.Random(seed), {g: groups.Group(g, 0, g in "FG", g in kinds, g) for g in "fgFG"}
+    tabs = [T(i, p, gs[r.choice("FG" if p else "fg")] if r.random() < 0.6 else None) for i, p in enumerate(sorted((r.random() < 0.3 for _ in range(r.randrange(1, 9))), reverse=True))]
+    tabs = groups.arranged(tabs)
+    for a, b in zip(tabs[::2], tabs[1::2]):
+        if a.group is b.group and a.pinned == b.pinned and not (a.pinned and a.group is None) and r.random() < 0.5:
+            Two(a, b)
+    return tabs
+
+
+def told(tabs):
+    return tabs and [[t.id, t.group and t.group.id] for t in tabs]
+
+
+for i in range(6000):
+    folded = R.sample("fgFG", R.randrange(4))
+    tabs = a_row(folded, i)
+    if i % 3 == 0:
+        for t in tabs:
+            t.pinned = t.pinned and t.group is not None
+    n, tab = R.randrange(10), R.randrange(len(tabs))
+    tid = tabs[tab].id
+
+    def again():
+        ts = a_row(folded, i)
+        if i % 3 == 0:
+            for t in ts:
+                t.pinned = t.pinned and t.group is not None
+        return ts, ts[tab]
+
+    ask_ = [[t.id, t.pinned, t.group and t.group.id, [x.id for x in t.both]] for t in tabs]
+    sites = lambda t: [None, "g", "s", "t"][t.id % 4]  # noqa: E731
+    mixed = [t for t in tabs]
+    R.shuffle(mixed)
+    ts, t = again()
+    same("row", [told(groups.arranged(ts)), told(groups.together(ts)), [x.id for x in groups.lines(ts, t)], told(groups.put(ts, t, n)),
+                 told(groups.put_out(*again())), told(groups.stepped(*again(), 1)), told(groups.stepped(*again(), -1)),
+                 [[name, g and g.id, [x.id for x in xs]] for name, g, xs in groups.by_site(ts, sites)],
+                 [told(groups.moved(ts, g, next((x for x in ts if x.id == n and x.group is not g), None))) for g in groups.of(ts)]],
+         ask_, folded, tid, n)
 
 # -- how fast
 for i in range(2000):
