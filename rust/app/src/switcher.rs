@@ -1,7 +1,7 @@
 //! Ctrl+Tab: the tabs as cards, the last used first, for as long as Ctrl is held. A
 //! quick press goes straight back to the tab before this one.
 
-use gtk::{gdk, glib::clone, pango, prelude::*, Align, Orientation};
+use gtk::{gdk, glib, glib::clone, pango, prelude::*, Align, Orientation};
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 

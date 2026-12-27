@@ -274,12 +274,12 @@ fn site_folders(app: &Rc<App>) -> String {
 }
 
 fn clear_history(_: &Rc<Settings>, w: &Rc<Window>) {
-    let app = w.app.clone();
+    let (app, profile) = (w.app.clone(), w.profile.get());
     sure(&w.win, &format!("Clear all history{}?", app.whose(w)), "Every page you've visited is forgotten. This can't be undone.", "Clear", move || app.clear_history(&profile));
 }
 
 fn clear_site_data(_: &Rc<Settings>, w: &Rc<Window>) {
-    let app = w.app.clone();
+    let (app, profile) = (w.app.clone(), w.profile.get());
     let text = "You'll be signed out of every site. This can't be undone.";
     sure(&w.win, &format!("Clear all cookies and site data{}?", app.whose(w)), text, "Clear", move || app.clear_site_data(&profile));
 }
@@ -308,6 +308,18 @@ struct Settings {
     /// (its section, the row, every word it is found by)
     index: Vec<(usize, &'static Row)>,
     texts: Vec<String>,
+}
+
+/// (its name, its address)
+pub fn sections() -> impl Iterator<Item = (&'static str, String)> {
+    SECTIONS.iter().map(|s| (s.0, format!("seek://settings/{}", part(s.0))))
+}
+
+/// The settings meant by what is typed in the address field.
+pub fn named(typed: &str) -> Vec<&'static str> {
+    let rows: Vec<_> = SECTIONS.iter().flat_map(|s| s.2).flat_map(|g| g.1).collect();
+    let names: Vec<_> = rows.iter().map(|r| (r.title.to_string(), settings_index::text_of(&[r.title, r.also]))).collect();
+    settings_index::named(&names, typed, 2).into_iter().map(|i| rows[i].title).collect()
 }
 
 pub fn make(here: Here) -> Page {

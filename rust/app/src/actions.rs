@@ -13,6 +13,7 @@ use crate::field::Mode;
 use crate::menu::Menu;
 use crate::page::run;
 use crate::pages;
+use crate::rows::groups_of;
 use crate::tab::Tab;
 use crate::window::Window;
 
@@ -87,6 +88,13 @@ impl Window {
         self.go(tab, &url);
         if let Some(page) = tab.native.get() {
             page.scroll_down(tab.depths.get().get(&url).copied().unwrap_or(0.0));
+        }
+    }
+
+    /// Back or forward, in the page the keys are for.
+    pub fn step_active(self: &Rc<Self>, back: bool) {
+        if let Some(tab) = self.extras.peek.tab().or_else(|| self.active()) {
+            self.step(&tab, back);
         }
     }
 
@@ -259,20 +267,70 @@ impl Window {
             item("Reopen Closed Tab", "Ctrl+Shift+T", |w| w.reopen());
         }
         item("Find an Open Tab…", "Ctrl+K", |w| w.field.open(Mode::Tabs));
+        if let Some(tab) = self.active() {
+            item("Open a Page Beside This One…", "Ctrl+Alt+N", |w| w.field.open(Mode::Beside));
+            if tab.pair.get().is_some() {
+                item("Separate the Two Pages", "", |w| if let Some(t) = w.active() { w.separate(&t, true) });
+            }
+        }
         menu.line();
+        if !self.space.get().is_empty() {
+            item("New Space…", "", |w| w.new_space());
+        }
         item(if self.folded.get() { "Show Tabs" } else { "Hide Tabs" }, "Ctrl+S", |w| w.fold(!w.folded.get()));
-        if !self.app.is_on("show_address") {
+        if !self.bar.root.is_visible() {
             item("Show the Address Bar", "", |w| w.app.set("show_address", true.into()));
         }
+        item("Group Tabs by Site", "Ctrl+Alt+S", |w| w.group_by_site());
+        if groups_of(&self.tabs.get()).iter().any(|g| !g.pinned) {
+            item("Ungroup All Tabs", "", |w| w.ungroup_all());
+        }
+        item("Bookmark All Tabs…", "", |w| w.bookmark_all());
         menu.line();
         item("History", "Ctrl+H", |w| w.open_page("history"));
         item("Downloads", "Ctrl+J", |w| w.open_page("downloads"));
+        item("Bookmarks", "Ctrl+Shift+O", |w| w.open_page("bookmarks"));
+        item("Boards", "Ctrl+Shift+E", |w| w.open_page("boards"));
+        item("Passwords", "", |w| w.open_page("passwords"));
         item("Tab Memory", "", |w| w.open_page("memory"));
         menu.line();
         item("Settings", "Ctrl+,", |w| w.open_page("settings"));
+        menu.line();
         item(if self.win.is_fullscreen() { "Leave Full Screen" } else { "Full Screen" }, "F11", |w| w.toggle_fullscreen());
         item("Keyboard Shortcuts", "Ctrl+?", |w| crate::shortcuts::show(&w.win));
         item("Quit", "Ctrl+Q", |w| w.app.quit());
+    }
+
+    /// What can be done with the page, for the mouse: the keys do the same.
+    pub fn fill_page_menu(self: &Rc<Self>, menu: &Menu) {
+        menu.empty();
+        let item = |label: &str, key: &str, act: fn(&Rc<Window>, &Rc<Tab>)| {
+            let w = self;
+            menu.item(label, key, clone!(#[weak] w, move || if let Some(tab) = w.page_tab() { act(&w, &tab) }));
+        };
+        let tab = self.page_tab();
+        item("Bookmark This Page", "Ctrl+Shift+D", |w, t| w.bookmark(Some(t)));
+        item("Save to a Board…", "Ctrl+Shift+S", |w, t| w.save_to_board(Some(t), "", ""));
+        item("Copy Address", "Ctrl+Shift+C", |w, t| w.copy_url(t));
+        item("Copy Address Without Trackers", "Ctrl+Alt+C", |w, _| w.copy_clean(None));
+        menu.line();
+        item("Find on the Page", "Ctrl+F", |w, _| w.open_find());
+        item("Zoom In", "Ctrl++", |w, t| w.zoom(0.1, t));
+        item("Zoom Out", "Ctrl+−", |w, t| w.zoom(-0.1, t));
+        item("Actual Size", "Ctrl+0", |w, t| w.zoom(0.0, t));
+        let reading = tab.is_some_and(|t| t.reading.get());
+        item(if reading { "Leave Reading Mode" } else { "Reading Mode" }, "Ctrl+Shift+R", |w, t| w.toggle_reader(t));
+        item("Darken This Site, or Not", "Ctrl+Shift+L", |w, t| w.toggle_dusk(Some(t)));
+        item("Hide Elements…", "Ctrl+Shift+H", |w, t| w.start_hiding(t));
+        let floating = self.app.floating.get().is_some();
+        item(if floating { "Bring the Video Back" } else { "Float the Video" }, "Ctrl+Shift+P", |w, t| w.app.toggle_float(Some(t)));
+        if self.active().is_some_and(|t| t.pair.get().is_some()) {
+            item("Separate the Two Pages", "", |w, _| if let Some(t) = w.active() { w.separate(&t, true) });
+        }
+        menu.line();
+        item("Ask About This Page", "Ctrl+Shift+A", |w, _| w.show_aside(None));
+        item("Save Page…", "", |w, t| w.save_page(t));
+        item("Print…", "Ctrl+P", |w, t| w.print_page(t));
     }
 
     pub fn toggle_fullscreen(&self) {

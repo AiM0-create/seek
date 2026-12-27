@@ -489,7 +489,7 @@ impl Window {
     }
 
     /// The page that is there is still the one.
-    fn stay(&self, tab: &Rc<Tab>) {
+    fn stay(self: &Rc<Self>, tab: &Rc<Tab>) {
         tab.asked.set(None);
         let here = tab.here.get();
         if !here.is_empty() && here != tab.url.get() {

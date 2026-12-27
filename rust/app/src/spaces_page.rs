@@ -99,7 +99,7 @@ pub fn edit(w: &Rc<Window>, space: Option<&str>) {
                 let name = if name.is_empty() { format!("Space {}", count + 1) } else { name };
                 let profile = (!own.get()).then_some(here.profile.as_str());
                 let made = app.change_spaces(|all| all.add(&name, icon, colour, profile));
-                let target = if w.space.get().is_empty() { app.main_window() } else { w.clone() };
+                let target = if w.space.get().is_empty() { app.main_window(None) } else { w.clone() };
                 target.go_space(&made.id, None);
             }
         }

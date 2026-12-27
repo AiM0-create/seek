@@ -220,7 +220,7 @@ impl Window {
         let (w, tab) = (self.clone(), tab.clone());
         glib::spawn_future_local(async move {
             if let Some(got) = weigh::ask(vec![tab.clone()]).await.first() {
-                w.column.say(&tab, &weigh::text(got.1));
+                w.column.say(&tab, &weigh::text(got.1 as f64));
             }
         });
     }

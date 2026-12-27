@@ -2,6 +2,7 @@
 //! of its own (GNOME's Always on Top keeps it over everything else).
 
 use adw::prelude::*;
+use webkit::prelude::WebViewExt;
 use gtk::{gdk, glib, glib::clone, Align};
 use std::rc::Rc;
 use std::time::Duration;

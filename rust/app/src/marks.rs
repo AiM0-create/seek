@@ -71,7 +71,7 @@ pub fn editor(w: &Rc<Window>, id: &str, start: Option<&gtk::Button>, done: impl 
     let last = places.len();
     folder.connect_selected_notify(clone!(#[weak] new, move |f| {
         new.set_visible(f.selected() as usize == last);
-        if new.is_visible() {
+        if WidgetExt::is_visible(&new) {
             new.grab_focus();
         }
     }));

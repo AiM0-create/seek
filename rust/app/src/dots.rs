@@ -1,7 +1,7 @@
 //! The window's buttons grow as the pointer comes near, the nearest one most,
 //! like the icons in a Mac's dock.
 
-use gtk::{glib::clone, graphene, prelude::*};
+use gtk::{glib, glib::clone, graphene, prelude::*};
 use std::f64::consts::PI;
 
 const REACH: f64 = 64.0; // px from a button's centre, where it starts to grow

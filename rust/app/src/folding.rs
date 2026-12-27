@@ -2,7 +2,7 @@
 //! and a page that takes the whole screen.
 
 use adw::prelude::*;
-use gtk::{gdk, glib::clone};
+use gtk::{gdk, glib, glib::clone};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;

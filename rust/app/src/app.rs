@@ -145,10 +145,7 @@ impl App {
         std::env::remove_var("SEEK_AGAIN");
         // Logging out and shutting down are quitting, with everything kept.
         for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            glib::unix_signal_add_local(sig, clone!(#[weak] app, #[upgrade_or] glib::ControlFlow::Break, move || {
-                app.quit();
-                glib::ControlFlow::Break
-            }));
+            on_signal(sig, clone!(#[weak] app, move || app.quit()));
         }
         self.store.borrow_mut().on_trouble = Some(Box::new(clone!(#[weak] app, move |text: &str| app.cant_save(text))));
         self.empty_covers();
@@ -294,6 +291,11 @@ impl App {
     pub fn front(&self) -> Option<Rc<Window>> {
         let windows = self.windows.get();
         windows.iter().find(|w| w.win.is_active()).or(windows.last()).cloned()
+    }
+
+    /// These tabs are gone, or are being put off: none of them loads next.
+    pub fn leave_queue(&self, tab: &Rc<Tab>) {
+        self.queue.borrow_mut().done(tab.id);
     }
 
     pub fn main_windows(&self, private: bool) -> Vec<Rc<Window>> {
@@ -485,4 +487,22 @@ pub fn failed(uri: &str, reason: &str) -> String {
         safe(uri),
         safe(reason)
     )
+}
+
+/// Once `sig` comes, from the main loop: a handler of its own could do next to nothing.
+fn on_signal(sig: i32, act: impl FnOnce() + 'static) {
+    type Act = Option<Box<dyn FnOnce()>>;
+    unsafe extern "C" {
+        fn g_unix_signal_add(sig: i32, handler: unsafe extern "C" fn(*mut libc::c_void) -> i32, data: *mut libc::c_void) -> u32;
+    }
+    unsafe extern "C" fn came(data: *mut libc::c_void) -> i32 {
+        // SAFETY: `data` is the box made below, never freed.
+        if let Some(act) = unsafe { &mut *data.cast::<Act>() }.take() {
+            act();
+        }
+        1 // and any more of them do nothing
+    }
+    let act: Box<Act> = Box::new(Some(Box::new(act)));
+    // SAFETY: the handler runs on this thread, in the main loop, with a box that stays.
+    unsafe { g_unix_signal_add(sig, came, Box::into_raw(act).cast()) };
 }

@@ -3,7 +3,7 @@
 //! page, as it is, there.
 
 use adw::prelude::*;
-use gtk::{glib::clone, Align};
+use gtk::{glib, glib::clone, Align};
 use serde_json::json;
 use std::rc::Rc;
 

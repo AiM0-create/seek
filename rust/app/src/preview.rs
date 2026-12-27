@@ -1,7 +1,7 @@
 //! The card beside a pin the pointer rests on: a picture, the title, the site.
 //! Nothing is loaded or woken to make one.
 
-use gtk::{glib::clone, pango, prelude::*, Align, Orientation};
+use gtk::{glib, glib::clone, pango, prelude::*, Align, Orientation};
 use seek_core::history::bare;
 use std::rc::{Rc, Weak};
 

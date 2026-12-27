@@ -56,7 +56,7 @@ impl App {
                 "dark" => adw::ColorScheme::ForceDark,
                 _ => adw::ColorScheme::Default,
             }),
-            "show_address" => self.windows.get().iter().filter(|w| !w.card.has_css_class("bare")).for_each(|w| w.show_bar()),
+            "show_address" => self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_bar()),
             "smooth_scrolling" => web.set_enable_smooth_scrolling(on),
             "smallest_text" => web.set_minimum_font_size(self.number(key) as u32),
             "block_third_party_cookies" => {
@@ -64,7 +64,7 @@ impl App {
             }
             "bookmarks_bar" => {
                 // A page in full screen gets it back afterwards.
-                self.windows.get().iter().filter(|w| !w.card.has_css_class("bare")).for_each(|w| w.show_marks(on));
+                self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_marks(on));
             }
             "sidebar_side" => self.windows.get().iter().for_each(|w| w.set_column_side(&self.text(key))),
             "darken_pages" | "darken_sites" => self.dusk.refresh(self),
