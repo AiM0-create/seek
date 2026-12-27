@@ -122,7 +122,11 @@ pub struct History {
     places: Option<Vec<Place>>, // made when asked for
     keep: usize,
     slack: usize,
+    /// Told of the pages deleted here, or that all since a time are (sync).
+    pub on_forget: Option<Forget>,
 }
+
+pub type Forget = Box<dyn Fn(Option<&[String]>, f64)>;
 
 impl History {
     /// A damaged file is put aside; one that is locked, or a full disk, and
@@ -138,7 +142,7 @@ impl History {
                 _ => Self::connect(Path::new(":memory:")),
             }
         })?;
-        Ok(Self { db, places: None, keep: KEEP, slack: SLACK })
+        Ok(Self { db, places: None, keep: KEEP, slack: SLACK, on_forget: None })
     }
 
     /// As small as a test wants it.
@@ -326,6 +330,8 @@ impl History {
         });
         if !here {
             self.scrub();
+        } else if let Some(tell) = &self.on_forget {
+            tell(Some(urls), 0.0);
         }
     }
 
@@ -333,6 +339,9 @@ impl History {
     pub fn clear(&mut self, since: Option<f64>) {
         self.writing(|db| db.execute("DELETE FROM visits WHERE last>=?", [since.unwrap_or(0.0)]));
         self.scrub();
+        if let Some(tell) = &self.on_forget {
+            tell(None, since.unwrap_or(0.0));
+        }
     }
 }
 

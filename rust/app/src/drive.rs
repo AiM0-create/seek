@@ -1,0 +1,269 @@
+//! The tests' way in (cargo feature "drive", never in what people run): a socket in
+//! the throwaway profile that says what is on screen and presses what it is told to.
+//! One JSON question a line, one JSON answer a line; tests/rust_drive.py asks.
+
+use adw::prelude::*;
+use gtk::{gdk, glib, graphene, gsk};
+use seek_core::bookmarks::Node;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::rc::Rc;
+use std::sync::mpsc::{channel, Sender};
+use webkit::prelude::WebViewExt;
+
+use crate::app::App;
+use crate::tab::Tab;
+use crate::window::Window;
+
+thread_local!(static APP: std::cell::OnceCell<Rc<App>> = const { std::cell::OnceCell::new() });
+
+pub fn start(app: &Rc<App>) {
+    APP.with(|a| drop(a.set(app.clone())));
+    let path = app.folders.data.join("drive.sock");
+    let _ = std::fs::remove_file(&path);
+    let Ok(door) = UnixListener::bind(&path) else { return };
+    std::thread::spawn(move || for line in door.incoming().flatten() {
+        std::thread::spawn(move || {
+            let Ok(mut out) = line.try_clone() else { return };
+            for ask in BufReader::new(line).lines().map_while(Result::ok) {
+                let (say, said) = channel();
+                glib::MainContext::default().invoke(move || {
+                    let ask = serde_json::from_str(&ask).unwrap_or_default();
+                    APP.with(|a| if let Some(app) = a.get() { answer(app, &ask, say) });
+                });
+                let said: Value = said.recv().unwrap_or_else(|_| json!({"error": "no answer"}));
+                if writeln!(out, "{said}").is_err() {
+                    return;
+                }
+            }
+        });
+    });
+}
+
+fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
+    let own = ask.clone();
+    let text = move |k: &str| own[k].as_str().unwrap_or("").to_string();
+    let w = app.windows.get().get(ask["win"].as_u64().unwrap_or(0) as usize).cloned();
+    let tab = ask["tab"].as_u64().and_then(|id| app.find(id));
+    let widget = ask["id"].as_str().and_then(found);
+    let mut out = json!({"ok": true});
+    match (ask["do"].as_str().unwrap_or(""), w, tab, widget) {
+        ("state", ..) => out = state(app),
+        ("tree", Some(w), _, of) => {
+            let top: gtk::Widget = w.win.clone().upcast();
+            let mut all = vec![];
+            tell(of.as_ref().unwrap_or(&top), &top, None, &mut all);
+            out = json!(all);
+        }
+        ("press", _, _, Some(x)) => press(&x, ask["n"].as_i64().unwrap_or(1) as i32, ask["button"].as_u64().unwrap_or(1) as u32),
+        ("menu", _, _, Some(x)) => if let Some(m) = x.downcast_ref::<gtk::MenuButton>() { m.popup() },
+        ("text", _, _, Some(x)) => set_text(&x, &text("value")),
+        ("enter", _, _, Some(x)) => match x.downcast_ref::<gtk::Text>() {
+            Some(t) => t.emit_activate(),
+            None => drop(x.activate()),
+        },
+        ("pick", _, _, Some(x)) => if let Some(d) = x.downcast_ref::<gtk::DropDown>() { d.set_selected(ask["value"].as_u64().unwrap_or(0) as u32) },
+        ("focus", _, _, Some(x)) => out = json!(x.grab_focus()),
+        ("answer", Some(w), ..) => match w.win.visible_dialog().and_downcast::<adw::AlertDialog>() {
+            Some(d) => {
+                d.emit_by_name_with_details::<()>("response", glib::Quark::from_str(text("value")), &[&text("value")]);
+                d.force_close();
+            }
+            None => out = json!({"error": "no dialog"}),
+        },
+        ("key", Some(w), ..) => {
+            let mods = gdk::ModifierType::from_bits_truncate(ask["mods"].as_u64().unwrap_or(0) as u32);
+            out = json!(gdk::Key::from_name(text("key")).is_some_and(|k| crate::keys::pressed(&w, k, mods)));
+        }
+        ("open", Some(w), ..) => out = json!(w.open_tab(&text("url"), ask["select"] != false).id),
+        ("page", Some(w), ..) => w.open_page(&text("name")),
+        ("select", _, Some((w, t)), _) => w.select(&t),
+        ("close", _, Some((w, t)), _) => w.close_tab(&t),
+        ("load", _, Some((w, t)), _) => w.load(&t, &text("url")),
+        ("reload", _, Some((_, t)), _) => if let Some(v) = t.view() { v.reload() },
+        ("window", ..) => drop(app.new_window(ask["private"] == true)),
+        ("shut", Some(w), ..) => w.win.close(),
+        ("set", ..) => app.set(&text("key"), ask["value"].clone()),
+        ("sync", ..) => crate::sync_page::choose_for_test(std::path::Path::new(&text("path"))),
+        ("syncing", ..) => {
+            let s = app.sync();
+            out = json!({"on": s.place().is_some(), "busy": s.at_work(), "last": s.last.get(), "status": s.status.get()});
+        }
+        ("syncnow", ..) => app.sync().soon(1),
+        ("phrase", ..) => out = json!(app.sync().phrase.get()),
+        ("accounts", ..) => {
+            let store = app.passwords();
+            drop(glib::spawn_future_local(async move {
+                let mut all = vec![];
+                for r in store.store.list(false).await {
+                    all.push(json!([r.host, r.user, store.store.secret(&r).await]));
+                }
+                let _ = say.send(json!(all));
+            }));
+            return;
+        }
+        ("keep", ..) => {
+            let store = app.passwords();
+            glib::spawn_future_local(async move {
+                let ok = store.store.save(&text("host"), &text("user"), "https", &text("password"), false).await;
+                let _ = say.send(json!(ok));
+            });
+            return;
+        }
+        ("mark", ..) => out = json!(app.profile().marks().change(|all| { all.add(Node::page(&text("title"), &text("url")), None) })),
+        ("unmark", ..) => app.profile().marks().change(|all| {
+            let id = all.find(&text("url")).map(|n| n.id.clone());
+            if let Some(id) = id { all.remove(&id); }
+        }),
+        ("forget", ..) => app.profile().history().borrow_mut().delete(&[text("url")], true),
+        ("quit", ..) => app.quit(),
+        ("js", _, Some((_, t)), _) => {
+            let Some(v) = t.view() else { return drop(say.send(json!({"error": "asleep"}))) };
+            let world = ask["world"].as_str();
+            let done = move |r: Result<webkit::javascriptcore::Value, glib::Error>| {
+                let said = match r {
+                    Ok(v) => v.to_json(0).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+                    Err(e) => json!({"error": e.message()}),
+                };
+                let _ = say.send(json!({"value": said}));
+            };
+            let none = None::<&gtk::gio::Cancellable>;
+            if ask["body"] == true {
+                v.call_async_javascript_function(&text("code"), None, world, None, none, done);
+            } else {
+                v.evaluate_javascript(&text("code"), world, None, none, done);
+            }
+            return;
+        }
+        ("snap", Some(w), _, of) => out = json!(snap(of.as_ref().unwrap_or(w.win.upcast_ref()), &text("path"))),
+        (what, ..) => out = json!({"error": format!("can't {what}: {ask}")}),
+    }
+    let _ = say.send(out);
+}
+
+fn state(app: &Rc<App>) -> Value {
+    let one = |w: &Rc<Window>, t: &Rc<Tab>| {
+        let v = t.view();
+        json!({
+            "id": t.id, "url": t.url.get(), "title": t.title.get(), "pinned": t.pinned.get(), "asleep": v.is_none() && t.native.get().is_none(),
+            "native": t.native.get().is_some(), "loading": v.as_ref().is_some_and(|v| v.is_loading()), "front": w.is_front(t),
+            "reading": t.reading.get(), "group": t.group.get().map(|g| json!({"name": g.name.get(), "colour": g.colour.get(),
+            "pinned": g.pinned, "collapsed": g.collapsed.get()})), "paired": t.pair.get().is_some(), "sounding": t.sounding.get(),
+            "floating": t.floating.get(), "failed": t.failed.get(), "zoom": v.as_ref().map(|v| v.zoom_level()), "home": t.home.get(),
+            "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "film": t.film.get(), "quiet": t.quiet.get(),
+        })
+    };
+    let windows: Vec<_> = app.windows.get().iter().map(|w| json!({
+        "tabs": w.tabs.get().iter().map(|t| one(w, t)).collect::<Vec<_>>(), "active": w.active().map(|t| t.id), "folded": w.folded.get(),
+        "field": w.field.root.is_visible(), "find": w.find.root.is_visible(), "card": w.site_card.is_open(), "little": w.little,
+        "private": w.profile.get().private, "space": w.space.get(), "peek": w.extras.peek.tab().map(|t| one(w, &t)),
+        "size": [w.win.width(), w.win.height()], "closed": w.closed.borrow().len(), "dialog": w.win.visible_dialog().is_some(),
+        "on_screen": w.win.is_mapped(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()),
+    })).collect();
+    json!({"windows": windows, "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
+           "floats": gtk::Window::list_toplevels().len(), "pid": std::process::id()})
+}
+
+fn id(x: &gtk::Widget) -> String {
+    format!("{:x}", x.as_ptr() as usize)
+}
+
+fn found(which: &str) -> Option<gtk::Widget> {
+    fn look(x: gtk::Widget, which: &str) -> Option<gtk::Widget> {
+        if id(&x) == which {
+            return Some(x);
+        }
+        let mut next = x.first_child();
+        while let Some(c) = next {
+            next = c.next_sibling();
+            if let Some(found) = look(c, which) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    gtk::Window::list_toplevels().into_iter().find_map(|top| look(top, which))
+}
+
+fn words(x: &gtk::Widget) -> Option<String> {
+    if let Some(l) = x.downcast_ref::<gtk::Label>() {
+        return Some(l.text().into());
+    }
+    if let Some(v) = x.downcast_ref::<gtk::TextView>() {
+        let b = v.buffer();
+        return Some(b.text(&b.start_iter(), &b.end_iter(), false).into());
+    }
+    if let Some(b) = x.downcast_ref::<gtk::Button>() {
+        return b.label().map(Into::into);
+    }
+    x.dynamic_cast_ref::<gtk::Editable>().map(|e| e.text().into())
+}
+
+fn tell(x: &gtk::Widget, top: &gtk::Widget, up: Option<usize>, all: &mut Vec<Value>) {
+    let place = x.compute_bounds(top).map(|b| json!([b.x(), b.y(), b.width(), b.height()]));
+    let on = x.downcast_ref::<gtk::Switch>().map(|s| s.is_active()).or(x.downcast_ref::<gtk::CheckButton>().map(|c| c.is_active()))
+        .or(x.downcast_ref::<gtk::ToggleButton>().map(|c| c.is_active()));
+    let options = x.downcast_ref::<gtk::DropDown>().map(|d| {
+        let all = d.model().into_iter().flat_map(|m| m.iter::<glib::Object>().flatten().collect::<Vec<_>>());
+        json!({"at": d.selected(), "all": all.filter_map(|o| o.downcast::<gtk::StringObject>().ok()).map(|s| s.string().to_string()).collect::<Vec<_>>()})
+    });
+    let icon = x.downcast_ref::<gtk::Image>().and_then(|i| i.icon_name()).or(x.downcast_ref::<gtk::Button>().and_then(|b| b.icon_name()));
+    let me = all.len();
+    all.push(json!({
+        "id": id(x), "type": x.type_().name(), "css": x.css_classes().iter().map(|c| c.to_string()).collect::<Vec<_>>(), "text": words(x),
+        "tip": x.tooltip_text().map(String::from), "shown": x.is_mapped(), "live": x.is_sensitive(), "box": place, "on": on, "up": up,
+        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "opacity": x.opacity(), "name": x.widget_name().to_string(),
+    }));
+    let mut next = x.first_child();
+    while let Some(c) = next {
+        next = c.next_sibling();
+        tell(&c, top, Some(me), all);
+    }
+}
+
+fn press(x: &gtk::Widget, n: i32, button: u32) {
+    if let Some(s) = x.downcast_ref::<gtk::Switch>() {
+        return s.set_active(!s.is_active());
+    }
+    if let Some(m) = x.downcast_ref::<gtk::MenuButton>() {
+        return m.popup();
+    }
+    if let Some(c) = x.downcast_ref::<gtk::CheckButton>() {
+        return c.set_active(!c.is_active());
+    }
+    if let Some(b) = x.downcast_ref::<gtk::Button>().filter(|_| button == 1) {
+        return b.emit_clicked();
+    }
+    // What a click's own gesture would be told: the one for that button.
+    let clicks = x.observe_controllers().iter::<glib::Object>().flatten().filter_map(|c| c.downcast::<gtk::GestureClick>().ok()).collect::<Vec<_>>();
+    let (at_x, at_y) = (x.width() as f64 / 2.0, x.height() as f64 / 2.0);
+    for c in clicks.iter().filter(|c| c.button() == button || c.button() == 0) {
+        c.emit_by_name::<()>("pressed", &[&n, &at_x, &at_y]);
+        c.emit_by_name::<()>("released", &[&n, &at_x, &at_y]);
+    }
+}
+
+fn set_text(x: &gtk::Widget, text: &str) {
+    if let Some(v) = x.downcast_ref::<gtk::TextView>() {
+        v.buffer().set_text(text);
+    } else if let Some(e) = x.dynamic_cast_ref::<gtk::Editable>() {
+        e.set_text(text);
+        e.set_position(-1);
+    }
+}
+
+/// As GTK draws it now, in a file.
+fn snap(x: &gtk::Widget, path: &str) -> bool {
+    let (paint, snap) = (gtk::WidgetPaintable::new(Some(x)), gtk::Snapshot::new());
+    paint.snapshot(&snap, x.width() as f64, x.height() as f64);
+    let Some(node) = snap.to_node() else { return false };
+    let draw = gsk::CairoRenderer::new();
+    if draw.realize(None::<&gdk::Surface>).is_err() {
+        return false;
+    }
+    let whole = graphene::Rect::new(0.0, 0.0, x.width() as f32, x.height() as f32);
+    let kept = draw.render_texture(&node, Some(&whole)).save_to_png(path).is_ok();
+    draw.unrealize();
+    kept
+}

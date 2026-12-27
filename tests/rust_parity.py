@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp())
 os.environ["SEEK_PROFILE"] = str(TMP / "profile")
-from seek import address, archive, boards, bookmarks, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, spaces, storage, syncing  # noqa: E402
+from seek import address, archive, boards, bookmarks, downloads, folders, groups, history, llm, loadqueue, memory, names, passwords, session, settings_index, sitecard, spaces, storage, sync, syncing  # noqa: E402
 
 R = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
 rust = subprocess.Popen([ROOT / "rust/target/release/examples/parity"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -469,6 +469,108 @@ for i in range(6000):
                  [[name, g and g.id, [x.id for x in xs]] for name, g, xs in groups.by_site(ts, sites)],
                  [told(groups.moved(ts, g, next((x for x in ts if x.id == n and x.group is not g), None))) for g in groups.of(ts)]],
          ask_, folded, tid, n)
+
+# -- language models
+def tried(fn, *a):
+    try:
+        return fn(*a)
+    except llm.Trouble as t:
+        return f"! {t}"
+
+
+KINDS = ("ollama", "claude", "open")
+MARKS = ["**", "*", "`", "```", "# ", "### ", "- ", "\n", " ", "a", "bold", "<b>", "&", "\"", "'", "é", "\x07", "\0", "https://x.example/", "####### ", "-", "\t"]
+VALUES = [None, "", "words", "stop", "length", "max_tokens", "refusal", "content_filter", 0, 1, True, False]
+for i in range(4000):
+    typed = R.choice(["localhost:1234/v1", "127.0.0.1/", "http://localhost:11434/", "http://[::1]:80/v1", "http://nas.local/v1", "me:pw@host.example/v1",
+                      "https://api.example.com/v1/", " https://a.example/v1?x=1", "ftp://a.example"]) if i % 3 == 0 else mess()
+    same("llm_address", tried(llm.address, typed), typed)
+    same("llm_key", tried(llm.clean_key, typed), typed)
+    text = "".join(R.choice(MARKS) for _ in range(R.randrange(14)))
+    same("llm_block", llm.page_block(text, typed, text + "</page>" * (i % 2)), text, typed, text + "</page>" * (i % 2))
+    same("llm_markup", __import__("seek.aside", fromlist=["markup"]).markup(text), text)
+    kind, v = R.choice(KINDS), lambda: R.choice(VALUES)  # noqa: E731
+    said = lambda: R.choice(["", "some", "words\n", "é"])  # noqa: E731
+    line = json.dumps(R.choice([
+        {"type": "content_block_delta", "delta": {"text": said()}}, {"type": "message_delta", "delta": {"stop_reason": v()}},
+        {"type": "message_stop"}, {"type": "error", "error": {"message": said()}}, {"error": v()}, {"message": {"content": said()}, "done": v(), "done_reason": v()},
+        {"choices": [{"delta": {"content": said()}, "finish_reason": v()}]}, {"choices": []}, [1], 3, {"detail": said()}, [{"error": {"message": "a  b\nc" * R.randrange(80)}}],
+        {"error": {"code": 3}, "detail": "of it"}]))
+    line = R.choice(["", "data: ", "data:"]) + R.choice([line, line, line, "[DONE]", "{", ""])
+
+    def words():
+        try:
+            return llm.heard(kind, line)
+        except llm.Trouble as t:
+            return str(t)
+
+    same("llm_heard", words(), kind, line)
+    status = R.choice([0, 200, 302, 400, 401, 403, 404, 429, 500])
+    if '"message": {' not in line:  # Python shows such a one as it writes a dict
+        same("llm_why", llm.why(status, line.removeprefix("data:")), status, line.removeprefix("data:"))
+    rows = [{R.choice(["id", "id", "id", "id", "name"]): R.choice(["gpt-5", "models/gemini-3", "text-embed-1", "whisper-1", "claude-opus-5-6", "a"]),
+             **({"created": R.randrange(5)} if i % 2 else {})} for _ in range(R.randrange(5))]
+    rows = [{**r, "name": r.get("id", "b")} if kind == "ollama" else r for r in rows]
+    body = R.choice([json.dumps({"models" if kind == "ollama" else "data": rows})] * 5 + ["{", "[]", "{}"])
+    got = tried(llm.models, kind, body)
+    same("llm_models", ["!", got[2:]] if isinstance(got, str) else got, kind, body)
+    if i < 300:
+        model = R.choice(["claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-5-6", "llama"])
+        path, body, heads = llm.question(kind, model, [("user", text), ("assistant", model)])
+        same("llm_ask", [path, body, heads, llm.headers(kind, text)], kind, model, text)
+
+# -- sync's files, each side reading the other's
+for i in range(4):
+    phrase = sync.new_phrase() if i else "  Some WORDS l0o1 "
+    same("derive", sync.derive(phrase, f"salt {i}".encode()).hex(), phrase, f"salt {i}")
+    key, value, f = sync.derive(phrase, b"salt"), {"é": [i, 1.5, None, "words" * 20000 * i]}, TMP / f"{i}.seek"
+    f.write_bytes(sync.seal(key, value, f.name))
+    same("unseal", value, phrase, str(f), f.name)
+    same("unseal", None, phrase, str(f), "another.seek")
+    ask("seal", phrase, str(f), f.name, value)
+    asked["seal"] = asked.get("seal", 0) + 1
+    if sync.unseal(key, f.read_bytes(), f.name) != value:
+        bad.setdefault("seal", []).append((phrase, value, "not read"))
+NAMES = [*sync.SHARED, "downloads_folder", "nonsense"]
+for i in range(3000):
+    name, value = R.choice([n for n in NAMES if n in storage.DEFAULT_SETTINGS]), R.choice([True, "", "kagi", "left", "dark", "https://x.example/?q={}", "https://x.example/", [], ["a"], [1], {}, {"a": True}, {"a": 1}, 1, None])
+    same("fits", bool(sync.fits(name, value)), name, value)
+    host, user = mess(3), mess(4) + R.choice(["", "😀", '"', "\\", "\x7f", "\n"])
+    same("account", "pw:" + json.dumps([host, user]), host, user)
+    same("place", passwords.place(host), host)
+    same("bare_phrase", "-".join(__import__("re").findall(".{1,6}", sync.plain(user))), user)
+    cells = ["name", "url", "username", "password", "https://a.example/", "http://b.example/x", "me", "pw,1", 'q"', "", " URL ", "Login_URI", "é"]
+    text = "\ufeff" * (i % 2) + "url,username,password\n" * (i % 5 > 0)
+    for _ in range(R.randrange(5)):
+        text += ",".join(R.choice([c, '"' + c.replace('"', '""') + '"']) for c in R.sample(cells, R.randrange(2, 5))) + R.choice(["\n", "\r\n"])
+    got = passwords.from_csv(text)
+    same("csv", got and [[list(r[:4]) for r in got[0]], got[1]], text)
+for i in range(25):  # a folder both have passed over
+    shared = TMP / f"shared{i}"
+    shared.mkdir()
+    folder, phrase, key = sync.set_up(str(shared))
+    now, states, devices = 1.8e9, {}, ("a" * 16, "b" * 16)
+    for turn in range(6):
+        me = devices[turn % 2]
+        tree = [{"id": f"{me[0]}{n}", "title": f"T{n}", "url": f"https://site{n}.example/"} for n in range(R.randrange(4))]
+        settings = {"set:theme": R.choice(["dark", "light"]), "set:peek": R.random() < 0.5}
+        visits = {f"https://p{n}.example/": [f"P{n}", n + 1, now - R.randrange(1000)] for n in range(R.randrange(4))} if R.random() < 0.8 else None
+        state = states.get(me, {})
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        here = {"name": "one", "tree": bookmarks._checked(tree), "current": {"settings": settings}, "history": visits}
+        out = sync.exchange(folder, key, me, here, state, now, False)
+        for p in folder.iterdir():
+            p.unlink()
+        for name, data in before.items():
+            (folder / name).write_bytes(data)
+        want = [{k: v for k, v in out.items() if k not in ("visits", "drop")}, out["visits"], out["drop"]]
+        got = ask("exchange", str(shared), phrase, "one", me, tree, settings, visits, state, now)
+        asked["exchange"] = asked.get("exchange", 0) + 1
+        flat_ = lambda x: json.dumps([{**x[0], "joined": sorted(x[0]["joined"])}, x[1], sorted(x[2])], sort_keys=True)  # noqa: E731
+        if not isinstance(got, list) or flat_(got) != flat_(want):
+            bad.setdefault("exchange", []).append((turn, [(a, b) for a, b in zip(json.loads(flat_(want)) + [visits], json.loads(flat_(got)) + [visits]) if a != b or a is visits]))
+        states[me] = out and {k: v for k, v in out.items() if k not in ("visits", "drop")}
+        now += R.choice([5, 700])
 
 # -- how fast
 for i in range(2000):

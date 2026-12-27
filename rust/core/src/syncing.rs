@@ -30,6 +30,10 @@ pub enum Of {
 impl Of {
     pub const ALL: [Of; 3] = [Of::Bookmarks, Of::Passwords, Of::Settings];
 
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Of::Bookmarks => "bookmarks",
@@ -165,7 +169,7 @@ pub fn valid(items: &Value) -> Items {
     items.as_object().into_iter().flatten().filter(|(_, i)| makes_sense(i)).map(|(k, i)| (k.clone(), i.clone())).collect()
 }
 
-fn merge(maps: impl IntoIterator<Item = Items>) -> Items {
+pub fn merge(maps: impl IntoIterator<Item = Items>) -> Items {
     let mut out = Items::new();
     for (key, i) in maps.into_iter().flatten() {
         if out.get(&key).is_none_or(|old| beats(&i, old)) {

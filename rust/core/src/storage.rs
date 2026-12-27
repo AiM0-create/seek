@@ -210,6 +210,11 @@ pub struct Settings {
     pub first_run: bool,
 }
 
+/// One of the search engines Seek knows by name.
+pub fn is_engine(name: &str) -> bool {
+    ENGINES.iter().any(|e| e.0 == name)
+}
+
 impl Settings {
     /// A value of the wrong kind would stop Seek from starting: it's left out.
     pub fn parse(stored: Option<Value>) -> Self {

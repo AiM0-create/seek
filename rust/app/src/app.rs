@@ -17,6 +17,7 @@ use crate::engine::{host_of, Engine};
 use crate::field::Mode;
 use crate::held::Held;
 use crate::boards::Shelf;
+use crate::llm::Models;
 use crate::news;
 use crate::passwords::Passwords;
 use crate::cookies::last_look;
@@ -27,6 +28,7 @@ use crate::settings::hidden_from;
 use crate::shield::Shield;
 use crate::tab::Tab;
 use crate::timer::Timer;
+use crate::sync::{self, Sync};
 use crate::watchers::Watchers;
 use crate::window::Window;
 
@@ -53,6 +55,8 @@ pub struct App {
     pub dusk: Dusk,
     boards: OnceCell<Rc<Shelf>>,
     passwords: OnceCell<Rc<Passwords>>,
+    models: OnceCell<Rc<Models>>,
+    sync: OnceCell<Rc<Sync>>,
     /// What you've hidden: site to selectors.
     pub hidden: Held<BTreeMap<String, Vec<String>>>,
     /// The tab in which something to hide is being picked.
@@ -72,8 +76,12 @@ pub struct App {
     came_again: bool,
 }
 
+/// A test's Seek runs beside any other.
+const FLAGS: gio::ApplicationFlags =
+    if cfg!(feature = "drive") { gio::ApplicationFlags::HANDLES_OPEN.union(gio::ApplicationFlags::NON_UNIQUE) } else { gio::ApplicationFlags::HANDLES_OPEN };
+
 pub fn run() -> glib::ExitCode {
-    let gtk = adw::Application::builder().application_id("io.github.seek.Rust").flags(gio::ApplicationFlags::HANDLES_OPEN).build();
+    let gtk = adw::Application::builder().application_id("io.github.seek.Rust").flags(FLAGS).build();
     let app = Rc::new(OnceCell::<Rc<App>>::new());
     gtk.connect_startup(clone!(#[strong] app, move |gtk| match App::new(gtk) {
         Ok(new) => {
@@ -81,6 +89,8 @@ pub fn run() -> glib::ExitCode {
             new.shield.start(new.number("adblock_refresh_days"));
             new.watch_memory();
             new.begin();
+            #[cfg(feature = "drive")]
+            crate::drive::start(&new);
             let _ = app.set(new);
         }
         Err(e) => {
@@ -106,7 +116,8 @@ impl App {
         // GTK would add this to the icon theme, throwing it away and loading it again.
         gtk.set_resource_base_path(None);
         let folders = Folders::new()?;
-        let store = Store::default();
+        let mut store = Store::default();
+        store.sync_base = Some(folders.data.join(sync::BASE));
         let settings = Settings::parse(store.read(&folders.config.join("settings.json")));
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../../../seek/style.css"));
@@ -131,6 +142,8 @@ impl App {
             dusk: Dusk::default(),
             boards: OnceCell::new(),
             passwords: OnceCell::new(),
+            models: OnceCell::new(),
+            sync: OnceCell::new(),
             hidden: Held::new(hidden_from(store.read(&folders.data.join("hidden.json")))),
             picking: Cell::new(None),
             told_camera: Held::default(),
@@ -181,6 +194,21 @@ impl App {
 
     pub fn boards(self: &Rc<Self>) -> Rc<Shelf> {
         self.boards.get_or_init(|| Shelf::new(self)).clone()
+    }
+
+    pub fn models(self: &Rc<Self>) -> Rc<Models> {
+        self.models.get_or_init(|| Models::new(self)).clone()
+    }
+
+    pub fn sync(self: &Rc<Self>) -> Rc<Sync> {
+        self.sync.get_or_init(|| Sync::new(self)).clone()
+    }
+
+    /// Sync is told, where it is on.
+    pub fn tell_sync(&self, key: &str) {
+        if let Some(sync) = self.sync.get() {
+            sync.setting_changed(key);
+        }
     }
 
     pub fn passwords(self: &Rc<Self>) -> Rc<Passwords> {
@@ -474,7 +502,11 @@ impl App {
             }
         }
     }
-    fn wake_sync(self: &Rc<Self>) {}
+    fn wake_sync(self: &Rc<Self>) {
+        if self.folders.data.join("sync.json").exists() {
+            self.sync().wake();
+        }
+    }
 
     pub fn search_name(&self) -> String {
         let settings = self.settings.borrow();

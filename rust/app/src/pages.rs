@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use crate::app::App;
 use crate::tab::Tab;
 use crate::window::Window;
-use crate::{boards_page, bookmarks_page, downloads_page, history_page, import_page, memory_page, passwords_page, plate, settings_page, spaces_page, welcome};
+use crate::{boards_page, bookmarks_page, downloads_page, history_page, import_page, memory_page, models_page, passwords_page, plate, settings_page, spaces_page, sync_page, welcome};
 
 pub const SCHEME: &str = "seek://";
 
@@ -17,7 +17,7 @@ type Make = fn(Here) -> Page;
 
 /// name, title, icon, whether it is opened from Settings (so has the way there
 /// at its top), and what makes it.
-const PAGES: [(&str, &str, &str, bool, Make); 11] = [
+const PAGES: [(&str, &str, &str, bool, Make); 13] = [
     ("settings", "Settings", "preferences-system-symbolic", false, settings_page::make),
     ("history", "History", "document-open-recent-symbolic", false, history_page::make),
     ("downloads", "Downloads", "folder-download-symbolic", false, downloads_page::make),
@@ -25,6 +25,8 @@ const PAGES: [(&str, &str, &str, bool, Make); 11] = [
     ("boards", "Boards", "view-paged-symbolic", false, boards_page::make),
     ("passwords", "Passwords", "dialog-password-symbolic", true, passwords_page::make),
     ("import", "Bring Things Over", "document-send-symbolic", true, import_page::make),
+    ("sync", "Sync", "emblem-synchronizing-symbolic", true, sync_page::make),
+    ("models", "Models", "chat-message-new-symbolic", true, models_page::make),
     ("welcome", "Welcome", "starred-symbolic", false, welcome::make),
     ("spaces", "Spaces", "view-grid-symbolic", true, spaces_page::make),
     ("memory", "Tab Memory", "power-profile-performance-symbolic", true, memory_page::make),

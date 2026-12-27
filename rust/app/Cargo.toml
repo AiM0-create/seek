@@ -5,6 +5,9 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A light browser for Linux"
 
+[features]
+drive = []  # the tests' way in (drive.rs); never in what people run
+
 [dependencies]
 adw = { package = "libadwaita", version = "0.9.2", features = ["v1_7"] }
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_14"] }

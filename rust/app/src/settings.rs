@@ -42,6 +42,7 @@ impl App {
         };
         self.store.borrow_mut().write(&self.folders.config.join("settings.json"), all, true);
         self.setting_came(key);
+        self.tell_sync(key);
         if key == "camera" {
             self.ask_restart(if self.is_on(key) { "The camera is switched on" } else { "The camera is switched off" });
         }

@@ -49,7 +49,7 @@ impl Mapped {
             return None;
         }
         let f = unsafe { g_mapped_file_new(path, 0, null_mut()) };
-        (!f.is_null()).then_some(Mapped(f))
+        if f.is_null() { None } else { Some(Mapped(f)) }
     }
 
     fn bytes(&self) -> &[u8] {

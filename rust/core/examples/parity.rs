@@ -1,7 +1,7 @@
 //! Asked by tests/rust_parity.py: one JSON question a line, one JSON answer.
 
 use seek_core::{
-    address, archive, boards, bookmarks, downloads, folders, groups, history, loadqueue, memory, names, session, settings_index, sitecard, spaces, storage, syncing, url,
+    address, archive, boards, bookmarks, downloads, folders, groups, history, llm, loadqueue, memory, names, passwords, session, settings_index, sitecard, spaces, storage, sync, syncing, url,
 };
 use serde_json::{json, Value};
 use std::io::{stdin, stdout, BufRead, Write};
@@ -193,10 +193,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "download" => json!(storage::download_path(Path::new(s(1)), s(2))),
             "quote" => json!([url::quote(s(1)), url::quote_plus(s(1))]),
+            "llm_address" => json!(llm::address(s(1)).unwrap_or_else(|e| format!("! {e}"))),
+            "llm_key" => json!(llm::clean_key(s(1)).unwrap_or_else(|e| format!("! {e}"))),
+            "llm_block" => json!(llm::page_block(s(1), s(2), s(3))),
+            "llm_ask" => {
+                let kind = kind_of(s(1));
+                let (path, body, heads) = llm::question(kind, s(2), &[("user", s(3).into()), ("assistant", s(2).into())]);
+                let pairs = |all: Vec<(&str, String)>| all.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Value>();
+                json!([path, body, pairs(heads), pairs(llm::headers(kind, s(3)))])
+            }
+            "llm_heard" => match llm::heard(kind_of(s(1)), s(2)) {
+                Ok(h) => json!([h.text, h.note, h.over]),
+                Err(e) => json!(e),
+            },
+            "llm_why" => json!(llm::why(f(1) as u32, s(2))),
+            "llm_models" => json!(llm::models(kind_of(s(1)), s(2)).unwrap_or_else(|e| vec!["!".into(), e])),
+            "llm_markup" => json!(llm::markup(s(1))),
+            "derive" => json!(sync::derive(s(1), s(2).as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            "unseal" => {
+                let key = sync::derive(s(1), b"salt");
+                json!(sync::unseal(&key, &sync::read(Path::new(s(2))).unwrap_or_default(), s(3)))
+            }
+            "seal" => {
+                sync::write(Path::new(s(2)), &sync::seal(&sync::derive(s(1), b"salt"), &q[4], s(3)))?;
+                json!(null)
+            }
+            "exchange" => {
+                let key = sync::set_up(Path::new(s(1)), Some(s(2)))?.key;
+                let here = sync::Here {
+                    name: s(3).into(), tree: bookmarks::parse(Some(&q[5])), history: q[7].as_object().cloned(),
+                    current: vec![(syncing::Of::Settings, q[6].as_object().cloned().unwrap_or_default())],
+                };
+                let out = sync::exchange(&sync::inside(Path::new(s(1))), &key, s(4), here, q[8].as_object().unwrap_or(&Default::default()), f(9), false);
+                match out {
+                    Ok(a) => json!([a.state, a.visits, a.drop]),
+                    Err(e) => json!(e),
+                }
+            }
+            "fits" => json!(sync::fits(s(1), &q[2])),
+            "account" => json!(sync::account(s(1), s(2))),
+            "place" => json!(passwords::place(s(1))),
+            "bare_phrase" => json!(passwords::in_sixes(passwords::bare_phrase(s(1)).as_bytes())),
+            "csv" => json!(passwords::from_csv(s(1)).map(|(all, left)| {
+                (all.into_iter().map(|f| json!([f.host, f.user, f.scheme, f.password])).collect::<Vec<_>>(), left)
+            })),
             other => return Err(format!("unknown question {other}").into()),
         };
         writeln!(out, "{answer}")?;
         out.flush()?;
     }
     Ok(())
+}
+
+fn kind_of(name: &str) -> llm::Kind {
+    match name {
+        "ollama" => llm::Kind::Ollama,
+        "claude" => llm::Kind::Claude,
+        _ => llm::Kind::Open,
+    }
 }

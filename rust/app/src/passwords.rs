@@ -89,15 +89,20 @@ pub fn is_locked(item: &secret::Retrievable) -> bool {
     item.downcast_ref::<secret::Item>().is_some_and(|i| i.is_locked())
 }
 
+/// What this Seek's things in the keyring are marked with: another's, a test's, are apart.
+pub fn tag() -> String {
+    let profile = std::env::var("SEEK_PROFILE").ok().filter(|p| !p.is_empty());
+    let mark = profile.and_then(|p| glib::compute_checksum_for_string(glib::ChecksumType::Sha256, &p));
+    mark.map_or("seek".into(), |m| format!("seek:{}", &m[..12]))
+}
+
 impl Store {
     fn new() -> Self {
-        let profile = std::env::var("SEEK_PROFILE").ok().filter(|p| !p.is_empty());
-        let mark = profile.and_then(|p| glib::compute_checksum_for_string(glib::ChecksumType::Sha256, &p));
         Self {
             rows: RefCell::default(),
             locked: Cell::new(false),
             watchers: Watchers::default(),
-            tag: mark.map_or("seek".into(), |m| format!("seek:{}", &m[..12])),
+            tag: tag(),
             schema: schema("io.github.seek.Password", &["app", "host", "user", "scheme"]),
         }
     }
