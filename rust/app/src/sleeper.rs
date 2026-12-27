@@ -120,7 +120,7 @@ impl App {
     /// their addresses are kept. One that's awake is put to sleep first and closes
     /// the next time round: that way whatever keeps a tab awake, such as words
     /// typed in it, also keeps it open.
-    async fn close_old(self: &Rc<Self>) {
+    pub async fn close_old(self: &Rc<Self>) {
         let wait = self.number("close_after_hours") * 3600.0;
         if wait <= 0.0 {
             return;

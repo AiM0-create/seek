@@ -540,12 +540,21 @@ impl Window {
 
     /// The page `opener` opens a tab: its process is the new page's too.
     fn pop_up(self: &Rc<Self>, opener: &Rc<Tab>, v: &webkit::WebView, action: &webkit::NavigationAction) -> webkit::WebView {
-        let uri = action.clone().request().and_then(|r| r.uri()).unwrap_or_default();
+        if let Some(main) = self.mains() {
+            let view = main.pop_up_in(opener, v, action, None);
+            main.win.present();
+            return view;
+        }
         let after = self.peek_opens(opener, action.clone().navigation_type() == webkit::NavigationType::LinkClicked);
+        self.pop_up_in(opener, v, action, Some(&after))
+    }
+
+    fn pop_up_in(self: &Rc<Self>, opener: &Rc<Tab>, v: &webkit::WebView, action: &webkit::NavigationAction, after: Option<&Rc<Tab>>) -> webkit::WebView {
+        let uri = action.clone().request().and_then(|r| r.uri()).unwrap_or_default();
         let engine = &self.app.engine;
         let view = engine.view(Ok(v), &engine.content.for_host(&host_of(&uri)));
         // Blank until its page comes: until then the opener can write in it.
-        let tab = self.add(&json!({"url": "about:blank", "title": "", "pinned": false}), Some(&after));
+        let tab = self.add(&json!({"url": "about:blank", "title": "", "pinned": false}), after);
         self.refresh_rows(true);
         self.adopt(&tab, &view);
         tab.here.set("about:blank".into());

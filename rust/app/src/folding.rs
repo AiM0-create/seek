@@ -71,7 +71,7 @@ impl Window {
             (child == w.column.root.upcast_ref::<gtk::Widget>()).then(|| w.column_place())
         }));
         let edge = gtk::EventControllerMotion::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
-        edge.connect_motion(clone!(#[weak] w, move |c, x, y| if w.own_event(c) { w.pointer_moved(x, y) }));
+        edge.connect_motion(clone!(#[weak] w, move |c, x, y| if !w.little && w.own_event(c) { w.pointer_moved(x, y) }));
         edge.connect_leave(clone!(#[weak] w, move |_| w.pointer_left()));
         self.root.add_controller(edge);
         let over = gtk::EventControllerMotion::new();

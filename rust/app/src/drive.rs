@@ -76,6 +76,7 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             }
             None => out = json!({"error": "no dialog"}),
         },
+        ("undialog", Some(w), ..) => if let Some(d) = w.win.visible_dialog() { d.force_close() },
         ("key", Some(w), ..) => {
             let mods = gdk::ModifierType::from_bits_truncate(ask["mods"].as_u64().unwrap_or(0) as u32);
             out = json!(gdk::Key::from_name(text("key")).is_some_and(|k| crate::keys::pressed(&w, k, mods)));
@@ -112,12 +113,87 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             });
             return;
         }
+        ("scroll", _, _, Some(x)) => if let Some(x) = x.downcast_ref::<gtk::ScrolledWindow>() { x.vadjustment().set_value(ask["to"].as_f64().unwrap_or(0.0)) },
+        ("step", _, Some((w, t)), _) => w.step(&t, ask["back"] == true),
+        ("over", _, _, Some(x)) => for c in x.observe_controllers().iter::<glib::Object>().flatten().filter_map(|c| c.downcast::<gtk::EventControllerMotion>().ok()) {
+            if ask["on"] == true { c.emit_by_name::<()>("enter", &[&10.0f64, &10.0f64]) } else { c.emit_by_name::<()>("leave", &[]) }
+        },
+        ("dragging", Some(w), t, _) => w.column.dragging.set(t.map(|(_, t)| t.id)),
+        ("drop", _, _, Some(x)) => {
+            // What GTK tells the thing under the pointer as a drag goes over it, and ends.
+            let (at_x, at_y) = (ask["x"].as_f64().unwrap_or(5.0), ask["y"].as_f64().unwrap_or(5.0));
+            let what = match app.find(ask["what"].as_u64().unwrap_or(u64::MAX)) {
+                Some((_, t)) if ask["group"] == true => t.group.get().map_or(String::new(), |g| format!("group:{}", g.id)),
+                Some((_, t)) => t.id.to_string(),
+                None => text("what"),
+            };
+            let targets = x.observe_controllers().iter::<glib::Object>().flatten().filter_map(|c| c.downcast::<gtk::DropTarget>().ok()).collect::<Vec<_>>();
+            if let Some(target) = targets.first() {
+                if ask["over"] == true {
+                    drop(target.emit_by_name_with_values("motion", &[at_x.to_value(), at_y.to_value()]));
+                    out = json!(app.windows.get().iter().any(|w| w.drop_hint.is_visible()));
+                } else {
+                    out = json!(target.emit_by_name::<bool>("drop", &[&glib::BoxedValue(what.to_value()), &at_x, &at_y]));
+                }
+            } else {
+                out = json!({"error": "nothing can be dropped there"});
+            }
+        }
+        ("letgo", Some(w), ..) => w.extras.switcher.take(),
+        ("menuof", Some(w), t, _) => {
+            fn labels(menu: &gtk::gio::MenuModel, all: &mut Vec<String>) {
+                for i in 0..menu.n_items() {
+                    all.extend(menu.item_attribute_value(i, "label", None).and_then(|v| v.get::<String>()));
+                    for link in ["section", "submenu"] {
+                        if let Some(m) = menu.item_link(i, link) { labels(&m, all); }
+                    }
+                }
+            }
+            let mut all = vec![];
+            if let Some((_, t)) = t { labels(w.column.tab_menu(&t).upcast_ref(), &mut all); }
+            out = json!(all);
+        }
+        ("swipe", Some(w), ..) => {
+            let pads = w.column.root.observe_controllers().iter::<glib::Object>().flatten().filter_map(|c| c.downcast::<gtk::EventControllerScroll>().ok()).collect::<Vec<_>>();
+            pads.iter().for_each(|p| p.emit_by_name::<()>("scroll-begin", &[]));
+            let said = ask["by"].as_array().into_iter().flatten().map(|d| w.column.swipe(d[0].as_f64().unwrap_or(0.0), d[1].as_f64().unwrap_or(0.0))).collect::<Vec<_>>();
+            pads.iter().for_each(|p| p.emit_by_name::<()>("scroll-end", &[]));
+            out = json!(said);
+        }
+        ("aged", _, Some((_, t)), _) => t.last_active.set(seek_core::history::now() - ask["hours"].as_f64().unwrap_or(0.0) * 3600.0),
+        ("closeold", ..) => {
+            let app = app.clone();
+            glib::spawn_future_local(async move {
+                app.close_old().await;
+                let _ = say.send(json!({"ok": true}));
+            });
+            return;
+        }
+        ("play", _, Some((w, t)), _) => w.play_pause(&t),
+        ("join", _, Some((w, t)), _) => if let Some((_, b)) = app.find(ask["with"].as_u64().unwrap_or(u64::MAX)) { out = json!(w.join(&t, &b, 0.5, true)); },
+        ("split", _, Some((w, t)), _) => w.separate(&t, true),
+        ("tear", _, Some((w, t)), _) => w.tear_off(&t),
+        ("pagefull", Some(w), t, _) => w.page_fullscreen(t.map(|(_, t)| t).as_ref()),
+        ("space", Some(w), ..) => w.go_space(&text("name"), None),
+        ("addspace", ..) => out = json!(app.change_spaces(|all| all.add(&text("name"), "camera-photo", 2, ask["profile"].as_str())).id),
+        ("dropspace", ..) => app.delete_space(&text("name")),
+        ("tospace", _, Some((w, t)), _) => w.move_to_space(&t, &text("name")),
+        ("after", _, Some((w, t)), _) => out = json!(w.open_after(&text("url"), Some(&t), ask["select"] == true).id),
+        ("showtab", _, Some((w, t)), _) => w.show_tab(&t),
+        ("save", ..) => app.save(),
+        ("folder", ..) => app.profile().marks().change(|all| {
+            let f = all.add(Node::folder(&text("name"), vec![]), None);
+            for m in ask["items"].as_array().into_iter().flatten() {
+                all.add(Node::page(m[0].as_str().unwrap_or(""), m[1].as_str().unwrap_or("")), Some(&f));
+            }
+        }),
+        ("visit", ..) => for _ in 0..ask["n"].as_i64().unwrap_or(1) { app.profile().history().borrow_mut().visit(&text("url"), &text("title"), ask["typed"] == true); },
         ("peek", _, Some((w, t)), _) => w.peek_at(&text("url"), &t),
         ("beside", _, Some((w, t)), _) => w.open_beside(&text("url"), &t),
         ("float", _, Some((_, t)), _) => app.toggle_float(Some(&t)),
         ("blocking", Some(w), ..) => w.set_blocking(&text("host"), ask["on"] == true),
         ("card", _, Some((w, t)), _) => w.open_site_card(&t, w.column.anchor_for(&t)),
-        ("little", ..) => drop(app.little_window(&text("url"))),
+        ("little", ..) => app.little_window(&text("url")).win.present(),
         ("scheme", ..) => adw::StyleManager::default().set_color_scheme(match text("value").as_str() {
             "light" => adw::ColorScheme::ForceLight,
             "dark" => adw::ColorScheme::ForceDark,
@@ -207,12 +283,13 @@ fn state(app: &Rc<App>) -> Value {
         let v = t.view();
         json!({
             "id": t.id, "url": t.url.get(), "title": t.title.get(), "pinned": t.pinned.get(), "asleep": v.is_none() && t.native.get().is_none(),
-            "native": t.native.get().is_some(), "loading": v.as_ref().is_some_and(|v| v.is_loading()), "front": w.is_front(t),
-            "reading": t.reading.get(), "group": t.group.get().map(|g| json!({"name": g.name.get(), "colour": g.colour.get(),
+            "native": t.native.get().is_some(), "depth": t.native.get().map(|p| p.depth()), "loading": v.as_ref().is_some_and(|v| v.is_loading()), "front": w.is_front(t),
+            "reading": t.reading.get(), "group": t.group.get().map(|g| json!({"id": g.id, "name": g.name.get(), "colour": g.colour.get(),
             "pinned": g.pinned, "collapsed": g.collapsed.get()})), "paired": t.pair.get().is_some(), "sounding": t.sounding.get(),
             "floating": t.floating.get(), "failed": t.failed.get(), "zoom": v.as_ref().map(|v| v.zoom_level()), "home": t.home.get(),
             "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "row": w.column.anchor_for(t).map(|r| id(&r)), "back": v.as_ref().is_some_and(|v| v.can_go_back()),
-            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(),
+            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(), "halted": t.halted.get(), "hushed": t.hushed.get(), "with": t.pair.get().map(|p| p.tabs().iter().map(|t| t.id).collect::<Vec<_>>()),
+            "ratio": t.pair.get().map(|p| p.ratio()), "seen": t.page.is_mapped(), "box": t.page.compute_bounds(&w.card).map(|b| json!([b.x(), b.y(), b.width(), b.height()])),
         })
     };
     let windows: Vec<_> = app.windows.get().iter().map(|w| json!({
@@ -220,9 +297,11 @@ fn state(app: &Rc<App>) -> Value {
         "field": w.field.root.is_visible(), "find": w.find.root.is_visible(), "card": w.site_card.is_open(), "little": w.little,
         "private": w.profile.get().private, "space": w.space.get(), "peek": w.extras.peek.tab().map(|t| one(w, &t)),
         "size": [w.win.width(), w.win.height()], "closed": w.closed.borrow().len(), "dialog": w.win.visible_dialog().is_some(),
-        "on_screen": w.win.is_mapped(), "shift": w.win.surface_transform(), "full": w.win.is_fullscreen(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()),
+        "on_screen": w.win.is_mapped(), "shift": w.win.surface_transform(), "full": w.win.is_fullscreen(), "root": id(w.win.upcast_ref()), "toast": id(w.toast.upcast_ref()), "page_card": id(w.card.upcast_ref()),
+        "profile": w.profile.get().key.clone(),
+        "parked": w.parked.get().iter().map(|(k, (tabs, _))| (k.clone(), json!(tabs.iter().map(|t| one(w, t)).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
     })).collect();
-    json!({"windows": windows, "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
+    json!({"windows": windows, "spaces": app.spaces.borrow().list.iter().map(|s| json!([s.id, s.name])).collect::<Vec<_>>(), "settings": app.settings.borrow().values.clone(), "shield": app.shield.status(),
            "floats": gtk::Window::list_toplevels().len(), "pid": std::process::id()})
 }
 
@@ -274,7 +353,7 @@ fn tell(x: &gtk::Widget, top: &gtk::Widget, up: Option<usize>, all: &mut Vec<Val
     all.push(json!({
         "id": id(x), "type": x.type_().name(), "css": x.css_classes().iter().map(|c| c.to_string()).collect::<Vec<_>>(), "text": words(x),
         "tip": x.tooltip_text().map(String::from), "shown": x.is_mapped(), "live": x.is_sensitive(), "box": place, "on": on, "up": up,
-        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "down": x.state_flags().contains(gtk::StateFlags::ACTIVE), "hover": x.state_flags().contains(gtk::StateFlags::PRELIGHT), "opacity": x.opacity(), "name": x.widget_name().to_string(),
+        "options": options, "icon": icon.map(String::from), "focus": x.has_focus(), "chosen": x.state_flags().contains(gtk::StateFlags::SELECTED), "down": x.state_flags().contains(gtk::StateFlags::ACTIVE), "hover": x.state_flags().contains(gtk::StateFlags::PRELIGHT), "opacity": x.opacity(), "name": x.widget_name().to_string(),
     }));
     let mut next = x.first_child();
     while let Some(c) = next {

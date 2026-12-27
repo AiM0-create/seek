@@ -64,7 +64,10 @@ pub fn pressed(w: &Rc<Window>, key: K, state: M) -> bool {
         view(w, |v| if v.is_loading() { v.stop_loading() });
     }
     let (ctrl, shift) = (M::CONTROL_MASK, M::CONTROL_MASK | M::SHIFT_MASK);
-    if held.is_empty() {
+    if w.little && held == ctrl && matches!(key, K::Return | K::KP_Enter) && !w.field.root.is_visible() {
+        w.keep();
+        true
+    } else if held.is_empty() {
         plain(w, key)
     } else if held == ctrl {
         with_ctrl(w, low)

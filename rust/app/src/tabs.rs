@@ -45,6 +45,13 @@ impl Window {
     /// After `after` and what was opened from it before. One that is in another space
     /// has it there.
     pub fn open_after(self: &Rc<Self>, url: &str, after: Option<&Rc<Tab>>, select: bool) -> Rc<Tab> {
+        if let Some(main) = self.mains() {
+            let tab = main.open_after(url, None, select);
+            if select {
+                main.win.present();
+            }
+            return tab;
+        }
         let record = json!({"url": url, "title": "", "pinned": false});
         if let Some((after, away)) = after.and_then(|a| Some((a, self.space_of(a)?))) {
             let tab = self.in_space(&away, || self.add(&record, Some(after)));
@@ -64,6 +71,11 @@ impl Window {
             self.wake(&tab);
         }
         tab
+    }
+
+    /// The window a little one's new tabs, and Seek's pages, go to: it has room for one.
+    pub fn mains(self: &Rc<Self>) -> Option<Rc<Window>> {
+        self.little.then(|| self.app.main_window(Some(&self.profile.get())))
     }
 
     /// In the tab in front; in a new one from a pin, or with none.
@@ -365,6 +377,9 @@ impl Window {
     }
 
     pub fn toggle_pin(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if self.little {
+            return self.toast("Keep the page first: pins live in the main window");
+        }
         if !self.has(tab) {
             return;
         }
@@ -515,6 +530,10 @@ impl Window {
     /// opens in the same tab, and Back returns; else in the tab that has it, or a new
     /// one.
     pub fn open_page(self: &Rc<Self>, page: &str) {
+        if let Some(main) = self.mains() {
+            main.open_page(page);
+            return main.win.present();
+        }
         let url = if page.starts_with(pages::SCHEME) { page.into() } else { format!("{}{page}", pages::SCHEME) };
         let (kind, here) = (pages::kind_of(&url), self.active());
         let of = |t: &Rc<Tab>| pages::kind_of(&t.url.get());

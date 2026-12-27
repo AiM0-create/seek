@@ -471,7 +471,7 @@ impl App {
         }
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         self.saving.stop();
         if !self.had_main.get() || self.quitting.get() {
             return; // only links from other apps so far: last time's session stands

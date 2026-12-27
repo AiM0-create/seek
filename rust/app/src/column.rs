@@ -1177,7 +1177,7 @@ impl Column {
 
     /// A gesture that sets off up or down is the list's own; one that has brought a
     /// space brings no other. Whether it was taken.
-    fn swipe(&self, dx: f64, dy: f64) -> bool {
+    pub fn swipe(&self, dx: f64, dy: f64) -> bool {
         let spaces = self.spaces.get();
         let Some((mut x, mut y, mut how)) = self.swiped.get().filter(|_| !self.across.get() && spaces.len() > 1) else { return false };
         match how {
@@ -1217,7 +1217,7 @@ impl Column {
     // -- the context menus ---------------------------------------------------------------------------------
 
     /// The right-click menu for `tab`.
-    fn tab_menu(&self, tab: &Rc<Tab>) -> gio::Menu {
+    pub fn tab_menu(&self, tab: &Rc<Tab>) -> gio::Menu {
         let act = |menu: &gio::Menu, label: &str, action: &str| menu.append(Some(label), Some(&format!("column.act::{action}")));
         let (menu, first, last) = (gio::Menu::new(), gio::Menu::new(), gio::Menu::new());
         let pinned = tab.pinned.get();
