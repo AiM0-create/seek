@@ -35,6 +35,14 @@ how tabs are put to sleep. Its licence:
 [adblock-rust](https://github.com/brave/adblock-rust), under the Mozilla Public
 License 2.0. Cargo downloads it as it builds; none of its code is here.
 
+## Rust packages
+
+Cargo downloads these as it builds, each under its own licence; none of their code
+is here. Seek itself: the GTK, libadwaita, WebKitGTK, libsoup and libsecret bindings
+of [gtk-rs](https://gtk-rs.org) and what they need (MIT, Apache-2.0, and a few under
+Zlib, BSD or the Unlicense). The video call helper: [str0m](https://github.com/algesten/str0m)
+(MIT or Apache-2.0) and what it needs (the same, and ISC, BSD-3-Clause and CC0).
+
 ## Filter lists
 
 EasyList, EasyPrivacy, EasyList Cookie, uBlock Origin's and Brave's lists are

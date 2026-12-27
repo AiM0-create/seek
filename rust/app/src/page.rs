@@ -25,6 +25,7 @@ const TRACK_S: f64 = 5.0; // a page that blips as it loads has no place in a tra
 const SETTLED_S: f64 = 10.0; // since it was left: a title until then is still the page's coming
 const STIRRED_S: f64 = 10.0 * 60.0; // a page that changed its title with nobody looking is at something
 const HTTPS_WAIT: Duration = Duration::from_secs(4); // for a site that never answers over https
+const STOPPED: Duration = Duration::from_millis(150); // by then WebKit has said that a load is over, if it will
 const CRASHES: usize = 2; // a page that stops more often than this in CRASH_WINDOW isn't loaded again
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 /// Other computers' files: opened by itself, a link to one tells them who you are.
@@ -265,19 +266,49 @@ impl Window {
                 self.stay(tab); // stopped, or it became a download
             }
         } else {
-            tab.asked.set(None);
-            tab.url.set(uri.into());
-            tab.here.set(uri.into()); // the page saying so takes its place
-            if uri.starts_with("http") {
-                tab.failed.set(true);
-                tab.failing.set(true); // the page that says so is a load of its own
-                v.load_alternate_html(&crate::app::failed(uri, error.message()), uri, None);
-            }
-            self.changed(tab);
+            self.say_failed(tab, v, uri, error.message());
         }
         self.page_came(tab, 0);
         self.app.release(tab);
         !stopped && uri.starts_with("http")
+    }
+
+    fn say_failed(self: &Rc<Self>, tab: &Rc<Tab>, v: &webkit::WebView, uri: &str, why: &str) {
+        tab.asked.set(None);
+        tab.url.set(uri.into());
+        tab.here.set(uri.into()); // the page saying so takes its place
+        if uri.starts_with("http") {
+            tab.failed.set(true);
+            tab.failing.set(true); // the page that says so is a load of its own
+            v.load_alternate_html(&crate::app::failed(uri, why), uri, None);
+        }
+        self.changed(tab);
+    }
+
+    /// Stop loading. Where no page had come yet there is none to stay at, and WebKit
+    /// may go on saying that it loads: a page says so, and tries again.
+    pub fn stop(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(v) = tab.view().filter(|v| v.is_loading()) else { return };
+        v.stop_loading();
+        let none = |v: &webkit::WebView| v.back_forward_list().is_none_or(|l| l.current_item().is_none());
+        if !none(&v) {
+            return;
+        }
+        let (w, url) = (self, tab.url.get());
+        glib::timeout_add_local_once(STOPPED, clone!(#[weak] w, #[weak] tab, #[weak] v, move || {
+            if tab.has(&v) && none(&v) && !tab.failed.get() && tab.url.get() == url {
+                let mut view = v.clone();
+                if v.is_loading() {
+                    // Stopped before its process was there: that view shows nothing any more.
+                    w.app.unfloat_if(&tab);
+                    w.drop_view(&tab);
+                    view = w.app.engine.view(Err(tab.profile.session()), &w.app.engine.content.for_host(&host_of(&url)));
+                    w.adopt(&tab, &view);
+                }
+                w.say_failed(&tab, &view, &url, crate::app::STOPPED);
+                w.app.release(&tab);
+            }
+        }));
     }
 
     /// Ask the page whether what plays in it is muted.

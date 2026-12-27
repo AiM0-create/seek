@@ -659,7 +659,7 @@ def lifecycle(s):
     time.sleep(0.4)
     start = ticks()
     time.sleep(1.5)
-    check("a closed page stops", heard and heard > 3 and ticks() == start, (heard, start, ticks()))
+    check("a closed page stops", heard and heard > 3 and ticks() == start, (heard, start, ticks(), s.tab(a), s.js(a, "[location.href, document.readyState, document.title]")))
 
     def pair(to, tag):
         op = s.open(f"{BASE}/opener.html?to={to}&{tag}")
@@ -3553,10 +3553,18 @@ def links(s):
     s.loaded(new[0].id, "opener")
     check("a page opened from a Peek keeps its opener", len(new) == 1 and s.js(new[0].id, "!!window.opener") and any(x.id == peeked for x in s.tabs()), new)
 
+    # Escape as a page starts: it stops, says so, and comes when it is tried again.
+    for name, stop in (("at once", lambda: s.pointer.key("Escape")), ("by its button", lambda: s.press(s.until(lambda: s.find(tip="Stop"), 1)[0]))):
+        x = s.ask("open", url=f"{BASE}/page2.html?{name.replace(' ', '')}", select=True)
+        stop()
+        check(f"stopped {name}", s.until(lambda: s.tab(x).title == "Stopped" and not s.tab(x).loading, 4), s.tab(x))
+        s.key("r", C)
+        check("and reloaded, it comes", s.until(lambda: s.tab(x).title == "Second Page", 6), s.tab(x))
+
     # A certificate nobody vouches for.
     url = bad_certificate()
     bad = s.ask("open", url=url, select=True)
-    check("a bad certificate asks", s.until(lambda: s.win().dialog, 8) and s.says("isn't proving who it is"), s.texts())
+    check("a bad certificate asks", s.until(lambda: s.win().dialog and s.says("isn't proving who it is"), 8), s.texts())
     s.snap("45-certificate")
     check("nothing of it has loaded", "Unproven" not in (s.tab(bad).title or ""))
     s.ask("close", tab=bad)

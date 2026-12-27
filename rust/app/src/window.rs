@@ -206,9 +206,9 @@ impl Window {
         w.bar.tabs.connect_clicked(clone!(#[weak] w, move |_| w.fold(false)));
         w.bar.back.connect_clicked(clone!(#[weak] w, move |_| w.step_active(true)));
         w.bar.forward.connect_clicked(clone!(#[weak] w, move |_| w.step_active(false)));
-        w.bar.reload.connect_clicked(clone!(#[weak] w, move |_| if let Some(v) = w.active().and_then(|t| t.view()) {
+        w.bar.reload.connect_clicked(clone!(#[weak] w, move |_| if let Some((tab, v)) = w.active().and_then(|t| Some((t.clone(), t.view()?))) {
             use webkit::prelude::WebViewExt;
-            if v.is_loading() { v.stop_loading() } else { v.reload() }
+            if v.is_loading() { w.stop(&tab) } else { v.reload() }
         }));
         w.bar.address.connect_clicked(clone!(#[weak] w, move |_| w.field.open(Mode::Here)));
         w.bar.film.connect_clicked(clone!(#[weak] w, move |_| w.app.toggle_float(w.active().as_ref())));

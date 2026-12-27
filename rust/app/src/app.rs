@@ -520,6 +520,9 @@ impl App {
 }
 
 /// What to say when a page didn't come: the reason in plain words, and a way on.
+/// Why a page isn't there: somebody stopped it.
+pub const STOPPED: &str = "Stopped";
+
 pub fn failed(uri: &str, reason: &str) -> String {
     let safe = |t: &str| glib::markup_escape_text(t).to_string();
     let host = safe(&match host_of(uri) {
@@ -527,7 +530,9 @@ pub fn failed(uri: &str, reason: &str) -> String {
         h => h,
     });
     let offline = !gio::NetworkMonitor::default().is_network_available() && !address::is_local(&host_of(uri));
-    let (title, words) = if offline {
+    let (title, words) = if reason == STOPPED {
+        ("Stopped", format!("You stopped <b>{host}</b> before it came."))
+    } else if offline {
         ("You're offline", "Check your Wi-Fi or cable, then try again.".into())
     } else if reason.contains("resolving") {
         ("Can't find this site", format!("There's nothing at <b>{host}</b>. Check the address for a typing mistake."))

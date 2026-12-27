@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
-# Starts Seek from this folder. -P: never code from the folder it's started in.
-DIR="$(dirname "$(readlink -f "$0")")"
-PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m seek "$@"
+# Starts Seek from this folder.
+exec "$(dirname "$(readlink -f "$0")")/rust/target/release/seek" "$@"

@@ -61,7 +61,7 @@ pub fn pressed(w: &Rc<Window>, key: K, state: M) -> bool {
         }
     }
     if escape {
-        view(w, |v| if v.is_loading() { v.stop_loading() });
+        page(w, |t| w.stop(t));
     }
     let (ctrl, shift) = (M::CONTROL_MASK, M::CONTROL_MASK | M::SHIFT_MASK);
     if w.little && held == ctrl && matches!(key, K::Return | K::KP_Enter) && !w.field.root.is_visible() {
