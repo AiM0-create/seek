@@ -81,7 +81,7 @@ const FLAGS: gio::ApplicationFlags =
     if cfg!(feature = "drive") { gio::ApplicationFlags::HANDLES_OPEN.union(gio::ApplicationFlags::NON_UNIQUE) } else { gio::ApplicationFlags::HANDLES_OPEN };
 
 pub fn run() -> glib::ExitCode {
-    let gtk = adw::Application::builder().application_id("io.github.seek.Rust").flags(FLAGS).build();
+    let gtk = adw::Application::builder().application_id("io.github.seek.Browser").flags(FLAGS).build();
     let app = Rc::new(OnceCell::<Rc<App>>::new());
     gtk.connect_startup(clone!(#[strong] app, move |gtk| match App::new(gtk) {
         Ok(new) => {

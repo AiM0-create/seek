@@ -39,7 +39,8 @@ first four behind it; the other ten load when you go to them. Before that rule (
 - Seek's engine isn't in its size: WebKitGTK is part of the system (about 125 MB), and shared with other apps.
 - Seek and Brave had their ad blockers on, as they come. Seek's filter lists were there already.
 
-To run it again: `python3 tests/compare.py out.json`.
+These are the Python Seek's figures; the Rust one takes about 40 MB less (`tests/rust_compare.py`).
+To run it again: `python3 tests/compare.py out.json` on the branch `python`.
 
 ## Where the comparison in the README is from
 

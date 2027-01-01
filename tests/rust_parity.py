@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+PYTHON = Path(os.environ.get("SEEK_PYTHON", ROOT.parent / "linux-python"))  # a checkout of the branch `python`
+sys.path.insert(0, str(PYTHON))
 TMP = Path(tempfile.mkdtemp())
 os.environ["SEEK_PROFILE"] = str(TMP / "profile")
 from seek import address, archive, boards, bookmarks, downloads, folders, groups, history, llm, loadqueue, memory, names, passwords, session, settings_index, sitecard, spaces, storage, sync, syncing  # noqa: E402

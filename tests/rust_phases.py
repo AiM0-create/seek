@@ -13,6 +13,7 @@ import shutil
 import ssl
 import struct
 import subprocess
+import sys
 
 from rust_drive import A, BASE, Bag, C, PORT, S, check, phase  # noqa: F401
 
@@ -160,6 +161,7 @@ def visits(s):
 def sync(s):
     """Between this Seek and a pretended second computer in the same folder, which is Python's."""
     os.environ["SEEK_PROFILE"] = tempfile.mkdtemp()  # Python's half keeps its own things there
+    sys.path.insert(0, os.environ.get("SEEK_PYTHON", str(Path(__file__).resolve().parents[2] / "linux-python")))
     from seek import sync as Y
     s.key("Escape")
     s.open(f"{BASE}/article.html")

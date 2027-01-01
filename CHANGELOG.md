@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Seek is written in Rust now,** in place of Python. It opens sooner and takes about 40 MB less, and your tabs, history,
+  passwords and settings stay as they are.
+- **Video calls can be made in Seek itself.** They are new, so meeting links still go to your other browser until you switch that
+  off in Settings, General.
 - **Escape as a page starts no longer leaves its tab loading for ever.** The tab says it was stopped, and Reload brings the page.
 - **No crash when the pointer leaves a tab's icon.** Moving off the icon of a tab in the column could close Seek.
 - **The window's buttons grow as the pointer comes near,** the nearest one most, so they're easier to hit.
@@ -12,8 +16,8 @@
 - **Tabs step clear of a hiding dock.** With the tabs on the dock's edge, they move in above it when it comes out.
 - **Hidden tabs come out on the way.** At the top or the bottom, a quick move towards them is enough, even one that ends up on
   the desktop's own bar.
-- **Video calls open in your other browser.** Seek can't make them yet, so a Meet, Zoom or Teams link is offered to the browser
-  that can; after the first yes it goes there by itself. Settings, General has the choice.
+- **Meeting links open in your other browser.** A Meet, Zoom or Teams link is offered to it, and after the first yes goes there
+  by itself.
 - **Sites can ask for the camera,** once Settings, Privacy lets them. Each one still asks before it opens.
 - **The address bar is there from the start,** with back, forward and reload, whichever side the tabs are on. Settings,
   Appearance can put it away, and the main menu brings it back.

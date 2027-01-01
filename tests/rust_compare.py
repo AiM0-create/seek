@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNS = int(sys.argv[1]) if len(sys.argv) > 1 else 5
-PYTHON = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE.parent
+PYTHON = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE.parents[1] / "linux-python"
 SCREEN = 46
 KINDS = {"Python": (["python3", "-P", "-m", "seek"], {"PYTHONPATH": str(PYTHON)}), "Rust": ([str(HERE.parent / "rust/target/release/seek")], {})}
 

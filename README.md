@@ -114,11 +114,11 @@ computer.
 
 ## Install
 
-Seek is built and tested on Ubuntu 26.04 with GNOME. Elsewhere it needs
-Python 3, GTK 4, libadwaita, WebKitGTK 6.0 and Rust.
+Seek is written in Rust, and built and tested on Ubuntu 26.04 with GNOME.
+Elsewhere it needs GTK 4, libadwaita, WebKitGTK 6.0, libsecret and Rust.
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 gir1.2-secret-1 python3-cryptography cargo
+sudo apt install cargo libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libsecret-1-dev
 ```
 
 Then:
@@ -132,6 +132,9 @@ cd seek
 Open Seek from your apps, or run `seek`. Add `--default` to make it your
 default browser. The first launch downloads the filter lists and gets them
 ready in the background, which takes about a minute.
+
+The earlier version, in Python, is on the branch
+[`python`](https://github.com/AiM0-create/seek/tree/python).
 
 Keep the folder: Seek runs from it. To update, pull and run `./install.sh`
 again. To remove it, delete the folder,

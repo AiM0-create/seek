@@ -1,12 +1,7 @@
 # Rust and Python, side by side
 
-The Rust Seek is made on the branch `rust`, in `rust/`. It has every part of the Python
-one as of `afe5318` (27 Dec 2026). It takes the Python one's place when that is decided,
-not before: a passing test doesn't merge it.
-
-To try it: `./install.sh` builds everything, or `cd rust && cargo run --release`. Until it
-takes over it keeps to a folder of its own (`~/.local/share/seek-rust`) and leaves the
-Seek in use alone (`main.rs` says so in one place).
+Seek was written in Python until 1 January 2027. The Rust one took its place then, with
+every part of it as of `8368534`; the Python one is kept on the branch `python`.
 
 ## Where things are
 
@@ -23,7 +18,7 @@ Seek in use alone (`main.rs` says so in one place).
   `rust/core`.
 - `tests/rust_drive.py PHASE…` drives the whole browser on a screen of its own, built with
   `--features drive` into `rust/target/drive`: that way in is never in what people run.
-  Its phases are those of `tests/drive.py`, and `calls` and `links`.
+  Its phases are those the Python one had, and `calls`, `links` and `settings`.
 - `tests/call_helper.py`: two call helpers in a call with each other.
 - `tests/rust_compare.py`: start, memory and processor time beside the Python one.
 
