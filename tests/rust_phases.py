@@ -3614,3 +3614,191 @@ def settings(s):
             time.sleep(0.25)
             s.snap(f"46-{key}-{v}")
     check("the page is still there", s.js(t, "document.title") == s.tab(t).title)
+
+
+@phase()
+def collect(s):
+    """The panel that collects what a page lists as a table."""
+    answers, asked = [], []
+
+    class Pretend(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": answers.pop(0)}}]}).encode() + b"\n\ndata: [DONE]\n\n")
+
+    def panel():
+        return s.one(css="collect")
+
+    def got(as_="json"):
+        said = s.ask("collected", **{"as": as_}) or ("[]" if as_ == "json" else "")
+        return json.loads(said) if as_ == "json" else said
+
+    def which():
+        return s.one(type="GtkDropDown", of=panel())
+
+    def foot():
+        return s.texts(panel())[-1] if panel() else ""
+
+    def more(name):
+        s.press("More Pages")
+        time.sleep(0.3)
+        s.press(name)
+
+    s.key("Escape")
+    shop = f"{BASE}/shop.html"
+    t = s.open(shop)
+    s.key("x", C | S)
+    s.until(lambda: len(got()) == 6)
+    rows = got()
+    check("Ctrl+Shift+X opens the panel with the page's main list", len(rows) == 6 and which().options["all"][0] == "Our teas · 6", which().options)
+    check("its columns have names, and the whole name of a shortened one", rows and rows[0].get("Name") == "Tea number 1, a long name indeed"
+          and rows[0].get("Price") == "£1.50" and rows[0].get("Link", "").endswith("?tea=1"), rows[:1])
+    check("a price that is missing stays empty, in its own row", rows[1].get("Price") in ("", None) and rows[2].get("Price") == "£3.50", rows[1:3])
+    check("the page's menu isn't taken for a list", not any("Home" in x for x in which().options["all"]), which().options)
+    csv = got("csv")
+    check("as a spreadsheet: marked as UTF-8, a comma kept inside its field", csv.startswith("\ufeffName,Price") and '"Tea number 1, a long name indeed",£1.50' in csv, csv[:160])
+    check("as Markdown", got("md").startswith("| Name | Price |"), got("md")[:80])
+    s.snap("collect-shop")
+
+    # Pointing at one thing, before any menu has been open: this screen gives the page no clicks after one.
+    s.js(t, "document.getElementById('news').scrollIntoView({block: 'center'})")
+    time.sleep(0.5)
+    s.press("Pick on the Page")
+    time.sleep(0.6)
+    where = s.js(t, "const r = document.querySelector('#news > div:nth-child(2) a').getBoundingClientRect(); [r.x + 30, r.y + r.height / 2]")
+    view = [x for x in s.find(type="WebKitWebView")][0].box
+    s.move(view[0] + where[0] - 4, view[1] + where[1])
+    time.sleep(0.2)
+    s.move(view[0] + where[0], view[1] + where[1])
+    time.sleep(0.4)
+    s.snap("collect-pick")
+    time.sleep(0.4)
+    s.pointer.down()
+    s.pointer.up()
+    s.until(lambda: len(got()) == 3)
+    rows = got()
+    check("a click on one item collects those like it", len(rows) == 3 and any("larger shop" in str(r) for r in rows) and any("5 days ago" in str(r) for r in rows), rows)
+    check("and doesn't follow its link", s.tab(t).url == shop, s.tab(t).url)
+    s.press("Pick on the Page")
+    time.sleep(0.4)
+    s.pointer.key("Escape")
+    time.sleep(0.4)
+    check("Escape gives up pointing, and the table stays", len(got()) == 3 and not s.js(t, "document.querySelectorAll('[data-seek-own]').length"))
+    s.js(t, "scrollTo(0, 0)")
+
+    hours = next(i for i, x in enumerate(which().options["all"]) if x.startswith("Opening hours"))
+    s.ask("pick", id=which().id, value=hours)
+    s.until(lambda: len(got()) == 3 and "Day" in got()[0])
+    rows = got()
+    check("a table's merged cells are filled in", [list(r.values()) for r in rows] == [["Monday", "9:00", "17:00"], ["Tuesday", "9:00", "18:00"], ["Sunday", "closed", "closed"]], rows)
+
+    s.ask("pick", id=which().id, value=next(i for i, x in enumerate(which().options["all"]) if x.startswith("Our teas")))
+    s.until(lambda: len(got()) == 6)
+    s.press("Columns")
+    time.sleep(0.5)
+    ticks = [x for x in s.find(type="GtkCheckButton")]
+    names = [x for x in s.find(type="GtkEntry") if x.text in ("Name", "Price", "Stock", "Tag", "Link", "Picture")]
+    check("Columns lists each with its name", len(ticks) >= 6 and len(names) >= 6, [x.text for x in names])
+    s.press(ticks[2])
+    s.text(names[1], "Cost")
+    s.ask("enter", id=s.one(type="GtkText", of=names[1]).id)
+    time.sleep(0.4)
+    check("one unticked is out, one renamed has its new name", "Stock" not in got()[0] and got()[0].get("Cost") == "£1.50", got()[:1])
+    s.snap("collect-columns")
+    s.press(s.find(type="GtkSwitch")[-1])
+    time.sleep(0.3)
+    kept = s.file("data/collect.json")
+    check("Remember keeps it for the site", kept and len(kept) == 1 and kept[0]["host"] == "127.0.0.1" and "£" not in json.dumps(kept, ensure_ascii=False), kept)
+    s.pointer.key("Escape")
+    time.sleep(0.4)
+    s.key("x", C | S)
+    s.until(lambda: not s.find(css="collect"))
+    check("the key puts it away again", not s.find(css="collect"))
+    s.key("x", C | S)
+    s.until(lambda: len(got()) == 6 and "Cost" in got()[0])
+    check("the next time the site's own columns are there", got() and "Cost" in got()[0] and "Stock" not in got()[0], got()[:1])
+
+    more("The Next Page")
+    s.until(lambda: len(got()) == 12 and not s.find("Stop", type="GtkButton", of=panel()), 20)
+    check("The Next Page presses the site's Next and adds its rows", len(got()) == 12 and "p=2" in s.tab(t).url, (len(got()), s.tab(t).url, foot()))
+    more("Up to 10 Pages")
+    s.until(lambda: foot().count("·") == 2, 25)
+    rows = got()
+    check("more pages go on to the last, and it says so", len(rows) == 18 and "no more" in foot() and rows[-1]["Cost"] == "£18.50", (len(rows), foot()))
+
+    s.key("x", C | S)
+    os.remove(f"{s.data}/collect.json")
+    for how, name in (("more", "Load more"), ("scroll", "endless scrolling")):
+        t = s.open(f"{shop}?how={how}")
+        s.key("x", C | S)
+        s.until(lambda: len(got()) == 6)
+        more("Up to 10 Pages")
+        s.until(lambda: foot().count("·") == 2 and "row" in foot() and not s.find("Stop", type="GtkButton", of=panel()), 40)
+        rows = got()
+        check(f"{name}: every row once", len(rows) == 18 and len({r["Link"] for r in rows}) == 18, (len(rows), foot()))
+        s.key("x", C | S)
+
+    t = s.open(f"{shop}?how=away")
+    s.key("x", C | S)
+    s.until(lambda: len(got()) == 6)
+    more("Up to 10 Pages")
+    s.until(lambda: foot().count("·") == 2, 25)
+    check("a Next that leads to another site isn't followed", s.tab(t).url.startswith(shop) and len(got()) == 6, (foot(), len(got())))
+    s.key("x", C | S)
+
+    t = s.open(f"{shop}?how=next")
+    s.key("x", C | S)
+    s.until(lambda: len(got()) == 6)
+    more("Up to 50 Pages")
+    time.sleep(0.3)
+    s.press("Stop")
+    time.sleep(0.4)
+    n = len(got())
+    time.sleep(3)
+    check("Stop stops it, and keeps what it has", foot() == "Stopped" and len(got()) == n >= 6, (foot(), n, len(got())))
+
+    t = s.open(shop)
+    s.until(lambda: len(got()) == 6)
+
+    # A model chooses.
+    check("no line to ask in without a model", not s.find(type="GtkEntry", of=panel()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Pretend)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    s.set("models", {"use": "other", "services": {"other": {"model": "big", "base": f"http://127.0.0.1:{server.server_port}/v1"}}})
+    line = s.until(lambda: s.one(type="GtkEntry", of=panel()), 4)
+    check("with one there is, and it says where the words go", bool(line) and "on this computer" in (line.tip or ""), line)
+    answers.append('Sure: {"table": 0, "columns": [{"column": 1, "name": "Preis"}, {"column": 0, "name": "Tee"}, {"column": 99, "name": "x"}]}')
+    s.ask("pick", id=which().id, value=next(i for i, x in enumerate(which().options["all"]) if x.startswith("Our teas")))
+    s.until(lambda: len(got()) == 6)
+    s.text(line, "prices and names, in German")
+    s.ask("enter", id=s.one(type="GtkText", of=line).id)
+    s.until(lambda: got() and "Preis" in got()[0], 10)
+    check("its choice and order of columns are used", got() and list(got()[0]) == ["Preis", "Tee"], got()[:1])
+    check("it is sent a few values, not the page", len(asked) == 1 and "prices and names" in asked[0] and "Tea number 6" not in asked[0], asked[:1])
+    answers.append('{"table": null}')
+    s.text(line, "the weather")
+    s.ask("enter", id=s.one(type="GtkText", of=line).id)
+    s.until(lambda: "nothing like that" in foot(), 8)
+    check("nothing fitting is said, and the table stays", "nothing like that" in foot() and len(got()) == 6, foot())
+    s.snap("collect-model")
+    server.shutdown()
+
+    s.page("settings")
+    s.until(lambda: s.says("Open a page with a list", panel()))
+    check("on Seek's own pages it says what it is for", s.says("Open a page with a list", panel()) and not got())
+    s.key("x", C | S)
+    s.ask("window", private=True)
+    time.sleep(1)
+    p = s.open(shop, win=0) if s.win(0).private else s.open(shop, win=1)
+    at = 0 if s.win(0).private else 1
+    s.key("x", C | S, win=at)
+    s.until(lambda: s.find("Columns", win=at))
+    time.sleep(1.5)
+    s.press("Columns", win=at)
+    time.sleep(0.5)
+    check("a private window remembers nothing", p and s.find(type="GtkCheckButton", win=at) and not s.says("Remember for", win=at))

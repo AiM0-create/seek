@@ -6,6 +6,7 @@ pub mod archive;
 pub mod boards;
 pub mod bookmarks;
 pub mod calls;
+pub mod collect;
 pub mod downloads;
 pub mod folders;
 pub mod groups;

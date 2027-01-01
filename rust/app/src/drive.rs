@@ -92,7 +92,12 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         ("reload", _, Some((_, t)), _) => if let Some(v) = t.view() { v.reload() },
         ("window", ..) => drop(app.new_window(ask["private"] == true)),
         ("shut", Some(w), ..) => w.win.close(),
-        ("set", ..) => app.set(&text("key"), ask["value"].clone()),
+        ("set", ..) => {
+            app.set(&text("key"), ask["value"].clone());
+            if text("key") == "models" {
+                app.models().watchers.tell("models");
+            }
+        }
         ("act", _, Some((w, t)), _) => w.tab_action(&t, &text("name")),
         ("group", _, Some((w, t)), _) => match (t.group.get(), text("name").as_str()) {
             (Some(g), act) => w.group_action(&g, act),
@@ -307,6 +312,7 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
             if let Some(id) = id { all.remove(&id); }
         }),
         ("forget", ..) => app.profile().history().borrow_mut().delete(&[text("url")], true),
+        ("collected", Some(w), ..) => out = json!(w.extras.collect.get().map(|c| c.written(&text("as")))),
         ("quit", ..) => app.quit(),
         ("js", _, Some((_, t)), _) => {
             let Some(v) = t.view() else { return drop(say.send(json!({"error": "asleep"}))) };

@@ -331,6 +331,7 @@ impl Window {
         }
         menu.line();
         item("Ask About This Page", "Ctrl+Shift+A", |w, _| w.show_aside(None));
+        item("Collect Data…", "Ctrl+Shift+X", |w, _| w.show_collect(Some(true)));
         item("Save Page…", "", |w, t| w.save_page(t));
         item("Print…", "Ctrl+P", |w, t| w.print_page(t));
     }

@@ -117,6 +117,19 @@ popover .plate { background: none; }
 .plate button.aside-send { min-width: 30px; min-height: 30px; padding: 0; border-radius: 15px; background: var(--ink); color: var(--ground);
   -gtk-icon-size: 14px; }
 
+/* -- the panel that collects from a page (collect.rs) */
+.collect { border-top: 1px solid var(--hairline); }
+.collect-head { padding: 8px 0 8px 12px; }
+.plate .collect-menu > button { min-height: 28px; padding: 0 11px; border-radius: 14px; font-size: 9pt; background: none; border: 1px solid var(--hairline); color: var(--ink); }
+.plate .collect-menu > button:hover { background: var(--hover); }
+.collect-sheet, .collect-sheet > listview { background: none; color: var(--ink); font-size: 9pt; }
+.collect-sheet > header > button { background: none; color: var(--muted); font-size: 8.625pt; font-weight: 500; padding: 4px 10px; box-shadow: none; border-radius: 0; min-height: 22px; }
+.collect-sheet > header > button label, .collect-sheet > header > button sort-indicator { color: var(--muted); opacity: 1; }
+.collect-sheet > listview > row > cell { padding: 5px 10px; }
+.collect-foot { padding: 6px 12px; border-top: 1px solid var(--hairline); min-height: 30px; }
+.collect-foot entry { min-height: 28px; font-size: 9pt; border-radius: 14px; }
+.collect-column { padding: 6px 8px; }
+
 /* -- boards (boards_page.py, board_looks.py, pin.py) */
 .plate button.board-button { padding: 0; border-radius: 14px; background: none; }
 .board-tile { padding: 0; border-radius: 14px; transition: background-color 200ms ease-out; }

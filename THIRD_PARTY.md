@@ -29,6 +29,13 @@ how tabs are put to sleep. Its licence:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+## Blood Browser
+
+Collect Data follows ideas from the documentation of
+[Blood Browser](https://bloodbrowser.context.dev/) (MIT, Context.dev): reading each
+value from its own record, filling in a table's merged cells, and what a page says of
+itself. None of its code is here.
+
 ## adblock-rust
 
 `adblock-compiler` is built with Brave's

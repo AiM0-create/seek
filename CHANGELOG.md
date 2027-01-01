@@ -4,6 +4,9 @@
 
 - **Seek is written in Rust now,** in place of Python. It opens sooner and takes about 40 MB less, and your tabs, history,
   passwords and settings stay as they are.
+- **Collect Data turns what a page lists into a table,** to copy or save as a spreadsheet, JSON or Markdown: products, search
+  results, the rows of a table. It can go on to the next pages, remembers the columns you want for a site, and a model of your
+  own can choose them from your words. `Ctrl+Shift+X`, or the page's menu.
 - **Video calls can be made in Seek itself.** They are new, so meeting links still go to your other browser until you switch that
   off in Settings, General.
 - **Escape as a page starts no longer leaves its tab loading for ever.** The tab says it was stopped, and Reload brings the page.

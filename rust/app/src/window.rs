@@ -67,7 +67,7 @@ pub struct Window {
     pub beside: gtk::Box,
     pub cover: Rc<Cover>,
     progress: gtk::ProgressBar,
-    link: gtk::Label,
+    pub link: gtk::Label,
     link_timer: Timer,
     pub picture_timer: Timer,
     pub drop_hint: gtk::Box,
@@ -90,7 +90,7 @@ impl Window {
         }
         let column = Column::new(app.number("sidebar_width") as i32, &app.text("sidebar_side"));
         let bar = Bar::new();
-        let stack = gtk::Stack::builder().vexpand(true).build();
+        let stack = gtk::Stack::builder().vhomogeneous(false).vexpand(true).build();
         let empty = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).valign(Align::Center).build();
         if profile.private {
             empty.append(&gtk::Label::builder().label("Private window").css_classes(["empty-title"]).build());

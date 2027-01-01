@@ -51,6 +51,16 @@
 - **Boards** (`Ctrl+Shift+E`): links, YouTube videos, pictures and notes for a project, side by side.
   `Ctrl+Shift+S` saves the page you're on; a right click saves a picture or a link. A video plays over
   the board. Everything stays on this computer.
+- **Collect Data** (`Ctrl+Shift+X`, or the page's menu) reads what the page lists into a table under it:
+  products, search results, posts, the rows of a real table. A value that is missing stays empty in its own row.
+  - Choose another list from the menu, or press **Pick on the Page** and click one of the things you want.
+  - **Columns** unticks and renames them. **Remember** has them ready the next time on that site (never in a private window).
+  - **More Pages** goes on by the site's own Next or Load More, or by scrolling, up to the number of pages you chose. It
+    waits over a second between two, stays on the site, and **Stop** keeps what it has.
+  - **Copy** it, or **Save** it as a spreadsheet (CSV), JSON or Markdown. A value that begins like a formula is saved as
+    plain text, so a page can't put one in your spreadsheet.
+  - With a model connected, say what you want in words. It gets your words and three values of each column, and only
+    chooses columns: every value in the table is the page's own.
 - **Ask a model about the page** (`Ctrl+Shift+A`): connect your own at `seek://models`: Ollama on this
   computer, Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, or any address that speaks OpenAI's
   language. Nothing is sent until you ask. Subscriptions (ChatGPT Plus, Claude Pro) work on their own

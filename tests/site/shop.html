@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Tea Shop: all teas</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Tea of the month","offers":{"price":"12.50","priceCurrency":"EUR","availability":"https://schema.org/InStock"}}</script>
+<style>body{font:15px sans-serif;margin:0}nav a{margin:8px}main{padding:16px}.row{display:flex;gap:16px;margin-bottom:16px}.card{width:200px;border:1px solid #ccc;padding:8px}.card img{width:100%;height:60px;background:#dfd}h3{font-size:16px}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 10px}</style>
+<nav><a href="index.html">Home</a><a href="page2.html">Teas</a><a href="article.html">Coffee</a><a href="tall.html">Cups</a><a href="#">More</a></nav>
+<main><h2>Our teas</h2><div id="shelf"></div><p id="foot"></p>
+<h2>Opening hours</h2>
+<table id="hours"><thead><tr><th>Day</th><th>Opens</th><th>Closes</th></tr></thead>
+<tr><td>Monday</td><td rowspan="2">9:00</td><td>17:00</td></tr><tr><td>Tuesday</td><td>18:00</td></tr><tr><td>Sunday</td><td colspan="2">closed</td></tr></table>
+<h2>News</h2><div id="news"><div><a href="article.html">A new harvest has arrived from Assam</a><br><span>3 days ago</span></div><div><a href="page2.html">We moved to a larger shop in town</a><br><span>5 days ago</span></div><div><a href="tall.html">Tasting evening on the last Friday</a><br><span>9 days ago</span></div></div>
+</main>
+<script>
+const q = new URLSearchParams(location.search), how = q.get("how") || "next", page = +(q.get("p") || 1), LAST = 3, EACH = 6;
+const shelf = document.getElementById("shelf"), foot = document.getElementById("foot");
+const card = (i) => `<article class="card ${i % 2 ? "odd" : "even"}"><a class="pic" href="page2.html?tea=${i}"><img src="favicon.ico?${i}" alt=""></a>
+  <h3><a href="page2.html?tea=${i}" title="Tea number ${i}, a long name indeed">Tea number ${i}, a long…</a></h3>${i === 2 ? "" : `<p class="price_color">£${i}.50</p>`}
+  <p class="stock">${i % 3 ? "In stock" : "Sold out"}</p><span class="stars" aria-label="${1 + i % 5} of 5 stars"></span>
+  <ul class="tags">${["green", "black", "herbal"].slice(0, 1 + i % 3).map((t) => `<li class="tag">${t}</li>`).join("")}</ul><button>Add to basket</button></article>`;
+const put = (p) => { for (let r = 0; r < 2; r++) shelf.insertAdjacentHTML("beforeend", `<div class="row">${[1, 2, 3].map((c) => card((p - 1) * EACH + r * 3 + c)).join("")}</div>`); };
+put(page);
+if (how === "next") foot.innerHTML = page < LAST ? `<a href="?p=${page + 1}">Next ›</a>` : `<span class="disabled">Next ›</span>`;
+if (how === "away") foot.innerHTML = `<a href="http://localhost:${location.port}/shop.html?p=2" rel="next">Next</a>`;
+if (how === "more") { let at = 1; foot.innerHTML = "<button id=b>Load more</button>"; document.getElementById("b").onclick = () => setTimeout(() => { put(++at); if (at === LAST) foot.remove(); }, 300); }
+if (how === "scroll") { let at = 1, busy = false; document.querySelectorAll("main > h2:not(:first-child),#hours,#news").forEach((e) => e.remove()); shelf.style.paddingBottom = "900px";
+  addEventListener("scroll", () => { if (!busy && at < LAST && innerHeight + scrollY > document.documentElement.scrollHeight - 50) { busy = true; setTimeout(() => { put(++at); busy = false; }, 300); } }); }
+</script>

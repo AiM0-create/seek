@@ -11,6 +11,7 @@ mod boards_page;
 mod bookmarks_page;
 mod calling;
 mod calls;
+mod collect;
 mod column;
 mod content;
 mod context;

@@ -308,6 +308,7 @@ impl Window {
             self.fold(true);
             self.card.add_css_class("bare");
             self.show_aside(Some(false));
+            self.show_collect(Some(false));
             self.bar.root.set_visible(false);
             self.show_marks(false);
             self.set_card_gap(0);

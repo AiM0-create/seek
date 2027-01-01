@@ -188,6 +188,7 @@ impl Window {
         self.update_row(tab);
         self.show();
         self.find.again();
+        self.follow_collect();
         if !self.field.root.is_visible() {
             if let Some(view) = tab.view() {
                 view.grab_focus();

@@ -430,6 +430,7 @@ impl Window {
                 self.app.release(tab);
                 self.page_came(tab, 0);
                 self.app.passwords().page_done(tab);
+                self.follow_collect();
                 if !tab.failed.get() && !tab.profile.private {
                     tab.profile.history().borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
                 }

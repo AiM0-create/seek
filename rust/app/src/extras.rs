@@ -6,6 +6,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use crate::aside::Aside;
+use crate::collect::Collect;
 use crate::held::Held;
 use crate::marks::MarksBar;
 use crate::peek::Peek;
@@ -23,6 +24,7 @@ pub struct Extras {
     /// Made the first time they are on.
     marks: OnceCell<Rc<MarksBar>>,
     pub aside: OnceCell<Rc<Aside>>,
+    pub collect: OnceCell<Rc<Collect>>,
     /// The card of a page just kept in the bookmarks.
     pub mark_card: Held<Option<gtk::Popover>>,
 }
@@ -38,6 +40,7 @@ impl Extras {
             signin: SignIn::new(),
             marks: OnceCell::new(),
             aside: OnceCell::new(),
+            collect: OnceCell::new(),
             mark_card: Held::default(),
         }
     }
@@ -67,6 +70,9 @@ impl Extras {
         }
         if let Some(aside) = self.aside.get() {
             aside.gone();
+        }
+        if let Some(collect) = self.collect.get() {
+            collect.gone();
         }
     }
 }
@@ -119,6 +125,40 @@ impl Window {
     pub fn follow_marks(&self) {
         if let Some(bar) = self.extras.marks.get().filter(|b| b.root.is_visible()) {
             bar.follow(Some(self.profile.get().marks()));
+        }
+    }
+
+    /// The panel under the page that collects what it lists.
+    pub fn show_collect(self: &Rc<Self>, on: Option<bool>) {
+        let shown = self.extras.collect.get().is_some_and(|c| c.root.is_visible());
+        let on = on.unwrap_or(!shown);
+        if !on {
+            if let Some(panel) = self.extras.collect.get().filter(|_| shown) {
+                panel.root.set_visible(false);
+                self.link.set_margin_bottom(self.link.margin_start());
+                panel.gone();
+                if let Some(view) = self.page_tab().and_then(|t| t.view()) {
+                    view.grab_focus();
+                }
+            }
+            return;
+        }
+        let panel = self.extras.collect.get_or_init(|| {
+            let panel = Collect::new(self);
+            self.over_page.append(&panel.root);
+            panel
+        });
+        panel.fit();
+        panel.root.set_visible(true);
+        // A link's address is shown above it.
+        self.link.set_margin_bottom(panel.root.height_request() + self.link.margin_start());
+        panel.look();
+    }
+
+    /// Another page is in front, or its page has come.
+    pub fn follow_collect(&self) {
+        if let Some(panel) = self.extras.collect.get().filter(|c| c.root.is_visible()) {
+            panel.follow();
         }
     }
 
