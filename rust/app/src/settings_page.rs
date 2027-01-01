@@ -127,9 +127,11 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
                 "liquid frosted transparent translucent blur opacity").needs("glass", "Turn on Glass first"),
             row("Darken light pages", "While Seek is dark, sites with no dark look of their own get one. Ctrl+Shift+L switches the site \
                  you're on", Control::Switch("darken_pages"), "dark mode night dusk black websites"),
-            row("Tab position", "Ctrl+S hides the tabs",
+            row("Tab position", "Ctrl+S collapses them",
                 Control::Segments("sidebar_side", &[("left", "Left"), ("right", "Right"), ("top", "Top"), ("bottom", "Bottom")]),
                 "where the tabs are bar sidebar column move side left right top bottom strip vertical horizontal fold hide collapse"),
+            row("Collapse to icons", "Tabs on the left or right stay as their icons. Off, Ctrl+S hides them, and the window's edge brings \
+                 them out", Control::Switch("fold_to_icons"), "hide tabs column fold narrow slim small sidebar icons only favicons"),
             row("Address bar above the page", "Back, forward, reload, the address and the page's menu. Off, Ctrl+L or Ctrl+T brings the \
                  address, and the main menu brings the bar back", Control::Switch("show_address"),
                 "search bar toolbar url navigation back forward reload refresh buttons top"),
@@ -179,6 +181,8 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
                 Control::Switch("little_window"), "little external mail popup"),
             row("Show where a link goes", "At the foot of the page, while the pointer is on it", Control::Switch("status_line"),
                 "status bar hover url preview"),
+            row("The video follows", "Leave a tab that plays a video and it comes along in a small window. Music stays in its tab",
+                Control::Switch("float_on_leave"), "float floating picture in picture pip popout small window youtube"),
             row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front", Control::Switch("peek"),
                 "preview panel"),
         ]),

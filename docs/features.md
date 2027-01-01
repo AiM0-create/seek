@@ -21,8 +21,9 @@
     unloads it, and it returns to its pinned page next time.
   - Drag rows to reorder them.
   - `Ctrl+K` finds an open tab by name.
-  - `Ctrl+S`, or the button beside the window's own, collapses them. Move
-    the pointer to that edge and they slide out over the page.
+  - `Ctrl+S`, or the button beside the window's own, folds the column to icons.
+    With "Collapse to icons" off (Settings, Appearance), or at the top or bottom, they go
+    away: move the pointer to that edge and they slide out over the page.
   - They can be on the left, the right, the top or the bottom (Settings,
     Appearance).
   - `Ctrl+Alt+S` puts the tabs of each site in a group. A link can open in a
@@ -97,9 +98,10 @@
   - Bring hidden elements back from the site menu.
 - **Floating video.** `Ctrl+Shift+P` moves the playing video into a small
   window of its own. It keeps playing while you use other tabs. Drag it by any
-  part of the picture, click to pause, and the buttons for 10 seconds back or on,
+  part of the picture, click to pause, and the buttons for 15 seconds back or on,
   the place in the video and mute come with the pointer. **Keep on Top…** opens the
-  desktop's menu, where Always on Top is.
+  desktop's menu, where Always on Top is. Leave the tab of a video you are watching and it
+  floats by itself, and goes home when you return (Settings, Tabs, "The video follows").
 - **A music player.** The same button makes one for a song or a podcast (YouTube, YouTube
   Music, a page that plays sound): cover, name, previous, play and next. The page stays in
   its tab. Each of the two windows has a button for the other.

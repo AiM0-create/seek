@@ -505,7 +505,7 @@ def layout(s):
     root = s.one(css="column").box if s.find(css="column") else col
     gaps = [round(card[0] - (root[0] + root[2])), round(card[1]), round(W - card[0] - card[2]), round(H - card[1] - card[3])]
     check("the page is a card, 8 from each edge", all(g == 8 for g in gaps), (gaps, card, col, (W, H)))
-    check("the column is 232 wide, a row 28 high, a pin 30", col[2] == 232 and slot(b).box[3] == 28 and s.one(css="pin").box[2:] == [30, 30],
+    check("the column is 232 wide, a row 28 high, a pin 30", col[2] == 232 and slot(b).box[3] == 28 and s.one(css="pin").box[3] == 30,
           (col, slot(b).box, s.one(css="pin").box))
     s.snap("10-light")
     s.ask("scheme", value="dark")
@@ -540,6 +540,7 @@ def layout(s):
     s.ask("select", tab=a)
     settle(s)
 
+    s.set("fold_to_icons", False)
     s.key("s", C)
     time.sleep(1.2)
     s.snap("12-folded")
@@ -1379,6 +1380,7 @@ def field_bar(s):
 
 def saved(s):
     """The windows in the session, as Python's Seek reads them."""
+    sys.path.insert(0, os.environ.get("SEEK_PYTHON", str(Path(__file__).resolve().parents[2] / "linux-python")))
     from seek.session import parse_session
     s.ask("save")
     time.sleep(0.2)
@@ -2617,6 +2619,15 @@ def strip(s):
     def column():
         return next(x for x in s.tree() if "column" in x.css and x.shown).box
 
+    # As icons only: under each other, 52 wide, the page beside them.
+    s.key("s", C)
+    time.sleep(0.5)
+    check("Ctrl+S leaves the icons", s.win().folded and column()[2] == 52 and not [x for x in s.find(css="title") if x.shown] and not s.win().out, column())
+    check("the highlight is on the tab in front", on(s.win().active)[0], on(s.win().active)[1])
+    s.key("s", C)
+    time.sleep(0.5)
+    check("and brings the titles back", not s.win().folded and column()[2] == 232 and [x for x in s.find(css="title") if x.shown], column())
+    s.set("fold_to_icons", False)
     for side in ("top", "bottom", "right", "left"):
         s.set("sidebar_side", side)
         s.ask("select", tab=tabs[3])

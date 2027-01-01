@@ -32,6 +32,8 @@
  "suggest_passwords": true,
  "passwords_never": [],
  "seen_version": "",
+ "fold_to_icons": true,
+ "float_on_leave": true,
  "show_address": true,
  "bookmarks_bar": false,
  "tab_memory": true,

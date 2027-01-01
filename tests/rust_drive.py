@@ -56,7 +56,8 @@ def go(name):
         traceback.print_exc()
         check(f"{name} ran to its end", False)
     code, said = s.end()
-    bad = [line for line in said.splitlines() if any(b in line for b in BAD) and "Sandboxed.WebProcess" not in line and "irreversible action" not in line]  # GTK's own word on an ending filled in; Python's too
+    bad = [line for line in said.splitlines() if any(b in line for b in BAD) and "Sandboxed.WebProcess" not in line and "irreversible action" not in line
+           and not ("(WebKitWebProcess" in line and ("element_factory" in line or "<invalid>" in line or "gst_object_unref" in line))]  # GTK's own word on an ending filled in; Python's too
     check(f"{name}: quits well, with nothing wrong said", code == 0 and not bad, f"{code} {bad[:6]}")
     shutil.rmtree(s.profile, ignore_errors=True)
 

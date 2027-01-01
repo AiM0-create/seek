@@ -109,6 +109,10 @@ impl Window {
     pub fn set_column_side(self: &Rc<Self>, side: &str) {
         self.lower();
         self.folding.sliding.stop();
+        let (was, folded) = (self.away(), self.folded.get());
+        if !was {
+            self.stow(false, false);
+        }
         self.column.set_side(side);
         self.column.show_folded(self.folded.get());
         self.lend_controls();
@@ -121,6 +125,9 @@ impl Window {
             self.root.queue_allocate();
         } else {
             self.place_column();
+        }
+        if folded {
+            self.fold(true);
         }
     }
 
@@ -137,16 +144,29 @@ impl Window {
         }
     }
 
-    /// Folded, the card takes the whole window; the column waits off the edge and slides
-    /// out over the page when the pointer pushes there.
+    /// Folded, the tabs are only their icons, or away: then the card takes the whole
+    /// window; the column waits off the edge and slides out over the page when the pointer
+    /// pushes there.
     pub fn fold(self: &Rc<Self>, on: bool) {
-        if self.folded.replace(on) == on {
+        self.stow(on, on && !self.little && !self.column.across.get() && self.app.is_on("fold_to_icons"));
+    }
+
+    /// Folded, and out of sight.
+    pub fn away(&self) -> bool {
+        self.folded.get() && !self.column.slim.get()
+    }
+
+    fn stow(self: &Rc<Self>, on: bool, slim: bool) {
+        let was = self.away();
+        if self.folded.replace(on) == on && self.column.slim.get() == slim {
             return;
         }
         let (own, column) = (&self.folding, &self.column.root);
         self.field.place(self);
         self.site_card.close();
-        self.bar.tabs.set_visible(on);
+        self.column.set_slim(slim, !was && (slim || !on));
+        let away = self.away();
+        self.bar.tabs.set_visible(away);
         own.from_afar.set(false); // collapsed from a button there: not out again at once
         own.near.stop();
         self.lower();
@@ -154,12 +174,12 @@ impl Window {
         own.grace.stop();
         own.sliding.stop();
         own.out.set(false);
-        if on {
+        if away && !was {
             self.grid.remove(column);
             column.add_css_class("over");
             own.offset.set(-f64::from(self.column.extent()));
             self.root.add_overlay(column);
-        } else {
+        } else if was && !away {
             self.root.remove_overlay(column);
             own.offset.set(0.0);
             self.place_column();
@@ -187,7 +207,7 @@ impl Window {
             _ => f64::from(self.root.height()) - y,
         };
         self.mind_dock(far);
-        if !self.folded.get() {
+        if !self.away() {
             return;
         }
         let (own, now) = (&self.folding, Instant::now());
@@ -229,7 +249,7 @@ impl Window {
             }
         } else if far > HOT_EDGE {
             own.dock.stop();
-        } else if !own.dock.is_running() && (own.out.get() || !self.folded.get()) {
+        } else if !own.dock.is_running() && (own.out.get() || !self.away()) {
             let w = self;
             own.dock.start(DOCK_MS, clone!(#[weak] w, move || {
                 use gdk::ToplevelState as S;
@@ -254,7 +274,7 @@ impl Window {
         let own = &self.folding;
         own.near.stop();
         let over = own.was.take().is_some_and(|(far, when, speed)| when.elapsed().as_millis() < 100 && speed >= FAST && far <= TOWARDS + speed * 16.0);
-        if over && self.folded.get() && self.column.across.get() && self.win.is_maximized() && !self.win.is_fullscreen() {
+        if over && self.away() && self.column.across.get() && self.win.is_maximized() && !self.win.is_fullscreen() {
             if !own.out.get() {
                 self.come_out();
             }
@@ -270,21 +290,21 @@ impl Window {
     fn come_out(&self) {
         self.folding.near.stop();
         self.folding.grace.stop();
-        if self.folded.get() && !self.folding.out.get() {
+        if self.away() && !self.folding.out.get() {
             self.slide(true);
         }
     }
 
     fn start_grace(self: &Rc<Self>) {
         let own = &self.folding;
-        if self.folded.get() && own.out.get() && own.lift.by.get() == 0 && !own.grace.is_running() {
+        if self.away() && own.out.get() && own.lift.by.get() == 0 && !own.grace.is_running() {
             let w = self;
             own.grace.start(GRACE_MS, clone!(#[weak] w, move || w.grace_over()));
         }
     }
 
     fn grace_over(self: &Rc<Self>) {
-        if !self.folded.get() || !self.folding.out.get() {
+        if !self.away() || !self.folding.out.get() {
             return;
         }
         if self.site_card.is_open() || self.column.menu.is_active() {
@@ -305,7 +325,7 @@ impl Window {
             if own.before.get().is_none() {
                 own.before.set(Some(self.folded.get()));
             }
-            self.fold(true);
+            self.stow(true, false);
             self.card.add_css_class("bare");
             self.show_aside(Some(false));
             self.show_collect(Some(false));

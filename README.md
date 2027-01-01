@@ -25,7 +25,9 @@ using to sleep so they stop costing memory. There is no account, and nothing
 you type in its field leaves your computer until you press Enter.
 
 It runs on WebKitGTK, the Linux version of the engine inside Safari. Many
-desktops have it already, so Seek itself takes about 13 MB.
+desktops have it already, so Seek itself takes about 10 MB. Open with no
+page, it holds 60 MB of memory: 21 MB of its own, the rest code it shares with
+the system.
 
 [Install](#install) · [Compare](#seek-beside-other-browsers) · [Everything it does](docs/features.md) · [What's new](CHANGELOG.md) · [Measurements](docs/measured.md)
 
@@ -34,9 +36,9 @@ desktops have it already, so Seek itself takes about 13 MB.
 | | Seek | Chrome | Brave | Firefox | Vivaldi | Zen |
 |---|---|---|---|---|---|---|
 | Engine | WebKit | Chromium | Chromium | Gecko | Chromium | Gecko |
-| Memory, no site open | **103 MB** | 519 MB | 578 MB | 917 MB | – | – |
+| Memory, no site open | **60 MB** | 519 MB | 578 MB | 917 MB | – | – |
 | Memory, fifteen sites | **716 MB** | 1,559 MB | 1,428 MB | – | – | – |
-| Size on disk | **13 MB** and the system's WebKit | 460 MB | 494 MB | 761 MB | – | – |
+| Size on disk | **10 MB** and the system's WebKit | 460 MB | 494 MB | 761 MB | – | – |
 | Blocks ads from the start | ✅ | Only the worst | ✅ | Trackers only | Some (its light level) | Trackers only |
 | Tabs down the side | ✅ any side | Optional | Optional | Optional | Optional | ✅ |
 | Named spaces for tabs | ✅ | Tab groups | Tab groups | Tab groups | ✅ | ✅ |
@@ -48,13 +50,14 @@ desktops have it already, so Seek itself takes about 13 MB.
 | Phone app | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
 
 – means not measured or not checked. December 2026, every browser as it
-comes, with Seek's memory from the version before this one; [how it was measured, and where the rest is from](docs/measured.md).
+comes. Seek's first memory row and its size are from 2 January 2027, the other
+memory rows from the version before; [how it was measured, and where the rest is from](docs/measured.md).
 
 ## Light on memory
 
 | | Seek | Chrome | Brave | Firefox |
 |---|---|---|---|---|
-| No site open | **103 MB** | 519 MB | 578 MB | 917 MB |
+| No site open | **60 MB** | 519 MB | 578 MB | 917 MB |
 | Five sites, just opened | 1,063 MB | **775 MB** | 877 MB | 1,454 MB |
 | The same five, four minutes after opening | **683 MB** | 733 MB | 819 MB | 1,390 MB |
 | Fifteen sites, five minutes after opening | **716 MB** | 1,559 MB | 1,428 MB | – |
@@ -63,6 +66,11 @@ A loaded page costs more in WebKit than in Chrome, as the second row shows.
 Seek makes up for it by keeping fewer pages loaded: the ones you use stay
 ready, the rest sleep and come back where you left them. Fifteen sites is one
 run on one computer; [how it was measured](docs/measured.md).
+
+Nothing is started before it is needed, as in
+[Search](https://github.com/driceroland/Search), the Mac browser Seek began
+from: the web engine and its graphics come with the first letter you type, the
+dictionary after the first page.
 
 You can see what each tab costs, and put it to sleep or close it:
 
@@ -88,7 +96,7 @@ been.
 
 Pin them, group them, give work and home a space each with its own sign-ins, or
 put two pages side by side. The column goes on any side of the window and
-slides away with `Ctrl+S`. Shift+click a link to peek at it without leaving the
+folds to icons with `Ctrl+S`. Shift+click a link to peek at it without leaving the
 page.
 
 ## Boards
@@ -109,8 +117,8 @@ pages, then copy it or save it as a spreadsheet, JSON or Markdown.
 - **Passwords** in your desktop's keyring, offered in sign-in forms.
 - **Reading mode**, dark pages, and *hide anything* for the banner you never
   want to see again.
-- **A floating video** in a small window of its own, and a small music player
-  for songs and podcasts.
+- **A floating video** that comes along when you leave its tab and goes home
+  when you return, and a small music player for songs and podcasts.
 - **Video calls** in Seek itself. They are new, so meeting links go to your
   other browser until you say otherwise in Settings.
 - **Downloads** sorted into folders by site or by type.

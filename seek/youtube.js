@@ -438,6 +438,16 @@
             // so Polymer's own initial setup doesn't immediately overwrite the kick (#2028).
             if (data && data.video_id && data.video_id !== id) { setTimeout(look, 100); return; }
             var idx = listed ? playlistIndex(player, id) : -1;
+            // Seek's own: before the page has given the player its queue there is none to
+            // lose, and the video alone is started again at once. Waiting for the queue
+            // held a Mix for 8 seconds more, and YouTube then says "Experiencing interruptions?".
+            var queue = listed && typeof player.getPlaylist === 'function' ? player.getPlaylist() : null;
+            if (listed && idx < 0 && !kickAt && typeof player.loadVideoById === 'function' && !(isArray(queue) && queue.length)) {
+              if (kickedLately(id)) return;
+              kicked[id] = Date.now();
+              try { player.loadVideoById(id, 0); } catch (e) {}
+              return;
+            }
             if (listed && idx < 0) { setTimeout(look, 100); return; }
             if (!kickAt) {
               if (kickedLately(id)) return;

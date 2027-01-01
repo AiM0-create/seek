@@ -30,7 +30,9 @@ const PITCH: i32 = ROW + GAP;
 const TOP: i32 = 6; // above the first row
 const INSET: i32 = 10; // rows and highlight, from the column's sides
 const PIN: i32 = 30; // a pinned tab's square
+const PIN_W: i32 = 44; // its width in the column, at the least
 const MIN_W: i32 = 176;
+const SLIM_W: i32 = 52; // as icons only
 const MAX_W: i32 = 440;
 const GRIP: i32 = 6; // the width handle
 const TAB_W: i32 = 200; // a tab's place in a strip, with room
@@ -73,6 +75,9 @@ pub struct Column {
     window: Held<Weak<Window>>,
     pub side: Held<String>,
     pub across: Cell<bool>,
+    /// Icons only, under each other.
+    pub slim: Cell<bool>,
+    narrowing: Moving,
     /// The address bar is there too.
     pub bar_says: Cell<bool>,
     pub width: Cell<i32>,
@@ -280,6 +285,8 @@ impl Column {
             window: Held::default(),
             side: Held::default(),
             across: Cell::new(false),
+            slim: Cell::new(false),
+            narrowing: Moving::default(),
             bar_says: Cell::new(false),
             width: Cell::new(width.clamp(MIN_W, MAX_W)),
             pitch: Cell::new(TAB_W),
@@ -470,6 +477,7 @@ impl Column {
 
     /// The tabs under each other, or side by side in a strip.
     fn turn(self: &Rc<Self>, across: bool) {
+        self.set_slim(false, false);
         self.across.set(across);
         let way = if across { Orientation::Horizontal } else { Orientation::Vertical };
         for all in [&self.body, &self.top, &self.track, &self.rows, &self.players] {
@@ -516,20 +524,74 @@ impl Column {
         self.set_tabs(self.tabs.get(), active.as_ref(), false);
     }
 
+    /// Down to its icons, or with its titles again.
+    pub fn set_slim(self: &Rc<Self>, on: bool, glide: bool) {
+        let on = on && !self.across.get();
+        if self.slim.get() == on {
+            return;
+        }
+        let from = self.wide();
+        self.slim.set(on);
+        let way = if on { Orientation::Vertical } else { Orientation::Horizontal };
+        dress(&self.root, "slim", on);
+        for all in [&self.buttons, &self.foot, &self.dots] {
+            all.set_orientation(way);
+        }
+        if let Some(line) = self.controls.layout_manager().and_downcast::<gtk::BoxLayout>() {
+            line.set_orientation(way);
+        }
+        self.between.set_visible(!on && !self.across.get());
+        self.controls.set_halign(if on { Align::Center } else { Align::Fill });
+        self.fold.set_halign(if on { Align::Center } else { Align::Fill });
+        self.grip.set_visible(!on && !self.across.get());
+        self.new_label.set_visible(!on && !self.across.get());
+        self.host.set_visible(!on);
+        self.spacer.set_visible(!on && !self.site.is_visible());
+        self.faces.borrow().iter().for_each(|f| self.trim(f));
+        self.players.set_visible(!on && !self.playing.get().is_empty());
+        self.set_width(self.width.get());
+        self.layout_controls();
+        self.place(self.active.get(), false, None);
+        self.narrowing.stop();
+        if glide {
+            let root = &self.root;
+            root.set_width_request(from);
+            let step = clone!(#[weak] root, move |v: f64| root.set_width_request(v.round() as i32));
+            self.narrowing.go_clamped(&self.root, from.into(), self.wide().into(), motion::OUT, step);
+        }
+    }
+
+    /// What a row has no room for as an icon. Its tooltip says it.
+    fn trim(&self, f: &Face) {
+        let slim = self.slim.get();
+        f.title.set_visible(!slim);
+        f.count.set_visible(!slim && matches!(f.line, Line::Heading(_)));
+        f.icon.set_halign(if slim { Align::Center } else { Align::Fill });
+        f.icon.set_hexpand(slim);
+        if slim {
+            f.close.set_visible(false);
+            f.sound.set_visible(false);
+        }
+    }
+
     /// How far it reaches in from its edge.
     pub fn extent(&self) -> i32 {
         if self.across.get() {
             self.root.measure(Orientation::Vertical, -1).1
         } else {
-            self.width.get().max(self.root.measure(Orientation::Horizontal, -1).0)
+            self.wide().max(self.root.measure(Orientation::Horizontal, -1).0)
         }
+    }
+
+    fn wide(&self) -> i32 {
+        if self.slim.get() { SLIM_W } else { self.width.get() }
     }
 
     pub fn show_folded(&self, folded: bool) {
         let right = if self.side.get() == "right" { "-right" } else { "" };
         self.fold.set_icon_name(&format!("sidebar-show{right}-symbolic"));
         let what = if self.across.get() { "the tabs" } else { "the tab column" };
-        self.fold.set_tooltip_text(Some(&format!("{} {what} (Ctrl+S)", if folded { "Show" } else { "Hide" })));
+        self.fold.set_tooltip_text(Some(&format!("{} {what} (Ctrl+S)", if folded { "Show" } else { "Collapse" })));
     }
 
     /// The window's own buttons, on the column's outer corner; in a strip, at the end
@@ -564,7 +626,7 @@ impl Column {
 
     pub fn set_width(&self, width: i32) {
         self.width.set(width.clamp(MIN_W, MAX_W));
-        self.root.set_width_request(if self.across.get() { -1 } else { self.width.get() });
+        self.root.set_width_request(if self.across.get() { -1 } else { self.wide() });
         self.line_pins();
     }
 
@@ -572,9 +634,16 @@ impl Column {
     /// A strip has them all in one.
     fn line_pins(&self) {
         let all = self.squares.get().len().max(1) as i32;
-        let n = if self.across.get() { all } else { ((self.width.get() - 2 * INSET + 6) / (PIN + 6)).max(1) } as u32;
-        self.pins.set_min_children_per_line(if self.across.get() { n } else { 1 });
+        let room = ((self.wide() - 2 * INSET + 6) / (PIN_W + 6)).max(1);
+        // Few of them share the line; more go on below.
+        let n = if self.across.get() { all } else { room.min(all) } as u32;
+        let wide = !self.across.get() && !self.slim.get();
+        self.pins.set_halign(if wide { Align::Fill } else if self.slim.get() { Align::Center } else { Align::Start });
+        let min = if self.across.get() || wide { n } else { 1 };
+        // The least may never be above the most.
+        self.pins.set_min_children_per_line(1);
         self.pins.set_max_children_per_line(n);
+        self.pins.set_min_children_per_line(min);
     }
 
     fn grip_x(&self, x: f64) -> f64 {
@@ -644,7 +713,7 @@ impl Column {
         let url = tab.filter(|t| !t.failed.get()).map(|t| t.url.get()).unwrap_or_default();
         let show = |on: bool| {
             self.site.set_visible(on);
-            self.spacer.set_visible(!on);
+            self.spacer.set_visible(!on && !self.slim.get());
         };
         if url.starts_with("file://") {
             // Your own file: its name, and no lock (there's no connection).
@@ -805,7 +874,7 @@ impl Column {
             let on = active.is_some_and(|id| f.line == Line::Tab(id));
             dress(&f.row, "selected", on);
             // In a crowded strip the title has the room; a middle click closes too.
-            f.close.set_visible(matches!(f.line, Line::Tab(_)) && (on || !across || self.pitch.get() >= CROWDED));
+            f.close.set_visible(matches!(f.line, Line::Tab(_)) && !self.slim.get() && (on || !across || self.pitch.get() >= CROWDED));
         }
         let light = &self.highlight;
         let fade = |to: f64| {
@@ -890,11 +959,13 @@ impl Column {
                 let Some(tab) = self.tab(*id) else { return };
                 let (title, url) = (tab.shown_title(), tab.url.get());
                 f.title.set_label(&title);
-                f.row.set_tooltip_text(Some(&if url.is_empty() { title } else { format!("{title}\n{}", bare(&url)) }));
+                let marks = if !self.slim.get() { "" } else if tab.muted() { "\nMuted" } else if tab.audible() { "\nPlaying sound" } else { "" };
+                f.row.set_tooltip_text(Some(&if url.is_empty() { title } else { format!("{title}\n{}{marks}", bare(&url)) }));
+                dress(&f.row, "loud", tab.audible() && !tab.muted());
                 fill_icon(&f.icon, &tab, false);
                 dress(&f.row, "asleep", tab.asleep());
                 let muted = tab.muted();
-                f.sound.set_visible(muted || tab.audible());
+                f.sound.set_visible(!self.slim.get() && (muted || tab.audible()));
                 f.sound.set_icon_name(if muted { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" });
                 f.sound.set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
             }
@@ -996,7 +1067,9 @@ impl Column {
         bin.add_controller(source);
         bin.add_controller(self.drop_target(Some(line.clone())));
         let slot = Slot::new(Some(bin.upcast_ref()), self.room(&line, Some(&bin)), self.across.get());
-        Rc::new(Face { line, slot, bin, row, icon, title, sound, close, count })
+        let face = Rc::new(Face { line, slot, bin, row, icon, title, sound, close, count });
+        self.trim(&face);
+        face
     }
 
     /// It gives under a press, and `act` when that is over.
@@ -1135,7 +1208,7 @@ impl Column {
             row.append(&stop);
             self.players.append(&row);
         }
-        self.players.set_visible(!tabs.is_empty());
+        self.players.set_visible(!tabs.is_empty() && !self.slim.get());
     }
 
     // -- the spaces ------------------------------------------------------------------------------------

@@ -25,7 +25,7 @@ const PAGES: [(&str, &str, &str, bool, Make); 13] = [
     ("boards", "Boards", "view-paged-symbolic", false, boards_page::make),
     ("passwords", "Passwords", "dialog-password-symbolic", true, passwords_page::make),
     ("import", "Bring Things Over", "document-send-symbolic", true, import_page::make),
-    ("sync", "Sync", "emblem-synchronizing-symbolic", true, sync_page::make),
+    ("sync", "Sync", "view-refresh-symbolic", true, sync_page::make),
     ("models", "Models", "chat-message-new-symbolic", true, models_page::make),
     ("welcome", "Welcome", "starred-symbolic", false, welcome::make),
     ("spaces", "Spaces", "view-grid-symbolic", true, spaces_page::make),

@@ -2,12 +2,24 @@
 
 ## Next
 
+- **Half the memory with no page open:** 60 MB instead of 104. The web engine's graphics start with the first letter you
+  type and the dictionary after the first page, instead of with the window. On disk Seek takes 10 MB instead of 13.
+- **The column folds to icons** with `Ctrl+S`, and its page stays beside it. Settings, Appearance, "Collapse to icons" has it
+  go away altogether, as before.
+- **The video follows.** Leave the tab of a video you are watching and it comes along in the small window; return and it is
+  back in its page. Music stays where it is. Settings, Tabs switches it off.
+- **The floating window has the play button in its middle,** with 15 seconds back and on beside it, and a thin line for the
+  place in the video.
+- **A space's colour tints the whole window,** and pinned tabs fill the width of the column.
+- **Calls show their picture again** where `gstreamer1.0-plugins-bad` is installed beside an NVIDIA card.
+- **YouTube's mixes start sooner,** and without "Experiencing interruptions?": the player waited for its list after the ad
+  was taken out.
 - **The speaker on a tab mutes it.** It was only a sign: a click on it opened the site's card. A muted tab keeps the sign,
   crossed out.
 - **Songs and podcasts float as a small music player:** the cover, the name, previous, play and next. The page stays in its
   tab, and the player goes on to the next song with it. A button there shows the video instead, and the other way round.
 - **Back from the floating window, the page is there at once** instead of being put together before your eyes.
-- **The floating video has its own buttons.** Play, 10 seconds back and on, the place in the video, mute, back to its tab and
+- **The floating video has its own buttons.** Play, 15 seconds back and on, the place in the video, mute, back to its tab and
   close come with the pointer. No title bar: drag it by the picture, and click to pause.
 - **A long title of something playing no longer widens the column.**
 - **Videos can play on the graphics chip** where `gstreamer1.0-plugins-bad` is installed; the install steps now include it.

@@ -81,8 +81,8 @@ fn sheet(light: &str, dark: &str, strength: f64) -> String {
     let (tint, panel) = (1.0 - STRONGEST * s, 1.0 - STRONGEST * s * 0.4);
     let mut css = String::new();
     for (mode, image, frame, ground, ink, edge, share) in [
-        ("", light, "@frame", "@ground", "@ink", "rgba(255, 255, 255, 0.75)", 0.07),
-        (".dark", dark, "@frame_dark", "@ground_dark", "@ink_dark", "rgba(255, 255, 255, 0.13)", 0.11),
+        ("", light, "@frame", "@ground", "@ink", "rgba(255, 255, 255, 0.75)", 0.18),
+        (".dark", dark, "@frame_dark", "@ground_dark", "@ink_dark", "rgba(255, 255, 255, 0.13)", 0.22),
     ] {
         let under = |colour: &str, alpha: f64| {
             let c = format!("alpha({colour}, {alpha:.3})");
@@ -93,7 +93,7 @@ fn sheet(light: &str, dark: &str, strength: f64) -> String {
         for n in 0..6 {
             // A space's colour stays in it.
             let wash = if n > 0 { format!(".wash-{n}") } else { String::new() };
-            let colour = if n > 0 { format!("mix({frame}, @colour_{n}, {})", share * 2.0) } else { frame.into() };
+            let colour = if n > 0 { format!("mix({frame}, @colour_{n}, {})", share) } else { frame.into() };
             let glass = under(&colour, tint);
             css += &format!("{win}{wash}, {win}{wash}.background, {win}{wash} .column.over, {win}{wash} .column.lifted {{ {glass} }}\n\
                              {win}{wash} .column:not(.over):not(.lifted) {{ background: none; }}\n");

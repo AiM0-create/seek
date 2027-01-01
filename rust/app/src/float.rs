@@ -27,7 +27,7 @@ const KEEP: Duration = Duration::from_secs(4); // the buttons stay this long by 
 const TICK: Duration = Duration::from_millis(500);
 const ASK_SONG: u32 = 4; // ticks between two looks at which song it is
 const SETTLE_MS: u64 = 450; // for a page back in its tab to lie as it did
-const STEP: f64 = 10.0;
+const STEP: f64 = 15.0;
 const FIT: Duration = Duration::from_millis(300);
 const WHAT: &str = include_str!("../../../seek/song.js");
 
@@ -37,6 +37,8 @@ pub struct Floating {
     pub win: gtk::Window,
     /// A player: the page is still in its tab.
     pub song: bool,
+    /// It came by itself, as its tab was left.
+    pub follows: bool,
     over: gtk::Overlay,
     /// The tab as it was, to show while its page settles again.
     was: Option<gdk::Texture>,
@@ -70,7 +72,25 @@ impl App {
         glib::spawn_future_local(async move {
             let Some(view) = tab.view() else { return };
             let song = which(&view).await;
-            if song.listen { app.play_song(&tab, song) } else { app.float_video(&tab).await }
+            if song.listen { app.play_song(&tab, song) } else { app.float_video(&tab, false).await }
+        });
+    }
+
+    /// Another tab is in front now. A video someone was watching comes along in its small
+    /// window, and goes home as its tab is back; what is only listened to stays where it is.
+    pub fn went(self: &Rc<Self>, from: Option<Rc<Tab>>, to: &Rc<Tab>) {
+        if self.floating.get().is_some_and(|f| f.follows && Rc::ptr_eq(&f.tab, to)) {
+            return self.unfloat(false);
+        }
+        let Some(tab) = from.filter(|t| !Rc::ptr_eq(t, to) && !t.muted() && self.is_on("float_on_leave") && self.may_float(t)) else { return };
+        let Some(view) = tab.view().filter(|v| v.is_playing_audio()) else { return };
+        let app = self.clone();
+        ask_page(&view.clone(), "__seek.watching()", move |watched| if watched {
+            glib::spawn_future_local(async move {
+                if !which(&view).await.listen && app.may_float(&tab) {
+                    app.float_video(&tab, true).await;
+                }
+            });
         });
     }
 
@@ -79,7 +99,7 @@ impl App {
     }
 
     /// The video, listened to or not.
-    async fn float_video(self: &Rc<Self>, tab: &Rc<Tab>) {
+    async fn float_video(self: &Rc<Self>, tab: &Rc<Tab>, follows: bool) {
         let Some(view) = tab.view() else { return };
         let was = match tab.window().is_some_and(|w| w.on_screen(tab)) {
             true => view.snapshot_future(webkit::SnapshotRegion::Visible, webkit::SnapshotOptions::NONE).await.ok(),
@@ -91,8 +111,9 @@ impl App {
             if !found {
                 return w.toast("Nothing plays on this page");
             }
-            if app.may_float(&tab) {
+            if app.may_float(&tab) && !(follows && w.on_screen(&tab)) {
                 app.float(&tab, was);
+                app.floating.update(|f| if let Some(f) = f { f.follows = follows });
             }
         }));
     }
@@ -143,7 +164,7 @@ impl App {
         // An empty bar of its own: no title bar, but the edges still resize it.
         win.set_titlebar(Some(&gtk::Box::builder().visible(false).build()));
         tab.floating.set(true);
-        self.floating.set(Some(Floating { tab: tab.clone(), win: win.clone(), song, over: over.clone(), was }));
+        self.floating.set(Some(Floating { tab: tab.clone(), win: win.clone(), song, follows: false, over: over.clone(), was }));
         let app = self;
         win.connect_close_request(clone!(#[weak] app, #[upgrade_or] glib::Propagation::Proceed, move |_| {
             app.unfloat(!song);
@@ -182,7 +203,7 @@ impl App {
 
     /// Back into its tab; `show`: with that tab in front.
     pub fn unfloat(self: &Rc<Self>, show: bool) {
-        let Some(Floating { tab, win, over, song, was }) = self.floating.take() else { return };
+        let Some(Floating { tab, win, over, song, was, .. }) = self.floating.take() else { return };
         tab.floating.set(false);
         if !song {
             // First in the page, so that it lies as it did by the time it is large again.
@@ -252,6 +273,8 @@ struct Board {
     /// Whether the page has a next and a previous of its own.
     steps: Cell<bool>,
     song: RefCell<Song>,
+    /// The three in the middle of a video, which come and go with the rest.
+    steps_box: RefCell<Option<gtk::Box>>,
     ticks: Cell<u32>,
 }
 
@@ -271,8 +294,8 @@ impl Board {
             all: gtk::Box::builder().orientation(gtk::Orientation::Vertical).build(),
             play: button("media-playback-pause-symbolic", "Pause (Space)"),
             sound: button("audio-volume-high-symbolic", "Mute (M)"),
-            back: button("media-seek-backward-symbolic", "Back 10 Seconds (←)"),
-            on: button("media-seek-forward-symbolic", "On 10 Seconds (→)"),
+            back: button("media-seek-backward-symbolic", "Back 15 Seconds (←)"),
+            on: button("media-seek-forward-symbolic", "On 15 Seconds (→)"),
             line,
             time: small(),
             left: small(),
@@ -281,6 +304,7 @@ impl Board {
             art: gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).build(),
             steps: Cell::new(false),
             song: RefCell::default(),
+            steps_box: RefCell::default(),
             ticks: Cell::new(0),
         });
         board.play.connect_clicked(clone!(#[weak] board, move |_| board.tell("{toggle: 1}")));
@@ -326,7 +350,7 @@ impl Board {
     /// Over the picture, with the pointer.
     fn over_video(self: &Rc<Self>, app: &Rc<App>, over: &gtk::Overlay) {
         let board = self;
-        let back = button("go-previous-symbolic", "Bring It Back to Its Tab (Esc)");
+        let back = button("send-to-symbolic", "Bring It Back to Its Tab (Esc)");
         back.connect_clicked(clone!(#[weak] app, move |_| later(move || app.unfloat(true))));
         let listen = button("audio-x-generic-symbolic", "Only the Sound, in a Small Player");
         listen.connect_clicked(clone!(#[weak] app, #[weak] board, move |_| board.instead(&app, true)));
@@ -335,9 +359,19 @@ impl Board {
             board.tell("{pause: 1}");
             later(move || app.unfloat(false));
         }));
-        let top = row("float-top", &[back.upcast_ref(), space().upcast_ref(), keep_on_top(&self.win).upcast_ref(), listen.upcast_ref(), close.upcast_ref()]);
-        let low = row("float-low", &[self.play.upcast_ref(), self.back.upcast_ref(), self.on.upcast_ref(), self.line.upcast_ref(),
-            self.time.upcast_ref(), self.sound.upcast_ref()]);
+        let top = row("float-top", &[close.upcast_ref(), space().upcast_ref(), listen.upcast_ref(), back.upcast_ref()]);
+        let fifteen = |b: &gtk::Button, icon: &str| {
+            let face = gtk::Overlay::builder().child(&gtk::Image::builder().icon_name(icon).pixel_size(24).build()).build();
+            face.add_overlay(&gtk::Label::builder().label("15").css_classes(["float-15"]).build());
+            b.set_child(Some(&face));
+        };
+        fifteen(&self.back, "object-rotate-left-symbolic");
+        fifteen(&self.on, "object-rotate-right-symbolic");
+        self.play.add_css_class("float-play");
+        let steps = row("float-steps", &[self.back.upcast_ref(), self.play.upcast_ref(), self.on.upcast_ref()]);
+        steps.set_halign(Align::Center);
+        steps.set_valign(Align::Center);
+        let low = row("float-low", &[self.time.upcast_ref(), space().upcast_ref(), keep_on_top(&self.win).upcast_ref(), self.sound.upcast_ref()]);
         let middle = gtk::Box::builder().vexpand(true).build();
         let click = gtk::GestureClick::new();
         click.connect_released(clone!(#[weak] board, move |_, _, _, _| board.tell("{toggle: 1}")));
@@ -346,7 +380,11 @@ impl Board {
         self.all.append(&top);
         self.all.append(&middle);
         self.all.append(&low);
-        over.add_overlay(&gtk::WindowHandle::builder().child(&self.all).build());
+        self.all.append(&self.line);
+        let board_over = gtk::Overlay::builder().child(&self.all).build();
+        board_over.add_overlay(&steps);
+        self.steps_box.replace(Some(steps));
+        over.add_overlay(&gtk::WindowHandle::builder().child(&board_over).build());
 
         let near = gtk::EventControllerMotion::new();
         near.connect_enter(clone!(#[weak] board, move |_, _, _| board.show(true)));
@@ -407,7 +445,7 @@ impl Board {
                 let song = which(&view).await;
                 app.play_song(&tab, song);
             } else {
-                app.float_video(&tab).await;
+                app.float_video(&tab, false).await;
             }
         });
     }
@@ -444,11 +482,12 @@ impl Board {
     }
 
     fn show(self: &Rc<Self>, on: bool) {
+        let steps = self.steps_box.borrow().clone();
+        for part in [Some(&self.all), steps.as_ref()].into_iter().flatten() {
+            if on { part.add_css_class("on") } else { part.remove_css_class("on") }
+        }
         if on {
-            self.all.add_css_class("on");
             self.tell("{}");
-        } else {
-            self.all.remove_css_class("on");
         }
     }
 
@@ -480,7 +519,7 @@ impl Board {
         let steps = song && now["next"] == true;
         if self.steps.replace(steps) != steps {
             let (back, on) = if steps { (("media-skip-backward-symbolic", "Previous"), ("media-skip-forward-symbolic", "Next")) }
-                else { (("media-seek-backward-symbolic", "Back 10 Seconds (←)"), ("media-seek-forward-symbolic", "On 10 Seconds (→)")) };
+                else { (("media-seek-backward-symbolic", "Back 15 Seconds (←)"), ("media-seek-forward-symbolic", "On 15 Seconds (→)")) };
             for (b, (icon, tip)) in [(&self.back, back), (&self.on, on)] {
                 b.set_icon_name(icon);
                 b.set_tooltip_text(Some(tip));

@@ -279,7 +279,7 @@ impl Window {
         if !self.space.get().is_empty() {
             item("New Space…", "", |w| w.new_space());
         }
-        item(if self.folded.get() { "Show Tabs" } else { "Hide Tabs" }, "Ctrl+S", |w| w.fold(!w.folded.get()));
+        item(if self.folded.get() { "Show Tabs" } else { "Collapse Tabs" }, "Ctrl+S", |w| w.fold(!w.folded.get()));
         if !self.bar.root.is_visible() {
             item("Show the Address Bar", "", |w| w.app.set("show_address", true.into()));
         }

@@ -163,6 +163,7 @@ impl Window {
         self.set_active(Some(tab.clone()));
         self.site_card.close();
         tab.last_active.set(now());
+        let was_front = before.clone();
         if let Some(before) = before {
             self.leave(Some(&before));
             self.update_row(&before);
@@ -189,6 +190,7 @@ impl Window {
         self.show();
         self.find.again();
         self.follow_collect();
+        self.app.went(was_front, tab);
         if !self.field.root.is_visible() {
             if let Some(view) = tab.view() {
                 view.grab_focus();

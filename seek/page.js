@@ -212,6 +212,10 @@
   const step = (to) => [...document.querySelectorAll(to > 0 ? ".ytp-next-button, ytmusic-player-bar .next-button" : ".ytp-prev-button, ytmusic-player-bar .previous-button")]
     .find((b) => getComputedStyle(b).display !== "none" && b.getAttribute("aria-disabled") !== "true");
 
+  // A video someone watches: with sound, large enough, and no loop or preview.
+  const watching = () => [...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended && !v.muted && v.volume > 0 && !v.loop
+    && v.readyState > 2 && v.clientWidth >= 300 && v.clientHeight >= 160 && !(v.duration < 20) && !v.closest("a"));
+
   // The small window's buttons: does what it is told, and says how things stand.
   // What has no end (live) has no length.
   function floated(does = {}) {
@@ -342,7 +346,7 @@
     outline,
     unhide,
     float,
-    floated,
+    watching, floated,
     film,
     floats,
     quiet: () => quiet() === true,

@@ -128,6 +128,11 @@ impl App {
         let settings = Settings::parse(store.read(&folders.config.join("settings.json")));
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../../../seek/style.css"));
+        // The icons Seek is drawn for. GTK keeps a list of every icon a theme has: 9 MB for
+        // one that dresses all programs.
+        if let Some(s) = gtk::Settings::default().filter(|_| std::path::Path::new("/usr/share/icons/Adwaita/index.theme").exists()) {
+            s.set_gtk_icon_theme_name(Some("Adwaita"));
+        }
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }

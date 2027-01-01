@@ -4,7 +4,8 @@ exclude = ["calls"]  # built small, on its own
 resolver = "2"
 
 [profile.release]
-opt-level = 3
+opt-level = "s"  # as Search: small, at the same speed
 lto = true
 codegen-units = 1
 strip = true
+panic = "abort"

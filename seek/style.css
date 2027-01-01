@@ -106,6 +106,20 @@ button.tab-close:hover { background: @hairline; color: @ink; }
 
 .grip { background: transparent; }
 
+.slim .column-top { padding: 10px 0 4px 0; }
+.slim windowcontrols button { margin: 1px 0; }
+.slim button.fold { margin-top: 6px; }
+.slim .tab-row, .slim .tab-row.in-group { padding: 0; }
+.slim .tab-row.new-tab > image { margin: 0 8px; }
+.slim .tab-row.loud { box-shadow: inset 2px 0 @muted; }
+.slim .column-foot { padding: 4px 0 6px 0; }
+.slim .column-foot button { padding: 0; min-width: 32px; }
+.slim .in-group.colour-1 { box-shadow: inset 2px 0 @colour_1; }
+.slim .in-group.colour-2 { box-shadow: inset 2px 0 @colour_2; }
+.slim .in-group.colour-3 { box-shadow: inset 2px 0 @colour_3; }
+.slim .in-group.colour-4 { box-shadow: inset 2px 0 @colour_4; }
+.slim .in-group.colour-5 { box-shadow: inset 2px 0 @colour_5; }
+
 .column-foot { padding: 4px 6px 6px 6px; }
 .column-foot button { min-height: 26px; padding: 0 8px; border-radius: 8px; color: @muted; }
 .column-foot button:hover { background: @hover; }
@@ -174,17 +188,25 @@ button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; co
 .toast button:hover { background: alpha(currentColor, 0.15); }
 
 .float { background: black; border-radius: 12px; }
-.float-board { opacity: 0; transition: opacity 160ms ease-out; color: white; }
-.float-board.on { opacity: 1; }
-.float-top { padding: 8px 8px 20px 8px; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent); }
-.float-low { padding: 20px 10px 8px 8px; background: linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent); }
-.float-board button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 8px; color: white; background: none; box-shadow: none; border: none; }
-.float-board button:hover, .float-keep:hover { background: rgba(255, 255, 255, 0.2); }
-.float-keep { padding: 0 10px; border-radius: 8px; font-size: 9.375pt; }
+.float-board, .float-steps { opacity: 0; transition: opacity 160ms ease-out; color: white; }
+.float-board.on, .float-steps.on { opacity: 1; }
+.float-top { padding: 14px 14px 20px 14px; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent); }
+.float-low { padding: 20px 12px 4px 12px; background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent); }
+.float-board button, .float-steps button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 15px; color: white;
+  background: rgba(26, 26, 26, 0.55); box-shadow: none; border: none; }
+.float-board button:hover, .float-steps button:hover { background: rgba(60, 60, 60, 0.75); }
+.float-top button image { -gtk-icon-size: 13px; }
+.float-low button { background: none; }
+.float-steps button { min-width: 38px; min-height: 38px; border-radius: 19px; margin: 0 6px; }
+.float-steps button.float-play { min-width: 50px; min-height: 50px; border-radius: 25px; }
+.float-play image { -gtk-icon-size: 20px; }
+.float-15 { font-size: 6pt; font-weight: 700; }
+.float-keep { padding: 0 10px; border-radius: 15px; font-size: 9pt; }
+.float-keep:hover { background: rgba(255, 255, 255, 0.2); }
 .float-time { font-size: 9pt; font-feature-settings: "tnum"; padding: 0 4px; }
-.float-board scale { padding: 8px 6px; }
-.float-board scale highlight { min-height: 4px; border-radius: 2px; background: white; }
-.float-board scale slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 6px; background: white; box-shadow: none; border: none; }
+.float-board scale { padding: 0; margin: 0; min-height: 10px; }
+.float-board scale highlight { min-height: 3px; border-radius: 0; background: white; }
+.float-board scale slider { min-width: 3px; min-height: 3px; margin: 0; border-radius: 0; background: white; box-shadow: none; border: none; }
 
 .song { background: #1c1c1e; color: white; border-radius: 16px; }
 .song .song-in { padding: 14px 14px 10px 14px; }
@@ -197,7 +219,8 @@ button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; co
 .song button.song-play:hover { background: rgba(255, 255, 255, 0.88); }
 .song .float-time { color: rgba(255, 255, 255, 0.65); }
 .song scale { padding: 6px 0; }
-.song scale trough, .float-board scale trough { min-height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.28); }
+.song scale trough { min-height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.28); }
+.float-board scale trough { min-height: 3px; border-radius: 0; background: rgba(255, 255, 255, 0.28); }
 .song scale highlight { min-height: 4px; border-radius: 2px; background: white; }
 .song scale slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 6px; background: white; box-shadow: none; border: none; }
 
@@ -471,24 +494,47 @@ button.swatch { min-width: 20px; min-height: 20px; border-radius: 99px; backgrou
 button.swatch:checked { border-color: currentColor; }
 .spaces button.colour-1, .dark .spaces button.colour-1, image.space-icon.colour-1 { color: @colour_1; }
 button.swatch.colour-1 { background: @colour_1; }
-window.seek-window.wash-1, window.seek-window.wash-1 .column { background: mix(@frame, @colour_1, 0.07); }
-window.seek-window.dark.wash-1, window.seek-window.dark.wash-1 .column { background: mix(@frame_dark, @colour_1, 0.11); }
+window.seek-window.wash-1, window.seek-window.wash-1 .column { background: mix(@frame, @colour_1, 0.18); }
+window.seek-window.dark.wash-1, window.seek-window.dark.wash-1 .column { background: mix(@frame_dark, @colour_1, 0.22); }
 .spaces button.colour-2, .dark .spaces button.colour-2, image.space-icon.colour-2 { color: @colour_2; }
 button.swatch.colour-2 { background: @colour_2; }
-window.seek-window.wash-2, window.seek-window.wash-2 .column { background: mix(@frame, @colour_2, 0.07); }
-window.seek-window.dark.wash-2, window.seek-window.dark.wash-2 .column { background: mix(@frame_dark, @colour_2, 0.11); }
+window.seek-window.wash-2, window.seek-window.wash-2 .column { background: mix(@frame, @colour_2, 0.18); }
+window.seek-window.dark.wash-2, window.seek-window.dark.wash-2 .column { background: mix(@frame_dark, @colour_2, 0.22); }
 .spaces button.colour-3, .dark .spaces button.colour-3, image.space-icon.colour-3 { color: @colour_3; }
 button.swatch.colour-3 { background: @colour_3; }
-window.seek-window.wash-3, window.seek-window.wash-3 .column { background: mix(@frame, @colour_3, 0.07); }
-window.seek-window.dark.wash-3, window.seek-window.dark.wash-3 .column { background: mix(@frame_dark, @colour_3, 0.11); }
+window.seek-window.wash-3, window.seek-window.wash-3 .column { background: mix(@frame, @colour_3, 0.18); }
+window.seek-window.dark.wash-3, window.seek-window.dark.wash-3 .column { background: mix(@frame_dark, @colour_3, 0.22); }
 .spaces button.colour-4, .dark .spaces button.colour-4, image.space-icon.colour-4 { color: @colour_4; }
 button.swatch.colour-4 { background: @colour_4; }
-window.seek-window.wash-4, window.seek-window.wash-4 .column { background: mix(@frame, @colour_4, 0.07); }
-window.seek-window.dark.wash-4, window.seek-window.dark.wash-4 .column { background: mix(@frame_dark, @colour_4, 0.11); }
+window.seek-window.wash-4, window.seek-window.wash-4 .column { background: mix(@frame, @colour_4, 0.18); }
+window.seek-window.dark.wash-4, window.seek-window.dark.wash-4 .column { background: mix(@frame_dark, @colour_4, 0.22); }
 .spaces button.colour-5, .dark .spaces button.colour-5, image.space-icon.colour-5 { color: @colour_5; }
 button.swatch.colour-5 { background: @colour_5; }
-window.seek-window.wash-5, window.seek-window.wash-5 .column { background: mix(@frame, @colour_5, 0.07); }
-window.seek-window.dark.wash-5, window.seek-window.dark.wash-5 .column { background: mix(@frame_dark, @colour_5, 0.11); }
+window.seek-window.wash-5, window.seek-window.wash-5 .column { background: mix(@frame, @colour_5, 0.18); }
+window.seek-window.dark.wash-5, window.seek-window.dark.wash-5 .column { background: mix(@frame_dark, @colour_5, 0.22); }
+
+/* On a space's colour the greys are see-through, and take its tint. */
+window.wash-1 .column .highlight, window.wash-2 .column .highlight, window.wash-3 .column .highlight, window.wash-4 .column .highlight, window.wash-5 .column .highlight { background: alpha(white, 0.62); }
+window.dark.wash-1 .column .highlight, window.dark.wash-2 .column .highlight, window.dark.wash-3 .column .highlight, window.dark.wash-4 .column .highlight, window.dark.wash-5 .column .highlight { background: alpha(white, 0.12); }
+window.wash-1 .column button.pin, window.wash-2 .column button.pin, window.wash-3 .column button.pin, window.wash-4 .column button.pin, window.wash-5 .column button.pin { background: alpha(black, 0.045); }
+window.dark.wash-1 .column button.pin, window.dark.wash-2 .column button.pin, window.dark.wash-3 .column button.pin, window.dark.wash-4 .column button.pin, window.dark.wash-5 .column button.pin { background: alpha(white, 0.06); }
+window.wash-1 .column button.pin:hover, window.wash-2 .column button.pin:hover, window.wash-3 .column button.pin:hover, window.wash-4 .column button.pin:hover, window.wash-5 .column button.pin:hover { background: alpha(black, 0.08); }
+window.dark.wash-1 .column button.pin:hover, window.dark.wash-2 .column button.pin:hover, window.dark.wash-3 .column button.pin:hover, window.dark.wash-4 .column button.pin:hover, window.dark.wash-5 .column button.pin:hover { background: alpha(white, 0.10); }
+window.wash-1 .column button.pin.active, window.wash-2 .column button.pin.active, window.wash-3 .column button.pin.active, window.wash-4 .column button.pin.active, window.wash-5 .column button.pin.active { background: alpha(white, 0.62); }
+window.dark.wash-1 .column button.pin.active, window.dark.wash-2 .column button.pin.active, window.dark.wash-3 .column button.pin.active, window.dark.wash-4 .column button.pin.active, window.dark.wash-5 .column button.pin.active { background: alpha(white, 0.16); }
+window.wash-1 .column .tab-row:not(.selected):hover, window.wash-2 .column .tab-row:not(.selected):hover, window.wash-3 .column .tab-row:not(.selected):hover, window.wash-4 .column .tab-row:not(.selected):hover, window.wash-5 .column .tab-row:not(.selected):hover { background: alpha(black, 0.045); }
+window.dark.wash-1 .column .tab-row:not(.selected):hover, window.dark.wash-2 .column .tab-row:not(.selected):hover, window.dark.wash-3 .column .tab-row:not(.selected):hover, window.dark.wash-4 .column .tab-row:not(.selected):hover, window.dark.wash-5 .column .tab-row:not(.selected):hover { background: alpha(white, 0.06); }
+window.wash-1 .column .spaces button.current, window.wash-2 .column .spaces button.current, window.wash-3 .column .spaces button.current, window.wash-4 .column .spaces button.current, window.wash-5 .column .spaces button.current { background: alpha(black, 0.07); }
+window.dark.wash-1 .column .spaces button.current, window.dark.wash-2 .column .spaces button.current, window.dark.wash-3 .column .spaces button.current, window.dark.wash-4 .column .spaces button.current, window.dark.wash-5 .column .spaces button.current { background: alpha(white, 0.10); }
+window.wash-1 .column-foot button:hover, window.wash-2 .column-foot button:hover, window.wash-3 .column-foot button:hover, window.wash-4 .column-foot button:hover, window.wash-5 .column-foot button:hover { background: alpha(black, 0.05); }
+window.dark.wash-1 .column-foot button:hover, window.dark.wash-2 .column-foot button:hover, window.dark.wash-3 .column-foot button:hover, window.dark.wash-4 .column-foot button:hover, window.dark.wash-5 .column-foot button:hover { background: alpha(white, 0.07); }
+window.wash-1 .column .tab-row .title, window.wash-2 .column .tab-row .title, window.wash-3 .column .tab-row .title, window.wash-4 .column .tab-row .title, window.wash-5 .column .tab-row .title { color: alpha(@ink, 0.62); }
+window.wash-1 .column .tab-row.selected .title, window.wash-2 .column .tab-row.selected .title, window.wash-3 .column .tab-row.selected .title, window.wash-4 .column .tab-row.selected .title, window.wash-5 .column .tab-row.selected .title, window.wash-1 .column .tab-row:hover .title, window.wash-2 .column .tab-row:hover .title, window.wash-3 .column .tab-row:hover .title, window.wash-4 .column .tab-row:hover .title, window.wash-5 .column .tab-row:hover .title { color: @ink; }
+window.dark.wash-1 .column .tab-row .title, window.dark.wash-2 .column .tab-row .title, window.dark.wash-3 .column .tab-row .title, window.dark.wash-4 .column .tab-row .title, window.dark.wash-5 .column .tab-row .title { color: alpha(@ink_dark, 0.66); }
+window.dark.wash-1 .column .tab-row.selected .title, window.dark.wash-2 .column .tab-row.selected .title, window.dark.wash-3 .column .tab-row.selected .title, window.dark.wash-4 .column .tab-row.selected .title, window.dark.wash-5 .column .tab-row.selected .title, window.dark.wash-1 .column .tab-row:hover .title, window.dark.wash-2 .column .tab-row:hover .title, window.dark.wash-3 .column .tab-row:hover .title, window.dark.wash-4 .column .tab-row:hover .title, window.dark.wash-5 .column .tab-row:hover .title { color: @ink_dark; }
+
+window.wash-1 .tab-row.new-tab, window.wash-1 .tab-row.new-tab label, window.wash-2 .tab-row.new-tab, window.wash-2 .tab-row.new-tab label, window.wash-3 .tab-row.new-tab, window.wash-3 .tab-row.new-tab label, window.wash-4 .tab-row.new-tab, window.wash-4 .tab-row.new-tab label, window.wash-5 .tab-row.new-tab, window.wash-5 .tab-row.new-tab label { color: alpha(@ink, 0.42); }
+window.dark.wash-1 .tab-row.new-tab, window.dark.wash-1 .tab-row.new-tab label, window.dark.wash-2 .tab-row.new-tab, window.dark.wash-2 .tab-row.new-tab label, window.dark.wash-3 .tab-row.new-tab, window.dark.wash-3 .tab-row.new-tab label, window.dark.wash-4 .tab-row.new-tab, window.dark.wash-4 .tab-row.new-tab label, window.dark.wash-5 .tab-row.new-tab, window.dark.wash-5 .tab-row.new-tab label { color: alpha(@ink_dark, 0.42); }
 
 /* -- groups and folders --------------------------------------------------------- */
 

@@ -4,8 +4,10 @@
 use gtk::{glib, glib::prelude::*};
 use seek_core::storage;
 use seek_core::{address, memory, names, url};
-use std::path::Path;
+use std::cell::{Cell, OnceCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::content::Content;
 use crate::shield::{beside, Shield};
@@ -16,52 +18,91 @@ pub const WORLD: &str = "seek"; // Seek's own scripts run apart from the page's
 /// off the screen, again and again for as long as it stays there. 512 MB had the
 /// big sites do that all the time. What all pages hold is sleeper.rs's to keep.
 const PAGE_MEMORY_MB: u64 = 2048;
+const DICTIONARIES: Duration = Duration::from_secs(2); // after the first page began
 
 pub struct Engine {
-    context: webkit::WebContext,
+    context: OnceCell<webkit::WebContext>,
+    scripts: PathBuf,
     pub content: Content,
-    pub settings: webkit::Settings,
+    settings: OnceCell<webkit::Settings>,
+    smooth: Cell<bool>,
+    smallest: Cell<u32>,
 }
 
 impl Engine {
     pub fn new(settings: &storage::Settings, shield: Rc<Shield>) -> Self {
         let on = |key: &str| settings.values.get(key) == Some(&true.into());
 
-        let mut limits = webkit::MemoryPressureSettings::new();
-        limits.set_memory_limit(PAGE_MEMORY_MB.min(memory::whole_mb() / 4).max(512) as u32);
-        let context = webkit::WebContext::builder().memory_pressure_settings(&limits).build();
-        help_pages(&context, &shield.pages());
-        context.set_cache_model(webkit::CacheModel::WebBrowser);
-        context.set_spell_checking_enabled(true);
-        let languages = glib::language_names();
-        let mut languages: Vec<&str> = languages.iter().map(|l| l.as_str()).filter(|l| !l.contains('.') && *l != "C").collect();
-        languages.truncate(2);
-        context.set_spell_checking_languages(if languages.is_empty() { &["en_US"] } else { &languages });
-
-        let shared = webkit::Settings::new();
-        shared.set_enable_developer_extras(true);
-        shared.set_enable_smooth_scrolling(on("smooth_wheel"));
-        shared.set_enable_back_forward_navigation_gestures(true); // two-finger swipe
-        shared.set_javascript_can_open_windows_automatically(false);
-        shared.set_enable_webrtc(true);
-        shared.set_enable_media_stream(true);
-        shared.set_enable_encrypted_media(true);
-        shared.set_media_playback_requires_user_gesture(false);
-        shared.set_minimum_font_size(settings.values.get("smallest_text").and_then(|n| n.as_u64()).unwrap_or(0) as u32);
+        let scripts = shield.pages();
         let content = Content::new(shield, on("block_ads"), on("camera"));
-        Self { context, content, settings: shared }
+        let smallest = settings.values.get("smallest_text").and_then(|n| n.as_u64()).unwrap_or(0) as u32;
+        Self { context: OnceCell::new(), scripts: scripts.to_path_buf(), content, settings: OnceCell::new(), smooth: on("smooth_wheel").into(), smallest: smallest.into() }
+    }
+
+    fn context(&self) -> &webkit::WebContext {
+        self.context.get_or_init(|| {
+            let mut limits = webkit::MemoryPressureSettings::new();
+            limits.set_memory_limit(PAGE_MEMORY_MB.min(memory::whole_mb() / 4).max(512) as u32);
+            let context = webkit::WebContext::builder().memory_pressure_settings(&limits).build();
+            help_pages(&context, &self.scripts);
+            context.set_cache_model(webkit::CacheModel::WebBrowser);
+            context
+        })
+    }
+
+    /// What every page is shown with, made with the first page or the first key typed for
+    /// one: WebKit starts the graphics with it, which takes 28 MB, and the dictionaries 4.
+    /// A window with no page does without, as Search's does.
+    pub fn settings(&self) -> &webkit::Settings {
+        self.settings.get_or_init(|| {
+            let shared = webkit::Settings::new();
+            shared.set_enable_developer_extras(true);
+            shared.set_enable_smooth_scrolling(self.smooth.get());
+            shared.set_enable_back_forward_navigation_gestures(true); // two-finger swipe
+            shared.set_javascript_can_open_windows_automatically(false);
+            shared.set_enable_webrtc(true);
+            shared.set_enable_media_stream(true);
+            shared.set_enable_encrypted_media(true);
+            shared.set_media_playback_requires_user_gesture(false);
+            shared.set_minimum_font_size(self.smallest.get());
+            let context = self.context().clone();
+            glib::timeout_add_local_once(DICTIONARIES, move || spell(&context));
+            shared
+        })
+    }
+
+    pub fn smooth(&self, on: bool) {
+        self.smooth.set(on);
+        if let Some(s) = self.settings.get() {
+            s.set_enable_smooth_scrolling(on);
+        }
+    }
+
+    pub fn smallest(&self, size: u32) {
+        self.smallest.set(size);
+        if let Some(s) = self.settings.get() {
+            s.set_minimum_font_size(size);
+        }
     }
 
     /// `from`: the page that opens this one, whose session and process it shares; or
     /// the session.
     pub fn view(&self, from: Result<&webkit::WebView, &webkit::NetworkSession>, content: &webkit::UserContentManager) -> webkit::WebView {
-        let view = webkit::WebView::builder().settings(&self.settings).user_content_manager(content).vexpand(true);
+        let view = webkit::WebView::builder().settings(self.settings()).user_content_manager(content).vexpand(true);
         match from {
             Ok(related) => view.related_view(related),
-            Err(session) => view.network_session(session).web_context(&self.context),
+            Err(session) => view.network_session(session).web_context(self.context()),
         }
         .build()
     }
+}
+
+fn spell(context: &webkit::WebContext) {
+    context.set_spell_checking_enabled(true);
+    let languages = glib::language_names();
+    let mut languages: Vec<&str> = languages.iter().map(|l| l.as_str()).filter(|l| !l.contains('.') && *l != "C").collect();
+    languages.truncate(2);
+    context.set_spell_checking_languages(if languages.is_empty() { &["en_US"] } else { &languages });
 }
 
 /// Every page's process gets the helper that runs the filter lists' scripts

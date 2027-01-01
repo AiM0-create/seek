@@ -16,6 +16,7 @@ use crate::tab::Tab;
 use crate::window::Window;
 
 const WIDTH: i32 = 560;
+const READY: std::time::Duration = std::time::Duration::from_millis(60); // after the first key is drawn
 const INSET: i32 = 7; // from the box's edge to its text, when it lies over the bar
 const PLACES: usize = 5; // bookmarks and history rows, at most
 const COMMANDS: usize = 4; // rows of Seek's own, at the end
@@ -279,6 +280,12 @@ impl Field {
         }
         let text = self.entry.text().to_string();
         let last = self.typed.replace(text.clone());
+        if last.is_empty() && !text.is_empty() {
+            // A page is about to be asked for: what it needs is there by then.
+            if let Some(w) = self.window() {
+                glib::timeout_add_local_once(READY, move || drop(w.app.engine.settings().clone()));
+            }
+        }
         self.fill(&text, !self.erasing.get() && text.len() > last.len() && text.starts_with(&last));
     }
 

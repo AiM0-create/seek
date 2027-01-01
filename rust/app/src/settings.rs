@@ -50,7 +50,7 @@ impl App {
 
     /// What a setting does, now.
     pub fn setting_came(self: &Rc<Self>, key: &str) {
-        let (on, web) = (self.is_on(key), &self.engine.settings);
+        let on = self.is_on(key);
         match key {
             "theme" => adw::StyleManager::default().set_color_scheme(match self.text(key).as_str() {
                 "light" => adw::ColorScheme::ForceLight,
@@ -58,8 +58,8 @@ impl App {
                 _ => adw::ColorScheme::Default,
             }),
             "show_address" => self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_bar()),
-            "smooth_wheel" => web.set_enable_smooth_scrolling(on),
-            "smallest_text" => web.set_minimum_font_size(self.number(key) as u32),
+            "smooth_wheel" => self.engine.smooth(on),
+            "smallest_text" => self.engine.smallest(self.number(key) as u32),
             "block_third_party_cookies" => {
                 self.profiles.get().values().chain(self.private.get().iter()).for_each(|p| p.apply_cookies());
             }
@@ -67,6 +67,7 @@ impl App {
                 // A page in full screen gets it back afterwards.
                 self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_marks(on));
             }
+            "fold_to_icons" => self.windows.get().iter().filter(|w| w.folded.get() && !w.little && !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.fold(true)),
             "sidebar_side" => self.windows.get().iter().for_each(|w| w.set_column_side(&self.text(key))),
             "darken_pages" | "darken_sites" => self.dusk.refresh(self),
             "glass" | "glass_strength" | "glass_texture" => glass::show(self),

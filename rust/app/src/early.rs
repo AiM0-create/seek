@@ -23,6 +23,10 @@ pub fn start() {
         libc::mallopt(libc::M_ARENA_MAX, 2);
     }
     one_driver(Path::new("/sys/class/drm"));
+    // NVIDIA's VP8 decoder (in gstreamer1.0-plugins-bad) fails in a page's sandbox, and
+    // WebKit prefers it: a call had sound and no picture.
+    let ranks = std::env::var("GST_PLUGIN_FEATURE_RANK").map_or(String::new(), |r| r + ",");
+    std::env::set_var("GST_PLUGIN_FEATURE_RANK", ranks + "nvvp8dec:NONE");
 }
 
 /// Once a window is there: GTK has its driver, and what Seek starts chooses its own.

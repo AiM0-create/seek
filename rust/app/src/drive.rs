@@ -213,6 +213,12 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         ("float", _, Some((_, t)), _) => app.toggle_float(Some(&t)),
         ("blocking", Some(w), ..) => w.set_blocking(&text("host"), ask["on"] == true),
         ("card", _, Some((w, t)), _) => w.open_site_card(&t, w.column.anchor_for(&t)),
+        ("heap", ..) => {
+            let m = || { let m = unsafe { libc::mallinfo2() }; json!({"used": m.uordblks >> 10, "free": m.fordblks >> 10, "arena": m.arena >> 10, "mapped": m.hblkhd >> 10}) };
+            let before = m();
+            if ask["trim"] == true { unsafe { libc::malloc_trim(0); } }
+            out = json!([before, m()]);
+        }
         ("little", ..) => app.little_window(&text("url")).win.present(),
         ("scheme", ..) => adw::StyleManager::default().set_color_scheme(match text("value").as_str() {
             "light" => adw::ColorScheme::ForceLight,
