@@ -35,6 +35,15 @@ button.fold { min-width: 24px; min-height: 24px; padding: 0; border-radius: 7px;
   color: @muted; opacity: 0.8; transition: background-color 140ms ease-out; }
 button.fold image { -gtk-icon-size: 14px; }
 button.fold:hover { background: @hairline; opacity: 1; }
+/* Back, forward and reload, here while the address bar is hidden. */
+.column-top .steps { margin: 0 2px; }
+.column-top .steps button { min-width: 24px; min-height: 24px; padding: 0; border-radius: 7px; background: none; box-shadow: none; color: @muted; }
+.column-top .steps button image { -gtk-icon-size: 14px; }
+.column-top .steps button:hover { background: @hairline; color: @ink; }
+.column-top .steps button:disabled { opacity: 0.45; background: none; }
+.dark .column-top .steps button { color: @muted_dark; }
+.dark .column-top .steps button:hover { background: @hover_dark; color: @ink_dark; }
+.slim .column-top .steps { margin: 6px 0 0 0; }
 /* The window's buttons: three small dots, their signs shown as the pointer comes. */
 .seek-window windowcontrols { margin: 0 0 0 1px; }
 .seek-window windowcontrols > button { min-width: 0; min-height: 0; padding: 4px; margin: 0; background: none; box-shadow: none;

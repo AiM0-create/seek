@@ -6,6 +6,8 @@ use seek_core::address::is_local;
 use std::rc::Rc;
 use webkit::prelude::*;
 
+use crate::translate::Phase;
+use seek_core::translate::name;
 use crate::column::show_lock;
 use crate::engine::{at_rest, host_of};
 use crate::tab::Tab;
@@ -21,8 +23,12 @@ pub struct Bar {
     label: gtk::Label,
     /// Float the video, or bring it back.
     pub film: gtk::Button,
+    /// Translate the page, or show what it said.
+    pub tongue: gtk::Button,
     pub site: gtk::Button,
     lock: gtk::Image,
+    /// Back, forward and reload: in the tabs' column while the row is hidden.
+    pub steps: gtk::Box,
     /// The page's menu.
     pub more: gtk::MenuButton,
 }
@@ -43,12 +49,19 @@ impl Bar {
             address: address.css_classes(["address"]).tooltip_text("Search or enter address (Ctrl+L)").build(),
             label,
             film: gtk::Button::builder().label("Float").valign(Align::Center).visible(false).css_classes(["film"]).build(),
+            tongue: gtk::Button::builder().label("Translate").valign(Align::Center).visible(false).css_classes(["film"]).build(),
             site: gtk::Button::builder().child(&lock).valign(Align::Center).build(),
             lock,
+            steps: gtk::Box::builder().spacing(2).valign(Align::Center).css_classes(["steps"]).build(),
             more: gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("This Page").valign(Align::Center).build(),
         };
         bar.tabs.set_visible(false); // until they are collapsed
-        for b in [&bar.tabs, &bar.back, &bar.forward, &bar.reload, &bar.address, &bar.film, &bar.site] {
+        for b in [&bar.back, &bar.forward, &bar.reload] {
+            bar.steps.append(b);
+        }
+        bar.row.append(&bar.tabs);
+        bar.row.append(&bar.steps);
+        for b in [&bar.address, &bar.tongue, &bar.film, &bar.site] {
             bar.row.append(b);
         }
         bar.row.append(&bar.more);
@@ -64,6 +77,17 @@ impl Bar {
         if end { self.row.append(controls) } else { self.row.prepend(controls) }
     }
 
+    pub fn take_steps(&self) {
+        if self.steps.parent().as_ref() == Some(self.row.upcast_ref()) {
+            return;
+        }
+        if let Some(old) = self.steps.parent().and_downcast::<gtk::Box>() {
+            old.remove(&self.steps);
+        }
+        self.steps.set_orientation(gtk::Orientation::Horizontal);
+        self.row.insert_child_after(&self.steps, Some(&self.tabs));
+    }
+
     /// What the row says about the tab in front.
     pub fn show(&self, tab: Option<&Rc<Tab>>) {
         let view = tab.and_then(|t| t.view());
@@ -77,6 +101,7 @@ impl Bar {
         self.film.set_label(if song { "Close Player" } else if floating { "Bring Back" } else { "Float" });
         self.film.set_tooltip_text(Some(if song { "Close the Player, the Sound Goes On (Ctrl+Shift+P)" }
             else if floating { "Bring the Video Back (Ctrl+Shift+P)" } else { "A Small Window for What Plays Here (Ctrl+Shift+P)" }));
+        self.show_tongue(tab);
         let loading = view.is_some_and(|v| v.is_loading());
         self.reload.set_icon_name(if loading { "process-stop-symbolic" } else { "view-refresh-symbolic" });
         self.reload.set_tooltip_text(Some(if loading { "Stop (Esc)" } else { "Reload (Ctrl+R)" }));
@@ -98,6 +123,23 @@ impl Bar {
         let safe = tab.is_some_and(|t| t.safe());
         self.site.set_tooltip_text(Some("Site Information (Ctrl+I)"));
         show_lock(&self.lock, safe);
+    }
+
+    fn show_tongue(&self, tab: Option<&Rc<Tab>>) {
+        let turned = tab.and_then(|t| t.turned.get());
+        let offered = tab.filter(|t| t.view().is_some()).and_then(|t| t.window().and_then(|w| w.app.offers(t).map(|from| (from, w.app.reads()))));
+        self.tongue.set_visible(turned.is_some() || offered.is_some());
+        let (label, tip) = match (turned, offered) {
+            (Some(t), _) => match t.phase {
+                Phase::Coming(n) => (format!("Getting {} {n}%", name(if t.from == "en" { t.to } else { t.from })), "From Mozilla, this one time. Click to Stop".into()),
+                Phase::Working => ("Translating…".into(), "Click to Stop".into()),
+                Phase::Done => ("Show Original".into(), format!("Translated from {} on this computer (Ctrl+Shift+Y)", name(t.from))),
+            },
+            (None, Some((from, to))) => ("Translate".into(), format!("From {} to {}, on this computer (Ctrl+Shift+Y)", name(from), name(to))),
+            _ => return,
+        };
+        self.tongue.set_label(&label);
+        self.tongue.set_tooltip_text(Some(&tip));
     }
 
     /// (x, y, width) of the address in the card, or None when hidden.

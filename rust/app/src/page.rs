@@ -404,6 +404,7 @@ impl Window {
                 tab.apps.set(None);
                 tab.upgraded.set(None);
                 tab.posting.set(false);
+                self.app.tongue_came(tab);
                 tab.film.set(false);
                 tab.reading.set(false);
                 tab.close_dialogs();
@@ -430,6 +431,7 @@ impl Window {
                 self.app.release(tab);
                 self.page_came(tab, 0);
                 self.app.passwords().page_done(tab);
+                self.app.look_for_tongue(tab);
                 self.follow_collect();
                 if !tab.failed.get() && !tab.profile.private {
                     tab.profile.history().borrow_mut().visit(&uri, &v.title().unwrap_or_default(), false);
@@ -763,6 +765,7 @@ impl Window {
         self.app.release(tab);
         tab.close_dialogs();
         let Some(view) = tab.view.take() else { return };
+        self.app.tongue_went(tab);
         tab.going.set(Default::default());
         tab.began.set(None);
         tab.halted.set(false);

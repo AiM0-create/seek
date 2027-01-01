@@ -26,4 +26,5 @@ pub mod storage;
 pub mod sync;
 pub mod syncing;
 pub mod update;
+pub mod translate;
 pub mod url;

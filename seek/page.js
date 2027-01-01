@@ -212,6 +212,20 @@
   const step = (to) => [...document.querySelectorAll(to > 0 ? ".ytp-next-button, ytmusic-player-bar .next-button" : ".ytp-prev-button, ytmusic-player-bar .previous-button")]
     .find((b) => getComputedStyle(b).display !== "none" && b.getAttribute("aria-disabled") !== "true");
 
+  // Some of the page's words, and the language it says it is in.
+  const tongue = () => {
+    let text = "";
+    for (const which of ["p", "h1,h2,h3,li,td,dd", "a,span,div"]) {
+      for (const el of document.querySelectorAll(which)) {
+        if (text.length > 2500) break;
+        if (el.closest("pre,code,[translate=no],.notranslate")) continue;
+        text += " " + (which === "a,span,div" ? [...el.childNodes].map((n) => n.nodeType === 3 ? n.data : "").join(" ") : el.textContent).trim().slice(0, 600);
+      }
+      if (text.length > 400) break;
+    }
+    return JSON.stringify({ text: text.slice(0, 2500), lang: document.documentElement.lang || document.querySelector("meta[http-equiv=content-language i]")?.content || "" });
+  };
+
   // A video someone watches: with sound, large enough, and no loop or preview.
   const watching = () => [...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended && !v.muted && v.volume > 0 && !v.loop
     && v.readyState > 2 && v.clientWidth >= 300 && v.clientHeight >= 160 && !(v.duration < 20) && !v.closest("a"));
@@ -346,6 +360,7 @@
     outline,
     unhide,
     float,
+    tongue,
     watching, floated,
     film,
     floats,

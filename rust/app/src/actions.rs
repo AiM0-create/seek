@@ -322,6 +322,9 @@ impl Window {
         item("Actual Size", "Ctrl+0", |w, t| w.zoom(0.0, t));
         let reading = tab.is_some_and(|t| t.reading.get());
         item(if reading { "Leave Reading Mode" } else { "Reading Mode" }, "Ctrl+Shift+R", |w, t| w.toggle_reader(t));
+        if let Some(tab) = &self.page_tab() {
+            self.translation_items(tab, menu);
+        }
         item("Darken This Site, or Not", "Ctrl+Shift+L", |w, t| w.toggle_dusk(Some(t)));
         item("Hide Elements…", "Ctrl+Shift+H", |w, t| w.start_hiding(t));
         let floating = self.app.floating.get().is_some();

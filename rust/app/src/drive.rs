@@ -213,6 +213,8 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         ("float", _, Some((_, t)), _) => app.toggle_float(Some(&t)),
         ("blocking", Some(w), ..) => w.set_blocking(&text("host"), ask["on"] == true),
         ("card", _, Some((w, t)), _) => w.open_site_card(&t, w.column.anchor_for(&t)),
+        ("translate", _, Some((_, t)), _) => app.toggle_translation(&t),
+        ("translators", ..) => out = json!(app.translator.pids()),
         ("heap", ..) => {
             let m = || { let m = unsafe { libc::mallinfo2() }; json!({"used": m.uordblks >> 10, "free": m.fordblks >> 10, "arena": m.arena >> 10, "mapped": m.hblkhd >> 10}) };
             let before = m();
@@ -356,7 +358,7 @@ fn state(app: &Rc<App>) -> Value {
             "pinned": g.pinned, "collapsed": g.collapsed.get()})), "paired": t.pair.get().is_some(), "sounding": t.sounding.get(),
             "floating": t.floating.get(), "failed": t.failed.get(), "zoom": v.as_ref().map(|v| v.zoom_level()), "home": t.home.get(),
             "favicon": t.favicon.get().is_some(), "picture": t.picture.get().is_some(), "row": w.column.anchor_for(t).map(|r| id(&r)), "back": v.as_ref().is_some_and(|v| v.can_go_back()),
-            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "quiet": t.quiet.get(), "halted": t.halted.get(), "darkened": t.shade.darkened.get(), "itself": t.shade.itself.get(), "awake": w.keeps_awake(t), "sending": t.going.get().borrow().len(), "hushed": t.hushed.get(), "with": t.pair.get().map(|p| p.tabs().iter().map(|t| t.id).collect::<Vec<_>>()),
+            "forward": v.as_ref().is_some_and(|v| v.can_go_forward()), "shared": !t.kin.get().is_empty(), "film": t.film.get(), "tongue": t.tongue.get(), "turned": t.turned.get().map(|t| match t.phase { crate::translate::Phase::Coming(_) => "coming", crate::translate::Phase::Working => "working", crate::translate::Phase::Done => "done" }), "quiet": t.quiet.get(), "halted": t.halted.get(), "darkened": t.shade.darkened.get(), "itself": t.shade.itself.get(), "awake": w.keeps_awake(t), "sending": t.going.get().borrow().len(), "hushed": t.hushed.get(), "with": t.pair.get().map(|p| p.tabs().iter().map(|t| t.id).collect::<Vec<_>>()),
             "ratio": t.pair.get().map(|p| p.ratio()), "seen": t.page.is_mapped(), "box": t.page.compute_bounds(&w.card).map(|b| json!([b.x(), b.y(), b.width(), b.height()])),
         })
     };

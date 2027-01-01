@@ -58,6 +58,7 @@ impl App {
                 _ => adw::ColorScheme::Default,
             }),
             "show_address" => self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_bar()),
+            "translate_offer" | "translate_to" | "translate_never" => self.windows.get().iter().for_each(|w| w.bar.show(w.active().as_ref())),
             "smooth_wheel" => self.engine.smooth(on),
             "smallest_text" => self.engine.smallest(self.number(key) as u32),
             "block_third_party_cookies" => {

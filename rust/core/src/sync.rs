@@ -29,8 +29,9 @@ const PAD: usize = 64 * 1024; // sizes are rounded up to this
 const MOST: u64 = 64 << 20;
 pub const HISTORY_S: f64 = 10.0 * 60.0; // history is a big file, and changes with every page
 const FORGET_S: f64 = 365.0 * 86400.0;
-pub const SHARED: [&str; 21] = [
-    "search_engine", "theme", "darken_pages", "darken_sites", "smooth_wheel", "sidebar_side", "fold_to_icons", "float_on_leave", "show_address", "bookmarks_bar",
+pub const SHARED: [&str; 25] = [
+    "search_engine", "theme", "darken_pages", "darken_sites", "smooth_wheel", "sidebar_side", "fold_to_icons", "float_on_leave", "translate_offer", "translate_to", "translate_always",
+    "translate_never", "show_address", "bookmarks_bar",
     "group_links", "peek", "status_line", "https_first", "block_ads", "block_third_party_cookies", "little_window", "fill_passwords",
     "save_passwords", "suggest_passwords", "passwords_never",
 ];

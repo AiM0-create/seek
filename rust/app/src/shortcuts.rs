@@ -32,7 +32,7 @@ const SHORTCUTS: [&[Group]; 2] = [
         ("On the page", &[
             ("Find", "Ctrl F"), ("Next / previous match", "Ctrl G / Ctrl Shift G"), ("Ask a model about it", "Ctrl Shift A"),
             ("Collect its lists and tables", "Ctrl Shift X"),
-            ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"), ("Hide elements", "Ctrl Shift H"),
+            ("Zoom in / out / 100%", "Ctrl + / Ctrl − / Ctrl 0"), ("Reading mode", "Ctrl Shift R"), ("Translate the page", "Ctrl Shift Y"), ("Hide elements", "Ctrl Shift H"),
             ("Darken this site, or not", "Ctrl Shift L"), ("Float the video", "Ctrl Shift P"), ("Site information", "Ctrl I"),
             ("Print", "Ctrl P"), ("Web inspector", "F12"),
         ]),

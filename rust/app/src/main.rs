@@ -78,6 +78,7 @@ mod sync_page;
 mod tab;
 mod tabs;
 mod timer;
+mod translate;
 mod update;
 mod watchers;
 mod weigh;
@@ -88,6 +89,9 @@ fn main() -> gtk::glib::ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     if words.first().is_some_and(|w| w == "--compile-rules") {
         return shield::compile_rules(&words[1..]);
+    }
+    if words.first().is_some_and(|w| w == "--translate") {
+        return translate::serve(&words[1..]);
     }
     if words.first().is_some_and(|w| w == "--version") {
         println!("Seek {}", update::version());

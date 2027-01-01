@@ -93,6 +93,7 @@ fn page_items(tab: &Rc<Tab>, menu: &webkit::ContextMenu, chosen: bool) {
             item("page-board", "Save to a Board…", with(|w, t| w.save_to_board(Some(t), "", ""))),
             item("page-find", "Find on the Page", with(|w, _| w.open_find())),
             item("page-reader", "Reading Mode", with(|w, t| w.toggle_reader(t))),
+            item("page-translate", if tab.turned.get().is_some() { "Show Original" } else { "Translate Page" }, with(|w, t| w.app.toggle_translation(t))),
             item("page-collect", "Collect Data…", with(|w, _| w.show_collect(Some(true)))),
             item("page-save", "Save Page…", with(|w, t| w.save_page(t))),
             item("page-print", "Print…", with(|w, t| w.print_page(t))),

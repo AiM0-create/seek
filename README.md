@@ -115,6 +115,8 @@ pages, then copy it or save it as a spreadsheet, JSON or Markdown.
 ## And the rest
 
 - **Passwords** in your desktop's keyring, offered in sign-in forms.
+- **Translation** of whole pages between nearly 60 languages, done on your computer:
+  no page is sent to anyone.
 - **Reading mode**, dark pages, and *hide anything* for the banner you never
   want to see again.
 - **A floating video** that comes along when you leave its tab and goes home

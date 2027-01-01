@@ -103,6 +103,11 @@ pub struct Tab {
     /// What plays in it is muted; a video in it can be floated.
     pub quiet: Cell<bool>,
     pub film: Cell<bool>,
+    /// The language its page is in, once known; its translation; and the one to go on
+    /// with on the site's next page (translate.rs).
+    pub tongue: Held<Option<&'static str>>,
+    pub turned: Held<Option<crate::translate::Turned>>,
+    pub carries: crate::translate::Carried,
     pub floating: Cell<bool>,
     /// Another app being asked about: None, not yet; false, refused for this page.
     pub apps: Cell<Option<bool>>,
@@ -177,6 +182,9 @@ impl Tab {
             hushed: Cell::new(false),
             quiet: Cell::new(false),
             film: Cell::new(false),
+            tongue: Held::default(),
+            turned: Held::default(),
+            carries: Held::default(),
             floating: Cell::new(false),
             apps: Cell::new(None),
             stuck: Held::default(),

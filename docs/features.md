@@ -90,6 +90,16 @@
   - Only the tab in front loads. The rest load when you click them.
   - At most six pages load at once out of sight, so restoring a big session
     or opening many links doesn't stall the window.
+- **Translate a page** (`Ctrl+Shift+Y`, the address bar's button, or a right click).
+  - The words change where they are; links, pictures and code stay. What is on the screen comes first, and what the page
+    adds later follows. **Show Original** puts everything back. The site's next page is translated too.
+  - It happens on this computer, with Firefox's engine and Mozilla's models. The engine (5 MB) and a language (15 to 50 MB)
+    are downloaded the first time they are needed. Between two languages neither of which is English, it goes by way of
+    English. It works in a process of its own that ends a little after the last words.
+  - Right-click the button to always translate a language, or not to offer it. Settings, Browsing has the language you read
+    and the ones kept.
+  - Frames inside a page and words in pictures aren't translated.
+- **Without the address bar** (Settings), back, forward and reload are beside the tabs.
 - **Reading mode.** `Ctrl+Shift+R` strips the page down to the article.
 - **Hide anything, for good.**
   - `Ctrl+Shift+H`, then click a banner or overlay to remove it. Use `↑`/`↓`

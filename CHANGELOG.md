@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Pages in another language can be translated, on this computer.** The address bar offers it, or `Ctrl+Shift+Y`, or a right
+  click. The words change in place, what is on the screen first, and *Show Original* brings the page back. No word of it is
+  sent anywhere: the engine is the one Firefox uses, and each language comes from Mozilla the first time it is needed.
+- **Hide the address bar and back, forward and reload stay,** beside the tabs, on whichever side you have them.
 - **Half the memory with no page open:** 60 MB instead of 104. The web engine's graphics start with the first letter you
   type and the dictionary after the first page, instead of with the window. On disk Seek takes 10 MB instead of 13.
 - **The column folds to icons** with `Ctrl+S`, and its page stays beside it. Settings, Appearance, "Collapse to icons" has it

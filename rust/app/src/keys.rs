@@ -151,6 +151,7 @@ fn with_shift(w: &Rc<Window>, key: K) -> bool {
         K::h => page(w, |t| w.start_hiding(t)),
         K::l => w.toggle_dusk(None),
         K::p => w.app.toggle_float(None),
+        K::y => page(w, |t| w.app.toggle_translation(t)),
         K::a => w.show_aside(None),
         K::x => w.show_collect(None),
         K::s => w.save_to_board(None, "", ""),

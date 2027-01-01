@@ -455,10 +455,11 @@ fn commands(w: &Rc<Window>, typed: &str) -> (Vec<Row>, Vec<Row>) {
         ("Spaces", "spaces"), ("Bring Things Over", "import"), ("Closed Tabs", "closed"),
     ];
     let mut named: Vec<Row> = pages.iter().map(|(name, page)| act(name.to_string(), Rc::new(|w| w.open_page(page)))).collect();
-    let others: [(&str, fn(&Rc<Window>)); 5] = [
+    let others: [(&str, fn(&Rc<Window>)); 6] = [
         ("New Space", |w| w.new_space()),
         ("New Window", |w| drop(w.app.new_window(false))),
         ("New Private Window", |w| drop(w.app.new_window(true))),
+        ("Translate This Page › Show Original", |w| if let Some(t) = w.active() { w.app.toggle_translation(&t) }),
         ("Collect Data › Scrape This Page", |w| w.show_collect(Some(true))),
         ("Keyboard Shortcuts", |w| crate::shortcuts::show(&w.win)),
     ];

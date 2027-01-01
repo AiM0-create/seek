@@ -3,7 +3,7 @@
 
 use adw::prelude::*;
 use gtk::{gio, glib, glib::clone, Align};
-use seek_core::{folders, memory, names::display, settings_index, storage};
+use seek_core::{folders, memory, names::display, settings_index, storage, translate};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -23,6 +23,16 @@ const SHARE: &[i64] = &[0, 10, 15, 25, 50];
 const REFRESH: &[i64] = &[1, 2, 4, 7, 14];
 const CLOSE: &[i64] = &[0, 12, 24, 168, 720];
 const STRENGTH: &[i64] = &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+/// The languages a page can be translated into.
+const TONGUES: &[(&str, &str)] = &{
+    let mut all = [("", "The system's"); translate::LANGUAGES.len() + 1];
+    let mut i = 0;
+    while i < translate::LANGUAGES.len() {
+        all[i + 1] = (translate::LANGUAGES[i].0, translate::LANGUAGES[i].1);
+        i += 1;
+    }
+    all
+};
 const SMALLEST: &[i64] = &[0, 10, 12, 14, 16, 18, 20, 24]; // px
 
 #[derive(Clone, Copy)]
@@ -186,6 +196,12 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
             row("Peek with Shift-click", "Opens a link in a panel over the page. Off, it opens in a new tab in front", Control::Switch("peek"),
                 "preview panel"),
         ]),
+        ("Translation", &[
+            row("Offer to translate", "For a page in a language that isn't your system's, the address bar has a Translate button. Right-click it \
+                 for always, or never. It all happens on this computer", Control::Switch("translate_offer"), "translate language foreign google mozilla firefox"),
+            row("Translate pages to", "", Control::List("translate_to", TONGUES), "translate language target english hindi"),
+            now("Languages kept", |app| app.languages_kept(), Control::Button("Remove", remove_languages), "translate language model download delete space offline"),
+        ]),
     ]),
     ("Privacy", "security-high-symbolic", &[
         ("Blocking", &[
@@ -321,6 +337,13 @@ fn make_default(page: &Rc<Settings>, w: &Rc<Window>) {
         w.toast(&format!("Couldn't make Seek the default: {}", e.message()));
     }
     page.refresh();
+}
+
+fn remove_languages(page: &Rc<Settings>, w: &Rc<Window>) {
+    let Some(app) = page.here.app() else { return };
+    app.forget_languages();
+    app.set("translate_always", json!([]));
+    w.toast("Removed. No language is translated by itself any more");
 }
 
 fn choose_folder(page: &Rc<Settings>, w: &Rc<Window>) {

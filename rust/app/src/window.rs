@@ -211,6 +211,16 @@ impl Window {
             if v.is_loading() { w.stop(&tab) } else { v.reload() }
         }));
         w.bar.address.connect_clicked(clone!(#[weak] w, move |_| w.field.open(Mode::Here)));
+        w.bar.tongue.connect_clicked(clone!(#[weak] w, move |_| if let Some(t) = w.active() { w.app.toggle_translation(&t) }));
+        let second = gtk::GestureClick::builder().button(3).build();
+        second.connect_pressed(clone!(#[weak] w, move |_, _, _, _| if let Some(t) = w.active() {
+            let menu = crate::menu::Menu::new();
+            w.translation_items(&t, &menu);
+            menu.popover.set_parent(&w.bar.tongue);
+            menu.popover.connect_closed(|p| crate::actions::later(clone!(#[weak] p, move || p.unparent())));
+            menu.popover.popup();
+        }));
+        w.bar.tongue.add_controller(second);
         w.bar.film.connect_clicked(clone!(#[weak] w, move |_| w.app.toggle_float(w.active().as_ref())));
         for (button, fill) in [(&w.column.menu, Self::fill_menu as fn(&Rc<Self>, &Menu)), (&w.bar.more, Self::fill_page_menu)] {
             let menu = Menu::new();
@@ -406,6 +416,7 @@ impl Window {
         self.bar.root.set_visible(on);
         self.empty_go.set_visible(!on); // the row has the same
         self.column.bar_says.set(on);
+        if on { self.bar.take_steps() } else { self.column.take_steps(&self.bar.steps) }
         self.show();
     }
 

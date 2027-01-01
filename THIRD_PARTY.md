@@ -42,6 +42,13 @@ itself. None of its code is here.
 [adblock-rust](https://github.com/brave/adblock-rust), under the Mozilla Public
 License 2.0. Cargo downloads it as it builds; none of its code is here.
 
+## Bergamot and Mozilla's translation models
+
+`seek/bergamot.js` is the script of [Firefox's translation engine](https://github.com/mozilla/translations),
+version 3.0, unchanged but for spaces at the ends of lines, under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The engine itself and the
+models (MPL 2.0 too) are downloaded from Mozilla when a page is first translated; none is here.
+
 ## Rust packages
 
 Cargo downloads these as it builds, each under its own licence; none of their code

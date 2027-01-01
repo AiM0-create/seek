@@ -90,6 +90,8 @@ pub struct Column {
     pub controls: gtk::WindowControls,
     pub controls_end: Cell<bool>,
     between: gtk::Box,
+    /// Back, forward and reload, while there is no address bar.
+    steps: Held<Option<gtk::Box>>,
     fold: gtk::Button,
     pins: gtk::FlowBox,
     squares: Held<Vec<(u64, gtk::Button, gtk::Box)>>,
@@ -297,6 +299,7 @@ impl Column {
             controls,
             controls_end: Cell::new(false),
             between,
+            steps: Held::default(),
             fold,
             pins,
             squares: Held::default(),
@@ -537,6 +540,7 @@ impl Column {
         for all in [&self.buttons, &self.foot, &self.dots] {
             all.set_orientation(way);
         }
+        self.steps.get().iter().for_each(|s| s.set_orientation(way));
         if let Some(line) = self.controls.layout_manager().and_downcast::<gtk::BoxLayout>() {
             line.set_orientation(way);
         }
@@ -618,10 +622,26 @@ impl Column {
             home.append(&self.controls);
         }
         if home == &self.buttons {
-            let order: [&gtk::Widget; 3] = [self.controls.upcast_ref(), self.between.upcast_ref(), self.fold.upcast_ref()];
+            let steps = self.steps.get();
+            let mut order: Vec<&gtk::Widget> = vec![self.controls.upcast_ref(), self.between.upcast_ref(), self.fold.upcast_ref()];
+            if let Some(s) = steps.as_ref().filter(|s| s.parent().as_ref() == Some(self.buttons.upcast_ref())) {
+                order.insert(2, s.upcast_ref());
+            }
             let last = |w: &gtk::Widget| if self.buttons.last_child().as_ref() != Some(w) { w.insert_before(&self.buttons, None::<&gtk::Widget>) };
             if end { order.into_iter().rev().for_each(last) } else { order.into_iter().for_each(last) }
         }
+    }
+
+    pub fn take_steps(&self, steps: &gtk::Box) {
+        if steps.parent().as_ref() != Some(self.buttons.upcast_ref()) {
+            if let Some(old) = steps.parent().and_downcast::<gtk::Box>() {
+                old.remove(steps);
+            }
+            steps.set_orientation(if self.slim.get() { Orientation::Vertical } else { Orientation::Horizontal });
+            self.buttons.append(steps);
+            self.steps.set(Some(steps.clone()));
+        }
+        self.layout_controls();
     }
 
     pub fn set_width(&self, width: i32) {
