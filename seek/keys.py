@@ -162,8 +162,8 @@ def pressed(w, keyval, state):
         return True
     if escape:
         tab = w.page_tab()
-        if tab is not None and tab.view is not None and tab.loading:
-            tab.view.stop_loading()
+        if tab is not None:
+            tab.stop()
     actions = KEYS.get(held, {})
     act = actions.get(key) or actions.get(keyval)
     if act is None:

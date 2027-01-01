@@ -43,10 +43,13 @@ def _notice(title, words):
 
 
 def _failed(uri, error):
-    """What to say when a page didn't come: the reason in plain words, and a way on."""
+    """What to say when a page didn't come: the reason in plain words, and a way on.
+    `error`: None when somebody stopped it."""
     host = escape(host_of(uri) or uri)
     monitor = Gio.NetworkMonitor.get_default()
-    if not monitor.get_network_available() and not is_local(host_of(uri) or ""):
+    if error is None:
+        title, words = "Stopped", f"You stopped <b>{host}</b> before it came."
+    elif not monitor.get_network_available() and not is_local(host_of(uri) or ""):
         title, words = "You're offline", "Check your Wi-Fi or cable, then try again."
     elif error.matches(Gio.resolver_error_quark(), Gio.ResolverError.NOT_FOUND) or "resolving" in error.message:
         title, words = "Can't find this site", f"There's nothing at <b>{host}</b>. Check the address for a typing mistake."
@@ -54,7 +57,7 @@ def _failed(uri, error):
         title, words = "This site didn't answer", f"<b>{host}</b> may be down, or busy. Try again in a moment."
     style = ("display:inline-block;margin-top:1.4em;padding:.5em 1.2em;border-radius:99px;text-decoration:none;"
              "background:light-dark(#1c1c1c,#f0f0f0);color:light-dark(#fff,#1c1c1c)")
-    small = f'<p style="margin:2em 0 0;opacity:.45;font-size:12px">{escape(error.message)}</p>'
+    small = f'<p style="margin:2em 0 0;opacity:.45;font-size:12px">{escape(error.message if error else "")}</p>'
     body = "background:light-dark(#fff,#1c1c1c)"
     return _notice(title, words).replace('<body style="', f'<body style="{body};', 1) + (
         f'<p style="margin:0"><a href="{escape(uri)}" style="{style}">Try Again</a></p>{small}')
@@ -809,6 +812,37 @@ class Tab:
         v.load_uri(uri)
         return True
 
+    def _say_failed(self, v, uri, error):
+        self._asked = None
+        self.url = self.here = uri  # the page saying so takes its place
+        self.window.tab_changed(self)
+        if not uri.startswith(("http://", "https://")):
+            return False
+        self.failed = self._failing = True
+        v.load_alternate_html(_failed(uri, error), uri, None)
+        return True
+
+    def stop(self):
+        """Stop loading. Where no page had come yet there is none to stay at, and
+        WebKit may go on saying that it loads: a page says so, and tries again."""
+        v, url = self.view, self.url
+        if v is None or not v.is_loading():
+            return
+        v.stop_loading()
+
+        def empty():
+            return v.get_back_forward_list().get_current_item() is None
+
+        def settle():
+            if self.view is v and empty() and not self.failed and self.url == url:
+                # Stopped before its process was there, that view shows nothing any more.
+                self._say_failed(self._fresh_view(url) if v.is_loading() else v, url, None)
+                self.release()
+            return False
+
+        if empty():
+            GLib.timeout_add(150, settle)
+
     def _on_load_failed(self, v, event, uri, error):
         if self.upgraded is not None and uri.startswith("https:"):
             if self._plain_http(v, self.upgraded):
@@ -820,12 +854,7 @@ class Tab:
             if not v.is_loading():
                 self._stay()  # stopped, or it became a download
         else:
-            self._asked = None
-            self.url = self.here = uri  # WebKit's page saying so takes its place
-            self.window.tab_changed(self)
-            if uri.startswith(("http://", "https://")):
-                self.failed = self._failing = True
-                v.load_alternate_html(_failed(uri, error), uri, None)
+            if self._say_failed(v, uri, error):
                 self.window.page_came(self)
                 self.release()
                 return True
@@ -945,6 +974,13 @@ class Tab:
 
     def rebuild_view(self, uri=None):
         """A new view for this tab, keeping its history (shield toggles)."""
+        view = self._fresh_view(uri or self.url)
+        view.load_uri(uri or self.url)
+        if self.window.active is self:
+            view.grab_focus()
+        return False
+
+    def _fresh_view(self, uri):
         if self.floating:
             # The view is in the float window: it comes home first, or it
             # would be taken out of a page it isn't in.
@@ -960,13 +996,10 @@ class Tab:
             self.page.remove(old)
             self.view = None
             self._retire(old)
-        view = self.make_view(url_for_shield=uri or self.url)
+        view = self.make_view(url_for_shield=uri)
         if state is not None:
             view.restore_session_state(state)
-        view.load_uri(uri or self.url)
-        if self.window.active is self:
-            view.grab_focus()
-        return False
+        return view
 
     def _on_create(self, v, action):
         uri = action.get_request().get_uri()
