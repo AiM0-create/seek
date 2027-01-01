@@ -60,7 +60,7 @@ the Python one: `git worktree add ../linux-python python`.
 `./release.sh key`, once, makes the key releases are signed with. It stays in
 `~/.config/seek-release`, under your passphrase; its public half goes in
 `data/update-key.txt` and has to be committed. Then, for each version: raise it in
-`rust/app/Cargo.toml`, name its part of CHANGELOG.md `## 0.3.1`, push `main`, and run
+`rust/app/Cargo.toml`, name its part of CHANGELOG.md `## 0.4.1`, push `main`, and run
 `./release.sh`. `./release.sh try` does all but publish.
 
 Seek asks `releases/latest/download/seek-update.json` and its signature, and takes a

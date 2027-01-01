@@ -9,7 +9,12 @@ use crate::plate;
 use crate::update::version;
 
 /// (version, what is new in it)
-const NEWS: &[(&str, &[(&str, &str)])] = &[("0.3", &[
+const NEWS: &[(&str, &[(&str, &str)])] = &[("0.4", &[
+    ("Quicker pages", "Pages come up sooner: the ad blocker and the fonts take far less of their time."),
+    ("Translate", "Pages in another language, translated on this computer. The address bar offers it, or Ctrl+Shift+Y."),
+    ("Small players", "Float has buttons on the picture now, and songs and podcasts get a small music player."),
+    ("Room for the page", "Ctrl+S folds the tabs to icons. Hide the address bar, and its buttons stay with the tabs."),
+]), ("0.3", &[
     ("Lighter", "Seek itself is written in Rust now, and needs less memory and less of the processor."),
     ("Collect Data", "Turns the products, results or table on a page into a spreadsheet, over as many pages as you like. Ctrl+Shift+X, or the page's menu."),
     ("The same as before", "Your tabs, bookmarks, boards, passwords and settings are where you left them."),

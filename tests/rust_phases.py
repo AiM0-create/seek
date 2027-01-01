@@ -327,7 +327,13 @@ def first(s):
     got = ad()
     check("ad script blocked by network rule", got[0] == "undefined", got)
     check("the lists' word that nothing is hidden on 127.0.0.1 counts", got[1] == "block", got)
-    check("cookie notice hidden by cookie list", got[2] == "none", got)
+    check("for the cookie list too", got[2] == "block", got)
+    other = s.open(f"{BASE.replace('127.0.0.1', 'news.localhost')}/article.html")
+    s.loaded(other)
+    hidden = lambda: s.js(other, "getComputedStyle(document.querySelector('.cc-window')).display")  # noqa: E731
+    check("cookie notice hidden by cookie list", s.until(lambda: hidden() == "none", 4), hidden())
+    s.ask("close", tab=other)
+    s.ask("select", tab=t)
     s.snap("02-article-blocked")
     s.ask("blocking", host="127.0.0.1", on=False)
     got = ad()
@@ -1033,7 +1039,7 @@ def sitecard(s):
 
 # -- Seek's own pages --------------------------------------------------------------------------
 
-@phase(files=lambda: {"config/settings.json": {"seen_version": "0.3.0", "downloads_folder": tempfile.mkdtemp(prefix="seek-down-")}})
+@phase(files=lambda: {"config/settings.json": {"seen_version": "0.4.0", "downloads_folder": tempfile.mkdtemp(prefix="seek-down-")}})
 def pages(s):
     s.key("Escape")
     one = s.open(f"{BASE}/article.html")
@@ -2874,7 +2880,7 @@ def boards(s):
 
 # -- downloads in a folder of their site's, or their kind's ------------------------------------------------------------------------
 
-@phase(files=lambda: {"config/settings.json": {"seen_version": "0.3.0", "downloads_folder": tempfile.mkdtemp(prefix="seek-down-")}})
+@phase(files=lambda: {"config/settings.json": {"seen_version": "0.4.0", "downloads_folder": tempfile.mkdtemp(prefix="seek-down-")}})
 def folders(s):
     s.key("Escape")
     home, code = Path(s.state().settings.downloads_folder), Path(tempfile.mkdtemp(prefix="seek-code-"))
@@ -3118,6 +3124,8 @@ def weigh(s):
 def touches(s):
     s.key("Escape")
     a = s.open(f"{BASE}/article.html?cover")
+    s.loaded(a, "cover")
+    time.sleep(0.5)  # drawn once: a page never shown has no picture
     b = s.open(f"{BASE}/page2.html")
     time.sleep(1)
     covers = lambda: list(Path(s.profile, "cache/covers").glob("*.jpg"))  # noqa: E731
@@ -4028,7 +4036,7 @@ def updates(s):
     check("it can be switched off", s.state().settings.updates is False)
 
 
-@phase(files={"config/settings.json": {"seen_version": "0.3.0"}})
+@phase(files={"config/settings.json": {"seen_version": "0.4.0"}})
 def translate(s):
     """Needs the French files (data/translate of a Seek that had them), which it doesn't download."""
     kept = os.path.expanduser("~/.cache/seek-dev/translate/data/translate")
@@ -4068,7 +4076,7 @@ def translate(s):
     check("the engine goes when it rests", s.until(lambda: not any(os.path.exists(f"/proc/{p}/maps") and open(f"/proc/{p}/stat").read().split()[2] != "Z" for p in pids), 60), pids)
 
 
-@phase(files={"config/settings.json": {"seen_version": "0.3.0"}})
+@phase(files={"config/settings.json": {"seen_version": "0.4.0"}})
 def sound(s):
     """A site you listen to may start with its sound on; another waits for a click."""
     def opened():
@@ -4092,7 +4100,28 @@ def sound(s):
     check("and can stop it", title == "NotAllowedError", title)
 
 
-@phase(files={"config/settings.json": {"seen_version": "0.3.0"}})
+@phase(files={"config/settings.json": {"seen_version": "0.4.0", "sound_sites": {BASE.split("/")[2].split(":")[0]: True}}})
+def leaving(s):
+    """A video plays on in its tab when you go to another; it floats only if that is asked for."""
+    t = s.open(f"{BASE}/loud.html")
+    s.until(lambda: s.tab(t).title == "plays")
+    s.js(t, "document.getElementById('v').style.width = '900px'")
+    time.sleep(1.5)
+    other = s.open(f"{BASE}/page2.html")
+    time.sleep(2)
+    before = s.js(t, "document.getElementById('v').currentTime")
+    time.sleep(0.5)
+    now = s.js(t, "document.getElementById('v').currentTime")
+    check("left, it stays in its tab and plays on", not s.tab(t).floating and now != before and not s.js(t, "document.getElementById('v').paused"), (before, now))
+    check("and the column has its controls", s.find(css="play-pause"))
+    s.ask("select", tab=t)
+    time.sleep(1)
+    s.set("float_by_itself", True)
+    s.ask("select", tab=other)
+    check("it comes along if you ask for that", s.until(lambda: s.tab(t).floating, 4))
+
+
+@phase(files={"config/settings.json": {"seen_version": "0.4.0"}})
 def steps(s):
     """Back, forward and reload are with the tabs while the address bar is hidden."""
     t = s.open(f"{BASE}/french.html")

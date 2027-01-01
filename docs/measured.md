@@ -48,6 +48,24 @@ every icon in the desktop's theme, 4.5 MB to the spelling dictionary. The graphi
 dictionary now wait for the first page, and Seek uses a small icon theme.
 To run it again: `python3 tests/compare.py out.json` on the branch `python`.
 
+## Loading pages
+
+2 January 2027, Seek 0.3 and 0.4, the same computer and connection, a hidden screen drawn by the graphics chip. Each page was
+opened three times in a new tab; the table has the quickest and the slowest.
+
+| First thing on the screen | 0.3 | 0.4 |
+|---|---|---|
+| BBC News | 1.0 to 1.1 s | 0.4 to 0.5 s |
+| A GitHub repository | 2.2 to 2.6 s | 0.7 to 1.8 s |
+| A long Wikipedia article | 4 to 5 s | 0.4 to 2.6 s |
+| A YouTube video begins to play | not in 11 s without a click | 3.7 to 6.7 s, once YouTube may start with sound |
+
+Chrome, without anything in its profile, was still quicker where it was tried: GitHub 0.3 to 0.6 s, BBC 0.2 s, and the video 1.3 to
+1.8 s. Much of what is left on YouTube is the time its own scripts take in WebKit.
+
+What one request costs the page's main thread, with the ad blocker on: 3 ms before and 0.8 now, or 7 and 1.6 for an address a
+thousand letters long. Without the ad blocker it is 0.1 to 0.3.
+
 ## Where the comparison in the README is from
 
 Memory and size are the measurements above; Vivaldi and Zen weren't measured. The rest was read in December 2026:

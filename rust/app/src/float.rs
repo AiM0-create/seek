@@ -76,13 +76,14 @@ impl App {
         });
     }
 
-    /// Another tab is in front now. A video someone was watching comes along in its small
-    /// window, and goes home as its tab is back; what is only listened to stays where it is.
+    /// Another tab is in front now. What plays goes on in its tab, and the column says so. Only
+    /// if asked for in Settings does a video come along in its small window, and go home as
+    /// its tab is back.
     pub fn went(self: &Rc<Self>, from: Option<Rc<Tab>>, to: &Rc<Tab>) {
         if self.floating.get().is_some_and(|f| f.follows && Rc::ptr_eq(&f.tab, to)) {
             return self.unfloat(false);
         }
-        let Some(tab) = from.filter(|t| !Rc::ptr_eq(t, to) && !t.muted() && self.is_on("float_on_leave") && self.may_float(t)) else { return };
+        let Some(tab) = from.filter(|t| !Rc::ptr_eq(t, to) && !t.muted() && self.is_on("float_by_itself") && self.may_float(t)) else { return };
         let Some(view) = tab.view().filter(|v| v.is_playing_audio()) else { return };
         let app = self.clone();
         ask_page(&view.clone(), "__seek.watching()", move |watched| if watched {

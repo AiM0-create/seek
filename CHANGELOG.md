@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.4.0 (2 January 2027)
 
 - **Pages in another language can be translated, on this computer.** The address bar offers it, or `Ctrl+Shift+Y`, or a right
   click. The words change in place, what is on the screen first, and *Show Original* brings the page back. No word of it is
@@ -8,7 +8,7 @@
 - **Every request a page makes costs a quarter of what it did.** The ad blocker's rules took 3 to 7 ms of the page's time for each
   picture and script; now 0.8 to 1.6. The same things are blocked, but for a few filters that looked for an address inside
   another's query. Seek makes its rules again once, after this update.
-- **Videos start by themselves on sites you listen to,** sound and all, as in Brave: YouTube's came up seconds late because
+- **Videos start by themselves on sites you listen to,** sound and all, as in Brave: YouTube's often waited, because
   the engine held it for a click. The site's card has the switch, *Start with sound*.
 - **Pages with many fonts come up to two seconds sooner.** For every font name on a page the web engine compared two hundred
   stand-ins one by one, again in each tab. Seek's helper in the page now gives it the answer; the fonts are the same.
@@ -18,8 +18,8 @@
   type and the dictionary after the first page, instead of with the window. On disk Seek takes 10 MB instead of 13.
 - **The column folds to icons** with `Ctrl+S`, and its page stays beside it. Settings, Appearance, "Collapse to icons" has it
   go away altogether, as before.
-- **The video follows.** Leave the tab of a video you are watching and it comes along in the small window; return and it is
-  back in its page. Music stays where it is. Settings, Tabs switches it off.
+- **A video can come along** in the small window as you leave its tab, and be back in its page when you return. It is off as Seek
+  comes: what plays goes on in its tab, with its controls in the column. Settings, Tabs, "Float videos by themselves".
 - **The floating window has the play button in its middle,** with 15 seconds back and on beside it, and a thin line for the
   place in the video.
 - **A space's colour tints the whole window,** and pinned tabs fill the width of the column.

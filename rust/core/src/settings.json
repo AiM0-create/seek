@@ -34,7 +34,7 @@
  "passwords_never": [],
  "seen_version": "",
  "fold_to_icons": true,
- "float_on_leave": true,
+ "float_by_itself": false,
  "translate_offer": true,
  "translate_to": "",
  "translate_always": [],

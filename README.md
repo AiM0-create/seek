@@ -85,6 +85,13 @@ You can see what each tab costs, and put it to sleep or close it:
 - Third-party cookies are blocked too. You can turn blocking off for a site
   that misbehaves.
 
+## Quick to show a page
+
+Blocking ads costs a page time too: every picture and script is looked up in
+the lists. Since 0.4 that takes about a millisecond each instead of 3 to 7, and
+a page with many fonts no longer waits up to two seconds for them.
+[What was measured](docs/measured.md#loading-pages)
+
 ## One field
 
 `Ctrl+L`, then an address, a search, or a few letters of somewhere you have
@@ -96,7 +103,8 @@ been.
 
 Pin them, group them, give work and home a space each with its own sign-ins, or
 put two pages side by side. The column goes on any side of the window and
-folds to icons with `Ctrl+S`. Shift+click a link to peek at it without leaving the
+folds to icons with `Ctrl+S`. Hide the address bar and its buttons move in with
+the tabs. Shift+click a link to peek at it without leaving the
 page.
 
 ## Boards
@@ -119,8 +127,9 @@ pages, then copy it or save it as a spreadsheet, JSON or Markdown.
   no page is sent to anyone.
 - **Reading mode**, dark pages, and *hide anything* for the banner you never
   want to see again.
-- **A floating video** that comes along when you leave its tab and goes home
-  when you return, and a small music player for songs and podcasts.
+- **A floating video** when you ask for one, and a small music player for songs
+  and podcasts. Otherwise what plays goes on in its tab, with its controls in the
+  column.
 - **Video calls** in Seek itself. They are new, so meeting links go to your
   other browser until you say otherwise in Settings.
 - **Downloads** sorted into folders by site or by type.

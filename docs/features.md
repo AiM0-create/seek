@@ -111,8 +111,9 @@
   window of its own. It keeps playing while you use other tabs. Drag it by any
   part of the picture, click to pause, and the buttons for 15 seconds back or on,
   the place in the video and mute come with the pointer. **Keep on Top…** opens the
-  desktop's menu, where Always on Top is. Leave the tab of a video you are watching and it
-  floats by itself, and goes home when you return (Settings, Tabs, "The video follows").
+  desktop's menu, where Always on Top is. Without it, a video plays on in its tab
+  when you go to another, with a small player in the column. Settings, Tabs, "Float videos by
+  themselves" has it come along instead, and go home when you return.
 - **A music player.** The same button makes one for a song or a podcast (YouTube, YouTube
   Music, a page that plays sound): cover, name, previous, play and next. The page stays in
   its tab. Each of the two windows has a button for the other.
