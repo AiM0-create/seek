@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.3.0 (2 January 2027)
 
 - **Pages come sooner and scroll more smoothly.** The ad blocker's 28,000 rules for what to hide on every site were weighed in
   each page and each frame inside it, over a tenth of a second every time. Now a page only gets the ones for what it has. Seek
