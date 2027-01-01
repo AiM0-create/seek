@@ -411,12 +411,18 @@ impl Window {
 
     /// The row above the page, unless it's switched off (Settings, Appearance). With
     /// the tabs at the bottom it is there for the window's own buttons.
+    pub fn fit_bar(&self) {
+        self.bar.fit(self.column.slim.get() && !self.column.bar_says.get());
+        self.bar.show(self.active().as_ref());
+    }
+
     pub fn show_bar(self: &Rc<Self>) {
         let on = self.app.is_on("show_address") || self.column.side.get() == "bottom";
         self.bar.root.set_visible(on);
         self.empty_go.set_visible(!on); // the row has the same
         self.column.bar_says.set(on);
-        if on { self.bar.take_steps() } else { self.column.take_steps(&self.bar.steps) }
+        self.fit_bar();
+        if on { self.bar.take_back() } else { self.column.take_from(&self.bar) }
         self.show();
     }
 

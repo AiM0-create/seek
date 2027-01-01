@@ -29,8 +29,19 @@ pub struct Bar {
     lock: gtk::Image,
     /// Back, forward and reload: in the tabs' column while the row is hidden.
     pub steps: gtk::Box,
+    /// What this page offers: Translate, Float.
+    pub acts: gtk::Box,
+    /// They are in the column and it is down to its icons.
+    small: std::cell::Cell<bool>,
     /// The page's menu.
     pub more: gtk::MenuButton,
+}
+
+/// Out of the box it is in.
+pub fn leave(it: &gtk::Widget) {
+    if let Some(old) = it.parent().and_downcast::<gtk::Box>() {
+        old.remove(it);
+    }
 }
 
 impl Bar {
@@ -52,8 +63,10 @@ impl Bar {
             tongue: gtk::Button::builder().label("Translate").valign(Align::Center).visible(false).css_classes(["film"]).build(),
             site: gtk::Button::builder().child(&lock).valign(Align::Center).build(),
             lock,
+            small: Default::default(),
+            acts: gtk::Box::builder().valign(Align::Center).css_classes(["acts"]).build(),
             steps: gtk::Box::builder().spacing(2).valign(Align::Center).css_classes(["steps"]).build(),
-            more: gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("This Page").valign(Align::Center).build(),
+            more: gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("This Page").css_classes(["flat"]).valign(Align::Center).build(),
         };
         bar.tabs.set_visible(false); // until they are collapsed
         for b in [&bar.back, &bar.forward, &bar.reload] {
@@ -61,9 +74,11 @@ impl Bar {
         }
         bar.row.append(&bar.tabs);
         bar.row.append(&bar.steps);
-        for b in [&bar.address, &bar.tongue, &bar.film, &bar.site] {
-            bar.row.append(b);
-        }
+        bar.acts.append(&bar.tongue);
+        bar.acts.append(&bar.film);
+        bar.row.append(&bar.address);
+        bar.row.append(&bar.acts);
+        bar.row.append(&bar.site);
         bar.row.append(&bar.more);
         bar.root.set_child(Some(&bar.row));
         bar
@@ -77,15 +92,16 @@ impl Bar {
         if end { self.row.append(controls) } else { self.row.prepend(controls) }
     }
 
-    pub fn take_steps(&self) {
+    /// Everything back in the row, from the tabs' column.
+    pub fn take_back(&self) {
         if self.steps.parent().as_ref() == Some(self.row.upcast_ref()) {
             return;
         }
-        if let Some(old) = self.steps.parent().and_downcast::<gtk::Box>() {
-            old.remove(&self.steps);
+        for (own, after) in [(self.steps.upcast_ref::<gtk::Widget>(), self.tabs.upcast_ref::<gtk::Widget>()), (self.acts.upcast_ref(), self.address.upcast_ref()), (self.more.upcast_ref(), self.site.upcast_ref())] {
+            leave(own);
+            self.row.insert_child_after(own, Some(after));
         }
         self.steps.set_orientation(gtk::Orientation::Horizontal);
-        self.row.insert_child_after(&self.steps, Some(&self.tabs));
     }
 
     /// What the row says about the tab in front.
@@ -98,10 +114,12 @@ impl Bar {
         let floating = tab.is_some_and(|t| t.floating.get());
         self.film.set_visible(floating || view.is_some() && tab.is_some_and(|t| t.film.get()));
         let song = floating && tab.is_some_and(|t| t.window().is_some_and(|w| w.app.floating.get().is_some_and(|f| f.song)));
-        self.film.set_label(if song { "Close Player" } else if floating { "Bring Back" } else { "Float" });
+        let (says, icon) = if song { ("Close Player", "window-close-symbolic") } else if floating { ("Bring Back", "view-restore-symbolic") } else { ("Float", "focus-windows-symbolic") };
+        self.face(&self.film, says, icon);
         self.film.set_tooltip_text(Some(if song { "Close the Player, the Sound Goes On (Ctrl+Shift+P)" }
             else if floating { "Bring the Video Back (Ctrl+Shift+P)" } else { "A Small Window for What Plays Here (Ctrl+Shift+P)" }));
         self.show_tongue(tab);
+        self.acts.set_visible(self.tongue.get_visible() || self.film.get_visible());
         let loading = view.is_some_and(|v| v.is_loading());
         self.reload.set_icon_name(if loading { "process-stop-symbolic" } else { "view-refresh-symbolic" });
         self.reload.set_tooltip_text(Some(if loading { "Stop (Esc)" } else { "Reload (Ctrl+R)" }));
@@ -125,20 +143,35 @@ impl Bar {
         show_lock(&self.lock, safe);
     }
 
+    fn face(&self, button: &gtk::Button, says: &str, icon: &str) {
+        if self.small.get() { button.set_icon_name(icon) } else { button.set_label(says) }
+    }
+
+    /// Icons instead of words, under each other, in a narrow column.
+    pub fn fit(&self, small: bool) {
+        self.small.set(small);
+        self.acts.set_orientation(if small { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+    }
+
     fn show_tongue(&self, tab: Option<&Rc<Tab>>) {
         let turned = tab.and_then(|t| t.turned.get());
         let offered = tab.filter(|t| t.view().is_some()).and_then(|t| t.window().and_then(|w| w.app.offers(t).map(|from| (from, w.app.reads()))));
         self.tongue.set_visible(turned.is_some() || offered.is_some());
         let (label, tip) = match (turned, offered) {
             (Some(t), _) => match t.phase {
-                Phase::Coming(n) => (format!("Getting {} {n}%", name(if t.from == "en" { t.to } else { t.from })), "From Mozilla, this one time. Click to Stop".into()),
-                Phase::Working => ("Translating…".into(), "Click to Stop".into()),
+                Phase::Coming(n) => (format!("Getting {} {n}%", name(if t.from == "en" { t.to } else { t.from })), format!("{n}% from Mozilla, this one time. Click to Stop")),
+                Phase::Working => ("Translating…".into(), "Translating. Click to Stop".into()),
                 Phase::Done => ("Show Original".into(), format!("Translated from {} on this computer (Ctrl+Shift+Y)", name(t.from))),
             },
-            (None, Some((from, to))) => ("Translate".into(), format!("From {} to {}, on this computer (Ctrl+Shift+Y)", name(from), name(to))),
+            (None, Some((from, to))) => ("Translate".into(), format!("Translate from {} to {}, on this computer (Ctrl+Shift+Y)", name(from), name(to))),
             _ => return,
         };
-        self.tongue.set_label(&label);
+        let icon = match turned.map(|t| t.phase) {
+            None => "accessories-dictionary-symbolic",
+            Some(Phase::Done) => "edit-undo-symbolic",
+            _ => "content-loading-symbolic",
+        };
+        self.face(&self.tongue, &label, icon);
         self.tongue.set_tooltip_text(Some(&tip));
     }
 

@@ -165,6 +165,7 @@ impl Window {
         self.field.place(self);
         self.site_card.close();
         self.column.set_slim(slim, !was && (slim || !on));
+        self.fit_bar();
         let away = self.away();
         self.bar.tabs.set_visible(away);
         own.from_afar.set(false); // collapsed from a button there: not out again at once

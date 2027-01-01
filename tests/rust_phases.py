@@ -4080,6 +4080,7 @@ def steps(s):
         s.until(lambda: s.find(tip="Back (Alt+←)"))
         column = s.find(css="column")[0]
         check(f"on the {side}, in the column", len(s.find(tip="Back (Alt+←)", of=column)) == 1)
+        check(f"on the {side}, what the page offers and its menu too", s.until(lambda: s.find(text="Translate", of=s.find(css="acts")[0])) and len(s.find(tip="This Page", of=column)) == 1)
         s.press(s.one(tip="Back (Alt+←)"))
         check(f"on the {side}, back", s.until(lambda: not s.tab(t).url.endswith("?2")), s.tab(t).url)
         s.press(s.one(tip="Forward (Alt+→)"))
@@ -4087,5 +4088,17 @@ def steps(s):
     s.set("sidebar_side", "bottom")
     check("at the bottom the bar has them", s.until(lambda: len(s.find(tip="Back (Alt+←)")) == 1 and not s.find(tip="Back (Alt+←)", of=s.find(css="column")[0])))
     s.set("sidebar_side", "left")
+    s.set("show_address", True)
+    s.key("s", C)
+    time.sleep(0.6)
+    boxes = [s.one(tip=t).box for t in ("Back (Alt+←)", "Forward (Alt+→)", "Reload (Ctrl+R)")]
+    check("folded to icons, they stay beside each other in the bar", len({b[1] for b in boxes}) == 1, boxes)
+    lock = s.find(type="GtkImage", of=s.find(css="site")[0])[0].box
+    column = s.find(css="column")[0].box
+    check("and the lock is in the middle of the column", abs(lock[0] + lock[2] / 2 - column[2] / 2) < 2, (lock, column))
+    s.set("show_address", False)
+    check("with no bar, its offers are icons there", s.until(lambda: len([b for b in s.find(css="film", of=s.find(css="acts")[0]) if not s.texts(of=b)]) == 1))
+    s.key("s", C)
+    check("and words once it is wide", s.until(lambda: s.find(text="Translate", of=s.find(css="acts")[0])))
     s.set("show_address", True)
     check("shown again, the bar has them", s.until(lambda: not s.find(tip="Back (Alt+←)", of=s.find(css="column")[0]) and len(s.find(tip="Back (Alt+←)")) == 1))

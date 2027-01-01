@@ -1,8 +1,9 @@
-//! Loaded by WebKit into each page's process. Four things need to be in there:
+//! Loaded by WebKit into each page's process. Five things need to be in there:
 //! - How much memory the process holds, said when Seek asks. WebKit doesn't
 //!   tell which process is whose, so only the page itself can answer.
 //! - The filter lists' scripts for this site, run before its own (scripts.rs).
 //! - What they hide on every site, for what this page has (hides.rs).
+//! - Finding fonts without a second of work (fonts.rs).
 //! - Ending a process no page came to (unused).
 //! A page's own scripts can't reach this.
 //!
@@ -10,6 +11,7 @@
 //! is WebKit's and GLib's, both already there.
 #![no_std]
 
+mod fonts;
 mod hides;
 mod scripts;
 
@@ -162,5 +164,6 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
     WHICH.store((g_random_int() as u64) << 32 | g_random_int() as u64, Relaxed);
     g_signal_connect_data(extension, c"page-created".as_ptr(), page_made as *const c_void, null_mut(), null_mut(), 0);
     g_timeout_add_seconds(WAIT_S, unused, null_mut());
+    fonts::begin();
     scripts::start(folder);
 }

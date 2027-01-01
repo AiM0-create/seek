@@ -116,6 +116,8 @@ pub struct Column {
     spaces: Held<Vec<Space>>,
     space: Held<String>,
     swiped: Cell<Option<(f64, f64, Swipe)>>,
+    /// What the page offers, from the address bar.
+    acts: gtk::Box,
     foot: gtk::Box,
     pub site: gtk::Button,
     lock: gtk::Image,
@@ -262,6 +264,9 @@ impl Column {
         let dots = gtk::Box::builder().spacing(2).visible(false).valign(Align::Center).css_classes(["spaces"]).build();
         body.append(&dots);
 
+        let acts = gtk::Box::default();
+        body.append(&acts);
+
         // The site, then the menu.
         let foot = gtk::Box::builder().spacing(2).css_classes(["column-foot"]).build();
         let lock = image("channel-secure-symbolic", 12);
@@ -322,6 +327,7 @@ impl Column {
             spaces: Held::default(),
             space: Held::default(),
             swiped: Cell::new(None),
+            acts,
             foot,
             site,
             lock,
@@ -540,7 +546,8 @@ impl Column {
         for all in [&self.buttons, &self.foot, &self.dots] {
             all.set_orientation(way);
         }
-        self.steps.get().iter().for_each(|s| s.set_orientation(way));
+        let here = |s: &&gtk::Box| s.parent().as_ref() == Some(self.buttons.upcast_ref());
+        self.steps.get().iter().filter(here).for_each(|s| s.set_orientation(way));
         if let Some(line) = self.controls.layout_manager().and_downcast::<gtk::BoxLayout>() {
             line.set_orientation(way);
         }
@@ -550,6 +557,10 @@ impl Column {
         self.grip.set_visible(!on && !self.across.get());
         self.new_label.set_visible(!on && !self.across.get());
         self.host.set_visible(!on);
+        self.acts.set_halign(if on { Align::Center } else { Align::Fill });
+        if let Some(line) = self.host.parent() {
+            line.set_halign(if on { Align::Center } else { Align::Fill });
+        }
         self.spacer.set_visible(!on && !self.site.is_visible());
         self.faces.borrow().iter().for_each(|f| self.trim(f));
         self.players.set_visible(!on && !self.playing.get().is_empty());
@@ -632,14 +643,16 @@ impl Column {
         }
     }
 
-    pub fn take_steps(&self, steps: &gtk::Box) {
+    /// What the address bar has for the page, while it is hidden.
+    pub fn take_from(&self, bar: &crate::bar::Bar) {
+        let steps = &bar.steps;
         if steps.parent().as_ref() != Some(self.buttons.upcast_ref()) {
-            if let Some(old) = steps.parent().and_downcast::<gtk::Box>() {
-                old.remove(steps);
-            }
+            [steps.upcast_ref::<gtk::Widget>(), bar.acts.upcast_ref(), bar.more.upcast_ref()].into_iter().for_each(crate::bar::leave);
             steps.set_orientation(if self.slim.get() { Orientation::Vertical } else { Orientation::Horizontal });
             self.buttons.append(steps);
             self.steps.set(Some(steps.clone()));
+            self.acts.append(&bar.acts);
+            self.foot.insert_child_after(&bar.more, Some(&self.spacer));
         }
         self.layout_controls();
     }

@@ -99,7 +99,7 @@
   - Right-click the button to always translate a language, or not to offer it. Settings, Browsing has the language you read
     and the ones kept.
   - Frames inside a page and words in pictures aren't translated.
-- **Without the address bar** (Settings), back, forward and reload are beside the tabs.
+- **Without the address bar** (Settings), back, forward and reload are beside the tabs, and Float, Translate and the page's menu at their foot.
 - **Reading mode.** `Ctrl+Shift+R` strips the page down to the article.
 - **Hide anything, for good.**
   - `Ctrl+Shift+H`, then click a banner or overlay to remove it. Use `↑`/`↓`
