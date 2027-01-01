@@ -48,6 +48,6 @@ if [ "$1" = "--default" ]; then
   echo "Seek is now your default browser."
 fi
 if ! gst-inspect-1.0 webvttenc >/dev/null 2>&1; then
-  echo "For subtitles on some videos: sudo apt install gstreamer1.0-plugins-bad"
+  echo "For videos on the graphics chip (far less work for the processor) and some subtitles: sudo apt install gstreamer1.0-plugins-bad"
 fi
 echo "Installed. Open Seek from your apps, or run: seek"

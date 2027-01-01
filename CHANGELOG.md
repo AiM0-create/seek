@@ -1,5 +1,14 @@
 # Changelog
 
+## Next
+
+- **The speaker on a tab mutes it.** It was only a sign: a click on it opened the site's card. A muted tab keeps the sign,
+  crossed out.
+- **The floating video has its own buttons.** Play, 10 seconds back and on, the place in the video, mute, back to its tab and
+  close come with the pointer. No title bar: drag it by the picture, and click to pause.
+- **A long title of something playing no longer widens the column.**
+- **Videos can play on the graphics chip** where `gstreamer1.0-plugins-bad` is installed; the install steps now include it.
+
 ## 0.3.0 (2 January 2027)
 
 - **Pages come sooner and scroll more smoothly.** The ad blocker's 28,000 rules for what to hide on every site were weighed in

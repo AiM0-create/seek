@@ -52,7 +52,7 @@ struct Face {
     row: gtk::Box,
     icon: gtk::Box,
     title: gtk::Label,
-    sound: gtk::Image,
+    sound: gtk::Button,
     close: gtk::Button,
     count: gtk::Label,
 }
@@ -487,7 +487,9 @@ impl Column {
         let middle = if across { Align::Center } else { Align::Fill };
         self.foot.set_valign(middle);
         self.pins.set_valign(middle);
-        self.host.set_max_width_chars(if across { 20 } else { -1 });
+        // A long name takes the room there is; it never asks for more.
+        self.host.set_max_width_chars(if across { 20 } else { 1 });
+        self.host.set_hexpand(!across);
         use gtk::PolicyType as P;
         if across { self.scroller.set_policy(P::External, P::Never) } else { self.scroller.set_policy(P::Never, P::Automatic) }
         self.scroller.set_propagate_natural_width(across);
@@ -891,7 +893,10 @@ impl Column {
                 f.row.set_tooltip_text(Some(&if url.is_empty() { title } else { format!("{title}\n{}", bare(&url)) }));
                 fill_icon(&f.icon, &tab, false);
                 dress(&f.row, "asleep", tab.asleep());
-                f.sound.set_visible(tab.audible());
+                let muted = tab.muted();
+                f.sound.set_visible(muted || tab.audible());
+                f.sound.set_icon_name(if muted { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" });
+                f.sound.set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
             }
         }
     }
@@ -933,9 +938,7 @@ impl Column {
         let row = gtk::Box::builder().spacing(8).css_classes(["tab-row"]).height_request(ROW).build();
         let icon = gtk::Box::builder().valign(Align::Center).width_request(16).height_request(16).build();
         let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).css_classes(["title"]).build();
-        let sound = image("audio-volume-high-symbolic", 12);
-        sound.add_css_class("audio");
-        sound.set_visible(false);
+        let sound = gtk::Button::builder().valign(Align::Center).visible(false).css_classes(["tab-close", "audio"]).build();
         let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(Align::Center).tooltip_text("Close Tab").visible(!heading);
         let close = close.css_classes(["tab-close"]).build();
         let count = gtk::Label::builder().css_classes(["count"]).visible(heading).build();
@@ -960,6 +963,7 @@ impl Column {
         self.clicks(&bin, line.clone(), Some(press));
         if let Line::Tab(id) = line {
             close.connect_clicked(clone!(#[weak] column, move |_| later(move || column.on_tab(id, |w, tab| w.close_tab(tab)))));
+            sound.connect_clicked(clone!(#[weak] column, move |_| column.on_tab(id, |w, tab| w.mute(tab))));
             let over = gtk::EventControllerMotion::new();
             over.connect_enter(clone!(#[weak] column, move |_, _, _| column.over(Some(id))));
             over.connect_leave(clone!(#[weak] column, move |_| column.over(None)));
@@ -1119,7 +1123,7 @@ impl Column {
             fill_icon(&icon, tab, false);
             line.append(&icon);
             let title = gtk::Label::builder().label(tab.shown_title()).xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End);
-            line.append(&title.max_width_chars(if self.across.get() { 14 } else { -1 }).build());
+            line.append(&title.max_width_chars(if self.across.get() { 14 } else { 1 }).build());
             let go = gtk::Button::builder().child(&line).hexpand(true).tooltip_text("Go to the tab").build();
             go.connect_clicked(clone!(#[weak] tab, move |_| later(move || if let Some(w) = tab.window() { w.show_tab(&tab) })));
             let halted = tab.halted.get();
@@ -1243,7 +1247,7 @@ impl Column {
             act(&first, "Move to a New Window", "window");
         }
         act(&first, "Duplicate", "duplicate");
-        act(&first, if tab.view().is_some_and(|v| webkit::prelude::WebViewExt::is_muted(&v)) { "Unmute" } else { "Mute" }, "mute");
+        act(&first, if tab.muted() { "Unmute" } else { "Mute" }, "mute");
         if !tab.asleep() {
             act(&first, "Put to Sleep", "sleep");
         }

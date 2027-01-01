@@ -437,6 +437,13 @@ impl Window {
         self.show_players();
     }
 
+    pub fn mute(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(view) = tab.view() else { return };
+        view.set_is_muted(!tab.muted());
+        tab.hushed.set(false);
+        self.update_row(tab);
+    }
+
     fn unhush(&self, tab: &Rc<Tab>) {
         if let Some(view) = tab.view().filter(|_| tab.hushed.get()) {
             view.set_is_muted(false);

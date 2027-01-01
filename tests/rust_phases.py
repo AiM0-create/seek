@@ -419,6 +419,14 @@ def first(s):
     playing = s.js(vt, "!document.getElementById('v').paused")
     check("video floats into its own window, playing", s.tab(vt).floating and s.state().floats == n + 1 and playing, (s.tab(vt), playing))
     s.snap("06-floating-placeholder")
+    board = s.ask("tree", floating=True)
+    sound = next((x for x in board if (x.tip or "").startswith("Mute")), None)
+    if sound:
+        s.press(sound)
+    check("the floating window's own button mutes it, and its tab says so", sound and s.until(lambda: s.find(tip="Unmute"), 3))
+    back = next((x for x in board if (x.tip or "").startswith("Unmute")), sound)
+    if back:
+        s.press(back)
     s.key("p", C | S)
     s.until(lambda: not s.tab(vt).floating, 4)
     time.sleep(0.5)

@@ -13,7 +13,7 @@ Brave 1.101.68, Chrome 159, Firefox 162 · a fresh profile each run, every brows
 | The same five, four minutes after | **683 MB** | 733 MB | 819 MB | 1,390 MB (one run) |
 | Fifteen sites, two minutes after opening them | **1,053 MB** | 1,582 MB | 1,475 MB | not measured |
 | The same fifteen, five minutes after | **716 MB** | 1,559 MB | 1,428 MB | not measured |
-| Size on disk | 0.8 MB, and 3.3 MB for the filter compiler | 460 MB | 494 MB | 761 MB |
+| Size on disk | 13 MB (0.3.0): Seek 5.6, calls 3.9, the filter compiler 3.5 | 460 MB | 494 MB | 761 MB |
 
 **What this says.** A page costs more in WebKit than in Chromium, and none of the engine settings tried changes that: with every
 page loaded, Seek holds more than Chrome and Brave. What Seek does is keep fewer pages loaded. The one in front and the

@@ -55,7 +55,8 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
     match (ask["do"].as_str().unwrap_or(""), w, tab, widget) {
         ("state", ..) => out = state(app),
         ("tree", Some(w), _, of) => {
-            let top: gtk::Widget = w.win.clone().upcast();
+            let float = app.floating.get().filter(|_| ask["floating"] == true).map(|f| f.win.upcast());
+            let top: gtk::Widget = float.unwrap_or_else(|| w.win.clone().upcast());
             let mut all = vec![];
             tell(of.as_ref().unwrap_or(&top), &top, None, &mut all);
             out = json!(all);

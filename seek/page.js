@@ -198,6 +198,18 @@
     return true;
   }
 
+  // The floating window's own buttons: does what it is told, and says how the
+  // video stands. One without an end (live) has no length.
+  function floated(does = {}) {
+    const v = document.querySelector("video[data-seek-float]");
+    if (!v) return "";
+    if (does.toggle) v.paused ? v.play().catch(() => {}) : v.pause();
+    if (does.pause) v.pause();
+    if (does.by) v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + does.by));
+    if (does.to != null) v.currentTime = does.to;
+    return JSON.stringify({ at: v.currentTime, long: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused });
+  }
+
   // ---- Something typed ---------------------------------------------------------
   // A tab with words typed into it and not sent isn't put to sleep: they would
   // be lost. Forgotten once the form is sent or the field is empty again.
@@ -315,6 +327,7 @@
     outline,
     unhide,
     float,
+    floated,
     film,
     floats,
     quiet: () => quiet() === true,

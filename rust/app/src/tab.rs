@@ -198,6 +198,11 @@ impl Tab {
         self.pair.get().map_or_else(|| vec![self.clone()], |p| p.tabs())
     }
 
+    /// Muted from its row; not one kept quiet because it was paused there.
+    pub fn muted(&self) -> bool {
+        !self.hushed.get() && self.view().is_some_and(|v| v.is_muted())
+    }
+
     /// Playing something that can be heard.
     pub fn audible(&self) -> bool {
         !self.quiet.get() && self.view().is_some_and(|v| v.is_playing_audio())

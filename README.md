@@ -25,7 +25,7 @@ using to sleep so they stop costing memory. There is no account, and nothing
 you type in its field leaves your computer until you press Enter.
 
 It runs on WebKitGTK, the Linux version of the engine inside Safari. Many
-desktops have it already, so Seek itself takes about 4 MB.
+desktops have it already, so Seek itself takes about 13 MB.
 
 [Install](#install) · [Compare](#seek-beside-other-browsers) · [Everything it does](docs/features.md) · [What's new](CHANGELOG.md) · [Measurements](docs/measured.md)
 
@@ -36,7 +36,7 @@ desktops have it already, so Seek itself takes about 4 MB.
 | Engine | WebKit | Chromium | Chromium | Gecko | Chromium | Gecko |
 | Memory, no site open | **103 MB** | 519 MB | 578 MB | 917 MB | – | – |
 | Memory, fifteen sites | **716 MB** | 1,559 MB | 1,428 MB | – | – | – |
-| Size on disk | **4 MB** and the system's WebKit | 460 MB | 494 MB | 761 MB | – | – |
+| Size on disk | **13 MB** and the system's WebKit | 460 MB | 494 MB | 761 MB | – | – |
 | Blocks ads from the start | ✅ | Only the worst | ✅ | Trackers only | Some (its light level) | Trackers only |
 | Tabs down the side | ✅ any side | Optional | Optional | Optional | Optional | ✅ |
 | Named spaces for tabs | ✅ | Tab groups | Tab groups | Tab groups | ✅ | ✅ |
@@ -48,7 +48,7 @@ desktops have it already, so Seek itself takes about 4 MB.
 | Phone app | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
 
 – means not measured or not checked. December 2026, every browser as it
-comes; [how it was measured, and where the rest is from](docs/measured.md).
+comes, with Seek's memory from the version before this one; [how it was measured, and where the rest is from](docs/measured.md).
 
 ## Light on memory
 
@@ -98,17 +98,30 @@ computer.
 
 <img src="docs/pictures/board.webp" width="760" alt="A board with a note and paintings saved from Wikipedia">
 
+## Collect Data
+
+`Ctrl+Shift+X` turns what a page lists into a table: products, search results,
+posts, the rows of a real table. Choose the columns, let it go on to the next
+pages, then copy it or save it as a spreadsheet, JSON or Markdown.
+
 ## And the rest
 
 - **Passwords** in your desktop's keyring, offered in sign-in forms.
-- **Reading mode**, dark pages, a floating video, and *hide anything* for the
-  banner you never want to see again.
+- **Reading mode**, dark pages, and *hide anything* for the banner you never
+  want to see again.
+- **A floating video** in a small window of its own, with its own play, skip
+  and mute.
+- **Video calls** in Seek itself. They are new, so meeting links go to your
+  other browser until you say otherwise in Settings.
 - **Downloads** sorted into folders by site or by type.
 - **Sync** of bookmarks, history and settings through a folder you already
   share (Nextcloud, Syncthing, Dropbox, Google Drive), encrypted with a phrase
   only you have.
 - **Your own AI model**, if you want one: Ollama on your computer, or a service
   you have a key for. Nothing is sent until you ask.
+- **Updates by itself.** Once a day Seek asks GitHub for a newer version, and
+  sends nothing about you. It takes only what is signed with Seek's key, and
+  goes back to the last one that worked if a new one doesn't start.
 
 [Everything it does](docs/features.md)
 
@@ -118,8 +131,11 @@ Seek is written in Rust, and built and tested on Ubuntu 26.04 with GNOME.
 Elsewhere it needs GTK 4, libadwaita, WebKitGTK 6.0, libsecret and Rust.
 
 ```bash
-sudo apt install cargo libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libsecret-1-dev
+sudo apt install cargo libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libsecret-1-dev gstreamer1.0-plugins-bad
 ```
+
+The last one lets videos play on the graphics chip. Without it they still play,
+with far more work for the processor.
 
 Then:
 
@@ -136,8 +152,8 @@ ready in the background, which takes about a minute.
 The earlier version, in Python, is on the branch
 [`python`](https://github.com/AiM0-create/seek/tree/python).
 
-Keep the folder: Seek runs from it. To update, pull and run `./install.sh`
-again. To remove it, delete the folder,
+Keep the folder: Seek runs from it. It updates itself from there; to have what
+isn't released yet, pull and run `./install.sh` again. To remove it, delete the folder,
 `~/.local/bin/seek` and `~/.local/share/applications/seek.desktop`; what you
 did in it is in `~/.local/share/seek`, `~/.config/seek` and `~/.cache/seek`.
 
@@ -145,7 +161,8 @@ did in it is in `~/.local/share/seek`, `~/.config/seek` and `~/.cache/seek`.
 
 - No extensions.
 - Tabs, pins, spaces and boards don't sync.
-- No package yet: you build it yourself. Seek can update itself, from the first signed release on.
+- No package for the app store or `apt` yet: you build it once yourself, and it
+  keeps itself up to date after that.
 - Linux only for now. Windows is next, then Mac and Android.
 
 [More on the ad blocker's limits](docs/developing.md#limits)

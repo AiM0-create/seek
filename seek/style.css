@@ -100,6 +100,7 @@ button.tab-close { min-width: 18px; min-height: 18px; padding: 0; border-radius:
   background: none; box-shadow: none; color: @muted; opacity: 0;
   transition: opacity 140ms ease-out, background-color 140ms ease-out; }
 button.tab-close image { -gtk-icon-size: 12px; }
+button.tab-close.audio { opacity: 1; }
 .tab-row:hover button.tab-close, .tab-row.selected button.tab-close { opacity: 1; }
 button.tab-close:hover { background: @hairline; color: @ink; }
 
@@ -171,6 +172,20 @@ button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; co
 .toast button { min-height: 0; padding: 0 8px; margin: -2px -6px -2px 0; border-radius: 6px; font-size: 9.375pt; font-weight: 600; color: inherit;
   background: none; box-shadow: none; }
 .toast button:hover { background: alpha(currentColor, 0.15); }
+
+.float { background: black; border-radius: 12px; }
+.float-board { opacity: 0; transition: opacity 160ms ease-out; color: white; }
+.float-board.on { opacity: 1; }
+.float-top { padding: 8px 8px 20px 8px; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent); }
+.float-low { padding: 20px 10px 8px 8px; background: linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent); }
+.float-board button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 8px; color: white; background: none; box-shadow: none; border: none; }
+.float-board button:hover, .float-keep:hover { background: rgba(255, 255, 255, 0.2); }
+.float-keep { padding: 0 10px; border-radius: 8px; font-size: 9.375pt; }
+.float-time { font-size: 9pt; font-feature-settings: "tnum"; padding: 0 4px; }
+.float-board scale { padding: 8px 6px; }
+.float-board scale trough { min-height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); }
+.float-board scale highlight { min-height: 4px; border-radius: 2px; background: white; }
+.float-board scale slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 6px; background: white; box-shadow: none; border: none; }
 
 .find-bar { padding: 4px 4px 4px 6px; border-radius: 10px; background: @ground;
   border: 1px solid @hairline; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10); }

@@ -437,7 +437,7 @@ impl Window {
             "group-new" => self.new_group(tab),
             "group-out" => self.take_from_group(tab),
             "duplicate" => drop(self.open_after(&tab.url.get(), Some(tab), false)),
-            "mute" => if let Some(v) = tab.view() { webkit::prelude::WebViewExt::set_is_muted(&v, !webkit::prelude::WebViewExt::is_muted(&v)) },
+            "mute" => self.mute(tab),
             "sleep" if !self.on_screen(tab) => {
                 glib::spawn_future_local(self.clone().put_to_sleep(tab.clone()));
             }

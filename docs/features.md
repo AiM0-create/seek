@@ -96,7 +96,11 @@
   - It stays hidden on that site, before the page draws.
   - Bring hidden elements back from the site menu.
 - **Floating video.** `Ctrl+Shift+P` moves the playing video into a small
-  window of its own. It keeps playing while you use other tabs.
+  window of its own. It keeps playing while you use other tabs. Drag it by any
+  part of the picture, click to pause, and the buttons for 10 seconds back or on,
+  the place in the video and mute come with the pointer. **Keep on Top…** opens the
+  desktop's menu, where Always on Top is.
+- **Mute a tab** with the speaker on its row.
 - The rest: find on page (`Ctrl+F`, then `Ctrl+G`/`Ctrl+Shift+G` for the
   next and previous match), zoom, downloads to `~/Downloads`, permission prompts
   for camera, microphone and location, dark mode that follows GNOME, and the
