@@ -325,7 +325,7 @@ impl Window {
         item("Darken This Site, or Not", "Ctrl+Shift+L", |w, t| w.toggle_dusk(Some(t)));
         item("Hide Elements…", "Ctrl+Shift+H", |w, t| w.start_hiding(t));
         let floating = self.app.floating.get().is_some();
-        item(if floating { "Bring the Video Back" } else { "Float the Video" }, "Ctrl+Shift+P", |w, t| w.app.toggle_float(Some(t)));
+        item(if floating { "Close the Small Window" } else { "Float What Plays" }, "Ctrl+Shift+P", |w, t| w.app.toggle_float(Some(t)));
         if self.active().is_some_and(|t| t.pair.get().is_some()) {
             item("Separate the Two Pages", "", |w, _| if let Some(t) = w.active() { w.separate(&t, true) });
         }

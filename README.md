@@ -109,8 +109,8 @@ pages, then copy it or save it as a spreadsheet, JSON or Markdown.
 - **Passwords** in your desktop's keyring, offered in sign-in forms.
 - **Reading mode**, dark pages, and *hide anything* for the banner you never
   want to see again.
-- **A floating video** in a small window of its own, with its own play, skip
-  and mute.
+- **A floating video** in a small window of its own, and a small music player
+  for songs and podcasts.
 - **Video calls** in Seek itself. They are new, so meeting links go to your
   other browser until you say otherwise in Settings.
 - **Downloads** sorted into folders by site or by type.

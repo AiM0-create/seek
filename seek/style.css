@@ -183,9 +183,23 @@ button.empty-go { padding: 7px 18px; border-radius: 99px; background: @hover; co
 .float-keep { padding: 0 10px; border-radius: 8px; font-size: 9.375pt; }
 .float-time { font-size: 9pt; font-feature-settings: "tnum"; padding: 0 4px; }
 .float-board scale { padding: 8px 6px; }
-.float-board scale trough { min-height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); }
 .float-board scale highlight { min-height: 4px; border-radius: 2px; background: white; }
 .float-board scale slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 6px; background: white; box-shadow: none; border: none; }
+
+.song { background: #1c1c1e; color: white; border-radius: 16px; }
+.song .song-in { padding: 14px 14px 10px 14px; }
+.song .song-art { border-radius: 10px; background: rgba(255, 255, 255, 0.1); }
+.song .song-title { font-weight: 600; font-size: 11.25pt; }
+.song .song-by { color: rgba(255, 255, 255, 0.65); font-size: 9.75pt; }
+.song button { min-width: 32px; min-height: 32px; padding: 0; border-radius: 16px; color: white; background: none; box-shadow: none; border: none; }
+.song button:hover { background: rgba(255, 255, 255, 0.14); }
+.song button.song-play { min-width: 42px; min-height: 42px; border-radius: 21px; background: white; color: #1c1c1e; }
+.song button.song-play:hover { background: rgba(255, 255, 255, 0.88); }
+.song .float-time { color: rgba(255, 255, 255, 0.65); }
+.song scale { padding: 6px 0; }
+.song scale trough, .float-board scale trough { min-height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.28); }
+.song scale highlight { min-height: 4px; border-radius: 2px; background: white; }
+.song scale slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 6px; background: white; box-shadow: none; border: none; }
 
 .find-bar { padding: 4px 4px 4px 6px; border-radius: 10px; background: @ground;
   border: 1px solid @hairline; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10); }

@@ -100,6 +100,9 @@
   part of the picture, click to pause, and the buttons for 10 seconds back or on,
   the place in the video and mute come with the pointer. **Keep on Top…** opens the
   desktop's menu, where Always on Top is.
+- **A music player.** The same button makes one for a song or a podcast (YouTube, YouTube
+  Music, a page that plays sound): cover, name, previous, play and next. The page stays in
+  its tab. Each of the two windows has a button for the other.
 - **Mute a tab** with the speaker on its row.
 - The rest: find on page (`Ctrl+F`, then `Ctrl+G`/`Ctrl+Shift+G` for the
   next and previous match), zoom, downloads to `~/Downloads`, permission prompts

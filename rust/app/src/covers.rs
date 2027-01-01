@@ -101,6 +101,17 @@ impl Cover {
         }
     }
 
+    /// The tab as it was before its video floated, while its page settles.
+    pub fn show(self: &Rc<Self>, tab: &Tab, picture: &gdk::Texture, ms: u64) {
+        self.lift(0);
+        if tab.pair.get().is_none() {
+            self.root.set_paintable(Some(picture));
+            self.root.set_visible(true);
+            self.of.set(Some(tab.id));
+            self.lift(ms);
+        }
+    }
+
     /// Take it off, at once or in a moment.
     pub fn lift(self: &Rc<Self>, after: u64) {
         self.timer.stop();

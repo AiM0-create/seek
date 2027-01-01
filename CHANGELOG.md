@@ -4,6 +4,9 @@
 
 - **The speaker on a tab mutes it.** It was only a sign: a click on it opened the site's card. A muted tab keeps the sign,
   crossed out.
+- **Songs and podcasts float as a small music player:** the cover, the name, previous, play and next. The page stays in its
+  tab, and the player goes on to the next song with it. A button there shows the video instead, and the other way round.
+- **Back from the floating window, the page is there at once** instead of being put together before your eyes.
 - **The floating video has its own buttons.** Play, 10 seconds back and on, the place in the video, mute, back to its tab and
   close come with the pointer. No title bar: drag it by the picture, and click to pause.
 - **A long title of something playing no longer widens the column.**

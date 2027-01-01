@@ -170,7 +170,7 @@
   for (const e of ["volumechange", "playing", "pause", "ended"]) document.addEventListener(e, again, true);
   // Whether there is a video here to float, playing or paused: one that was
   // started, of some size, and not a silent picture going round behind a page.
-  const floats = () => [...document.querySelectorAll("video")].some((v) => v.readyState > 0 && (!v.paused || v.currentTime > 0)
+  const floats = () => sounds().length > 0 || [...document.querySelectorAll("video")].some((v) => v.readyState > 0 && (!v.paused || v.currentTime > 0)
     && v.clientWidth >= 200 && v.clientHeight >= 110 && !(v.muted && v.loop && !v.controls));
   let could = false;
   const look = () => { const f = floats(); if (f !== could) { could = f; post({ type: "film" }); } };
@@ -180,34 +180,49 @@
   document.addEventListener("seek-camera-off", () =>
     webkit.messageHandlers.seek.postMessage(JSON.stringify({ type: "camera-off", host: location.hostname })));
 
+  // The video goes to the page's top layer, over everything and out of whatever box
+  // the site keeps it in (YouTube: transform, contain). The rest of the page stays as
+  // it is, so there is little to draw anew on the way out or back.
   function float(on) {
-    for (const a of ["data-seek-float", "data-seek-around"]) document.querySelectorAll(`[${a}]`).forEach((v) => v.removeAttribute(a));
+    const was = document.querySelector("video[data-seek-float]");
+    if (was) {
+      try { was.hidePopover(); } catch (e) {}
+      was.removeAttribute("popover");
+      was.removeAttribute("data-seek-float");
+    }
     if (!on) { css("seek-float-style", ""); return true; }
     const v = bestVideo();
     if (!v) return false;
-    v.setAttribute("data-seek-float", "");
-    // What a site does to a box around the video (YouTube: transform, contain) would
-    // make "fixed" mean that box, not the window, and the video would sit askew.
-    for (let p = v.parentElement; p; p = p.parentElement) p.setAttribute("data-seek-around", "");
+    led = v;
     css("seek-float-style", `
-      html,body{overflow:hidden!important}
-      html *{visibility:hidden!important}
-      [data-seek-around]{transform:none!important;translate:none!important;scale:none!important;rotate:none!important;perspective:none!important;filter:none!important;backdrop-filter:none!important;contain:none!important;container-type:normal!important;content-visibility:visible!important;will-change:auto!important;clip-path:none!important;opacity:1!important}
-      video[data-seek-float]{visibility:visible!important;position:fixed!important;inset:0!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;transform:none!important;margin:0!important}`);
+      html{overflow:hidden!important}
+      video[data-seek-float]{display:block!important;visibility:visible!important;opacity:1!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;background:#000!important;object-fit:contain!important;transform:none!important;clip-path:none!important;filter:none!important}`);
+    v.setAttribute("data-seek-float", "");
+    v.setAttribute("popover", "manual");
+    try { v.showPopover(); } catch (e) {}
     if (v.paused) v.play().catch(() => {});
     return true;
   }
 
-  // The floating window's own buttons: does what it is told, and says how the
-  // video stands. One without an end (live) has no length.
+  // What the small window leads: the floating video, or what plays here.
+  let led = null;
+  const sounds = () => [...document.querySelectorAll("audio")].filter((a) => a.readyState > 0 && !a.muted && (!a.paused || a.currentTime > 0));
+  const lead = () => led && led.isConnected ? led : led = sounds().find((a) => !a.paused) || bestVideo() || sounds()[0] || null;
+  // The site's own next and previous, where it has them.
+  const step = (to) => [...document.querySelectorAll(to > 0 ? ".ytp-next-button, ytmusic-player-bar .next-button" : ".ytp-prev-button, ytmusic-player-bar .previous-button")]
+    .find((b) => getComputedStyle(b).display !== "none" && b.getAttribute("aria-disabled") !== "true");
+
+  // The small window's buttons: does what it is told, and says how things stand.
+  // What has no end (live) has no length.
   function floated(does = {}) {
-    const v = document.querySelector("video[data-seek-float]");
+    const v = lead();
     if (!v) return "";
     if (does.toggle) v.paused ? v.play().catch(() => {}) : v.pause();
     if (does.pause) v.pause();
     if (does.by) v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + does.by));
     if (does.to != null) v.currentTime = does.to;
-    return JSON.stringify({ at: v.currentTime, long: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused });
+    if (does.step) { const b = step(does.step); if (b) b.click(); }
+    return JSON.stringify({ at: v.currentTime, long: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused, next: !!step(1), previous: !!step(-1) });
   }
 
   // ---- Something typed ---------------------------------------------------------

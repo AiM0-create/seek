@@ -73,8 +73,10 @@ impl Bar {
         self.more.set_sensitive(view.is_some());
         let floating = tab.is_some_and(|t| t.floating.get());
         self.film.set_visible(floating || view.is_some() && tab.is_some_and(|t| t.film.get()));
-        self.film.set_label(if floating { "Bring Back" } else { "Float" });
-        self.film.set_tooltip_text(Some(if floating { "Bring the Video Back (Ctrl+Shift+P)" } else { "Float the Video (Ctrl+Shift+P)" }));
+        let song = floating && tab.is_some_and(|t| t.window().is_some_and(|w| w.app.floating.get().is_some_and(|f| f.song)));
+        self.film.set_label(if song { "Close Player" } else if floating { "Bring Back" } else { "Float" });
+        self.film.set_tooltip_text(Some(if song { "Close the Player, the Sound Goes On (Ctrl+Shift+P)" }
+            else if floating { "Bring the Video Back (Ctrl+Shift+P)" } else { "A Small Window for What Plays Here (Ctrl+Shift+P)" }));
         let loading = view.is_some_and(|v| v.is_loading());
         self.reload.set_icon_name(if loading { "process-stop-symbolic" } else { "view-refresh-symbolic" });
         self.reload.set_tooltip_text(Some(if loading { "Stop (Esc)" } else { "Reload (Ctrl+R)" }));
