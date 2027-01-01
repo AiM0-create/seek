@@ -178,7 +178,7 @@ impl Shield {
             shield.put_in(found);
             shield.set_ready();
             let now = glib::real_time() as f64 / 1e6;
-            if !whole || shield.stamp().is_none_or(|s| now - s.0 > refresh_days * 86400.0) {
+            if !whole || shield.older_than_compiler() || shield.stamp().is_none_or(|s| now - s.0 > refresh_days * 86400.0) {
                 shield.refresh().await;
             }
         }));
@@ -203,6 +203,12 @@ impl Shield {
                 manager.add_filter(filter);
             }
         }
+    }
+
+    /// Seek was updated since the rules were made, and may make better ones.
+    fn older_than_compiler(&self) -> bool {
+        let made = |path: PathBuf| fs::metadata(path).and_then(|m| m.modified()).ok();
+        compiler().and_then(made).is_some_and(|c| made(self.root.join("updated")).is_some_and(|u| u < c))
     }
 
     /// (when the lists were last refreshed, rules, fingerprint)

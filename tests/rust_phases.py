@@ -4069,6 +4069,30 @@ def translate(s):
 
 
 @phase(files={"config/settings.json": {"seen_version": "0.3.0"}})
+def sound(s):
+    """A site you listen to may start with its sound on; another waits for a click."""
+    def opened():
+        t = s.open(f"{BASE}/loud.html")
+        s.until(lambda: s.tab(t).title in ("plays", "NotAllowedError"))
+        return t, s.tab(t).title
+    t, title = opened()
+    check("a site you haven't listened to waits for a click", title == "NotAllowedError", title)
+    host = BASE.split("/")[2].split(":")[0]
+    s.set("sound_sites", {host: True})
+    t, title = opened()
+    check("one you have starts by itself", title == "plays", title)
+    s.key("i", C)
+    row = s.until(lambda: s.find(css="card-sound"), 3)
+    check("the site card says so", row)
+    s.press(s.one(type="GtkSwitch", of=row[0]))
+    kept = s.until(lambda: json.loads(Path(s.config, "settings.json").read_text()).get("sound_sites") == {host: False}, 5)
+    check("switched off, it's remembered", kept)
+    s.key("i", C)
+    t, title = opened()
+    check("and can stop it", title == "NotAllowedError", title)
+
+
+@phase(files={"config/settings.json": {"seen_version": "0.3.0"}})
 def steps(s):
     """Back, forward and reload are with the tabs while the address bar is hidden."""
     t = s.open(f"{BASE}/french.html")

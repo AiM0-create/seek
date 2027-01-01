@@ -214,6 +214,7 @@ impl SiteCard {
             self.blocking(&all, &w, &host);
             self.dusk(&all, &w, &tab);
             self.awake(&all, &w, &host);
+            self.sound(&all, &w, &host);
             self.folder(&all, &w, &host);
         }
         if !host.is_empty() {
@@ -317,6 +318,17 @@ impl SiteCard {
         text.set_tooltip_text(Some("Its tabs never sleep or close by themselves. They hold their memory for as long as they're open"));
         line.append(&text);
         line.append(&switch(w.app.awake_for(&w.profile.get(), host), clone!(#[weak] w, #[to_owned] host, move |on| w.app.keep_awake(&w.profile.get(), &host, on))));
+        all.append(&line);
+    }
+
+    /// Once you have listened to something there.
+    fn sound(&self, all: &gtk::Box, w: &Rc<Window>, host: &str) {
+        let Some(on) = w.app.sound_for(host) else { return };
+        let line = row("card-sound", false, 8);
+        let text = label("Start with sound", "card-text");
+        text.set_tooltip_text(Some("Its videos play as the page opens. Off, they wait for a click"));
+        line.append(&text);
+        line.append(&switch(on, clone!(#[weak] w, #[to_owned] host, move |on| w.app.let_sound(&host, on))));
         all.append(&line);
     }
 

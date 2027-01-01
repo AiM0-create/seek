@@ -21,6 +21,7 @@ use crate::tab::{now, Tab};
 use crate::window::Window;
 
 const SENDING: Duration = Duration::from_secs(60 * 60); // an upload not over by then never will be
+const LISTENED_S: f64 = 20.0; // heard this long, a site may start with its sound on
 const TRACK_S: f64 = 5.0; // a page that blips as it loads has no place in a track to lose
 const SETTLED_S: f64 = 10.0; // since it was left: a title until then is still the page's coming
 const STIRRED_S: f64 = 10.0 * 60.0; // a page that changed its title with nobody looking is at something
@@ -331,10 +332,28 @@ impl Window {
         }));
     }
 
+    /// You listen to a site: from now on it may start by itself, as in Brave. Until then
+    /// WebKit holds it until a click, and YouTube tries again only seconds later.
+    fn hear_out(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let (host, since) = (host_of(&tab.here.get()), tab.began.get());
+        if tab.profile.private || host.is_empty() || self.app.sound_for(&host).is_some() {
+            return;
+        }
+        let wait = std::time::Duration::from_secs_f64(LISTENED_S);
+        glib::timeout_add_local_once(wait, clone!(#[weak(rename_to = app)] self.app, #[weak] tab, move || {
+            if tab.began.get() == since && host_of(&tab.here.get()) == host && !tab.muted() && app.sound_for(&host).is_none() {
+                app.let_sound(&host, true);
+            }
+        }));
+    }
+
     fn sounded(self: &Rc<Self>, tab: &Rc<Tab>) {
         if tab.audible() && !tab.hushed.get() {
             tab.halted.set(false); // playing again, whoever started it
-            tab.began.set(tab.began.get().or_else(|| Some(now())));
+            if tab.began.get().is_none() {
+                tab.began.set(Some(now()));
+                self.hear_out(tab);
+            }
         } else if tab.began.take().is_some_and(|since| now() - since >= TRACK_S) {
             tab.heard.set(now());
         }
@@ -640,8 +659,16 @@ impl Window {
             return true;
         }
         // A link click, in this page or for a new window (target=_blank).
+        // Not as the tabs of last time come back.
+        let sound = action.navigation_type() != webkit::NavigationType::BackForward && self.app.sound_for(&host_of(&uri)) == Some(true);
+        let go = || {
+            if sound {
+                decision.use_with_policies(&webkit::WebsitePolicies::builder().autoplay(webkit::AutoplayPolicy::Allow).build());
+            }
+            sound
+        };
         if action.navigation_type() != webkit::NavigationType::LinkClicked {
-            return false;
+            return go();
         }
         let held = gdk::ModifierType::from_bits_truncate(action.modifiers());
         let shift = held.contains(gdk::ModifierType::SHIFT_MASK);
@@ -654,7 +681,7 @@ impl Window {
         } else if shift {
             self.open_after(&uri, Some(tab), true);
         } else {
-            return false;
+            return go();
         }
         decision.ignore();
         true

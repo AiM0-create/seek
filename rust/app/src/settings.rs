@@ -178,6 +178,25 @@ impl App {
         self.set("awake_sites", sites.into());
     }
 
+    /// Whether a site may start playing with its sound on, without a click. None: not said,
+    /// and you haven't listened to anything there.
+    pub fn sound_for(&self, host: &str) -> Option<bool> {
+        self.settings.borrow().values["sound_sites"][host].as_bool()
+    }
+
+    pub fn let_sound(self: &Rc<Self>, host: &str, on: bool) {
+        let mut sites = self.settings.borrow().values["sound_sites"].as_object().cloned().unwrap_or_default();
+        sites.insert(host.into(), on.into());
+        self.set("sound_sites", sites.into());
+    }
+
+    /// With the history goes where you listened; what you switched off stays off.
+    pub fn forget_sound(self: &Rc<Self>) {
+        let mut sites = self.settings.borrow().values["sound_sites"].as_object().cloned().unwrap_or_default();
+        sites.retain(|_, on| on == false);
+        self.set("sound_sites", sites.into());
+    }
+
     /// The hidden things' style sheets again; `reveal`, a (host, selector), left out.
     pub fn show_hidden(&self, reveal: Option<(String, String)>) {
         self.engine.content.hide(self.hidden.get(), reveal, self.is_on("underline_links"));

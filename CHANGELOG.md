@@ -5,6 +5,11 @@
 - **Pages in another language can be translated, on this computer.** The address bar offers it, or `Ctrl+Shift+Y`, or a right
   click. The words change in place, what is on the screen first, and *Show Original* brings the page back. No word of it is
   sent anywhere: the engine is the one Firefox uses, and each language comes from Mozilla the first time it is needed.
+- **Every request a page makes costs a quarter of what it did.** The ad blocker's rules took 3 to 7 ms of the page's time for each
+  picture and script; now 0.8 to 1.6. The same things are blocked, but for a few filters that looked for an address inside
+  another's query. Seek makes its rules again once, after this update.
+- **Videos start by themselves on sites you listen to,** sound and all, as in Brave: YouTube's came up seconds late because
+  the engine held it for a click. The site's card has the switch, *Start with sound*.
 - **Pages with many fonts come up to two seconds sooner.** For every font name on a page the web engine compared two hundred
   stand-ins one by one, again in each tab. Seek's helper in the page now gives it the answer; the fonts are the same.
 - **Hide the address bar and its buttons stay,** with the tabs: back, forward and reload at the top, Float, Translate and the

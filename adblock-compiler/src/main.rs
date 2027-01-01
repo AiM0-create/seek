@@ -34,6 +34,8 @@ use std::{env, fs, process};
 
 /// WebKit refuses a list with more than 150,000 rules.
 const WEBKIT_MAX_RULES: usize = 150_000;
+/// How adblock-rust begins a filter that starts with `||`.
+const HOST: &str = "^[^:]+:(//)?([^/]+\\.)?";
 /// What Adblock's `^` matches inside an address: anything but these.
 const SEPARATOR: &str = "[^a-z0-9_.%-]";
 
@@ -111,6 +113,33 @@ fn bare_tag(selector: &str) -> bool {
     selector == "*" || selector.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
+/// A page's own address. WebKit tries a list's rules on each request a page makes, on
+/// the page's main thread, and a hide that isn't only for pages costs there too.
+fn page(filter: &str) -> Value {
+    json!({"url-filter": filter, "resource-type": ["document"]})
+}
+
+/// The host and what is under it, in an address: found at once, where `if-domain` is
+/// a rule to look at for every site.
+fn site(host: &str) -> Option<String> {
+    let host = host.trim_start_matches('*').trim_start_matches('.');
+    let plain = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    plain.then(|| format!("{HOST}{}[/:]", host.to_lowercase().replace('.', "\\.")))
+}
+
+/// A filter with a wildcard is read by WebKit on its own, and to the end of the
+/// address, which can be a thousand letters of query: four hundred of those took 4 ms a
+/// request. What begins in the path, as nearly all do, needn't look past the `?`.
+fn from_the_path(rule: &mut Value) {
+    let Some(filter) = rule["trigger"]["url-filter"].as_str() else { return };
+    let inner = filter.strip_prefix(".*").unwrap_or(filter);
+    if inner.is_empty() || inner.starts_with(['^', '%', '&', '=']) || !(inner.contains(".*") || inner.contains(SEPARATOR)) {
+        return;
+    }
+    let start = if inner.starts_with("://") { "^[^:]+" } else { "^[^?]*" };
+    rule["trigger"]["url-filter"] = format!("{start}{inner}").into();
+}
+
 #[derive(Default)]
 struct Hides {
     rules: Vec<(String, Vec<String>, Vec<String>)>, // selector, only on, not on
@@ -156,15 +185,15 @@ impl Hides {
                 off.dedup();
                 if off.is_empty() && table.add(&selector) {
                 } else if off.is_empty() {
-                    plain.push(hide(json!({"url-filter": ".*"}), &selector));
+                    plain.push(hide(page(".*"), &selector));
                 } else {
-                    excepted.push(hide(json!({"url-filter": ".*", "unless-domain": starred(&off)}), &selector));
+                    let mut on = page(".*");
+                    on["unless-domain"] = json!(starred(&off));
+                    excepted.push(hide(on, &selector));
                 }
             } else {
                 on.retain(|h| !keep.iter().any(|k| under(h, k)));
-                if !on.is_empty() {
-                    some.push(hide(json!({"url-filter": ".*", "if-domain": starred(&on)}), &selector));
-                }
+                some.extend(on.iter().filter_map(|h| Some(hide(page(&site(h)?), &selector))));
             }
         }
         plain.extend(excepted);
@@ -265,7 +294,7 @@ fn own_rules() -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let last = vec![json!({"action": {"type": "ignore-previous-rules"}, "trigger": {
         "url-filter": "^https?://static\\.doubleclick\\.net/instream/ad_status\\.js", "if-domain": youtube}})];
     let hides = [
-        ("*youtube.com", concat!(
+        ("youtube.com", concat!(
             "ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer), ",
             "ytd-rich-item-renderer:has(ytd-ad-slot-renderer), ",
             "ytd-rich-section-renderer:has(> #content > ytd-statement-banner-renderer), ",
@@ -276,11 +305,10 @@ fn own_rules() -> (Vec<Value>, Vec<Value>, Vec<Value>) {
             "ytd-video-masthead-ad-v3-renderer, #masthead-ad, ",
             "ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, ",
             "ytd-player-legacy-desktop-watch-ads-renderer")),
-        ("*soundcloud.com", ".bannerAd"),
+        ("soundcloud.com", ".bannerAd"),
     ]
     .iter()
-    .map(|(site, sel)| json!({"action": {"type": "css-display-none", "selector": sel},
-                              "trigger": {"url-filter": ".*", "if-domain": [site]}}))
+    .map(|(host, sel)| json!({"action": {"type": "css-display-none", "selector": sel}, "trigger": page(&site(host).unwrap())}))
     .collect();
     (blocks, last, hides)
 }
@@ -346,6 +374,7 @@ fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>, hides::Table) {
     }
     blocks.extend(own_blocks);
     blocks.extend(exceptions);
+    blocks.iter_mut().for_each(from_the_path);
 
     let (mut every, some) = hides.finish(&mut table);
     let room = WEBKIT_MAX_RULES.saturating_sub(some.len() + own_hides.len() + generic_off.len() + all_off.len());
@@ -423,7 +452,9 @@ mod tests {
         let (_, h) = run(&["##.ad-slot", "news.com#@#.ad-slot", "x.com,sub.y.com##.promo", "y.com#@#.promo",
                            "##.gone", "#@#.gone", "z.com##.one", "z.com#@#.one"]);
         assert_eq!(hide(&h, ".ad-slot").unwrap()["trigger"]["unless-domain"], json!(["*news.com"]));
-        assert_eq!(hide(&h, ".promo").unwrap()["trigger"]["if-domain"], json!(["*x.com"]));
+        let promo: Vec<_> = h.iter().filter(|r| r["action"]["selector"] == ".promo").collect();
+        assert_eq!(promo.len(), 1);
+        assert_eq!(promo[0]["trigger"], json!({"url-filter": "^[^:]+:(//)?([^/]+\\.)?x\\.com[/:]", "resource-type": ["document"]}));
         assert!(hide(&h, ".gone").is_none() && hide(&h, ".one").is_none());
     }
 
@@ -458,6 +489,15 @@ mod tests {
         let at = |s: &str| a.iter().position(|r| r["trigger"]["url-filter"].as_str().unwrap().contains(s));
         assert!(at("b\\.com[/:]") < at("ok\\.js") && at("ok\\.js") < at("a\\.com"));
         assert!(at("?c\\.com").is_none());
+    }
+
+    #[test]
+    fn a_wildcard_stops_at_the_query() {
+        let (a, h) = run(&["/stats/*/hit.gif", "://ads.*/spot.js", "&zone=*&rb=", "||x.com/*/ad", "/plain/ad.js", "a.com##.y", "##ad-tag"]);
+        let has = |f: &str| a.iter().any(|r| r["trigger"]["url-filter"] == f);
+        assert!(has("^[^?]*/stats/.*/hit\\.gif") && has("^[^:]+://ads\\..*/spot\\.js") && has("/plain/ad\\.js"), "{a:?}");
+        assert!(has("^[^:]+:(//)?([^/]+\\.)?x\\.com/.*/ad") && has("&zone=.*&rb="), "{a:?}");
+        assert!(h.iter().all(|r| r["trigger"]["resource-type"] == json!(["document"])));
     }
 
     #[test]

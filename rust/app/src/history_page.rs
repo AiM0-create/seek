@@ -46,7 +46,12 @@ impl History {
     fn clear(self: &Rc<Self>, since: Option<f64>) {
         let page = self;
         let go = clone!(#[weak] page, move || {
-            page.here.with(|_, tab| tab.profile.history().borrow_mut().clear(since));
+            page.here.with(|w, tab| {
+                tab.profile.history().borrow_mut().clear(since);
+                if since.is_none() {
+                    w.app.forget_sound();
+                }
+            });
             page.fill();
         });
         if since.is_some() {
