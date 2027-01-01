@@ -28,6 +28,7 @@ use crate::settings::hidden_from;
 use crate::shield::Shield;
 use crate::tab::Tab;
 use crate::timer::Timer;
+use crate::update::{self, Updates};
 use crate::sync::{self, Sync};
 use crate::watchers::Watchers;
 use crate::window::Window;
@@ -57,6 +58,7 @@ pub struct App {
     passwords: OnceCell<Rc<Passwords>>,
     models: OnceCell<Rc<Models>>,
     sync: OnceCell<Rc<Sync>>,
+    updates: OnceCell<Rc<Updates>>,
     /// What you've hidden: site to selectors.
     pub hidden: Held<BTreeMap<String, Vec<String>>>,
     /// The tab in which something to hide is being picked.
@@ -101,6 +103,11 @@ pub fn run() -> glib::ExitCode {
     gtk.connect_activate(clone!(#[strong] app, move |_| if let Some(app) = app.get() { app.activate() }));
     gtk.connect_open(clone!(#[strong] app, move |_, files, _| if let Some(app) = app.get() { app.open(files) }));
     let code = gtk.run();
+    if app.get().is_none() {
+        update::went_well(false); // it only told the Seek that is open
+    } else if code == glib::ExitCode::SUCCESS {
+        update::went_well(true);
+    }
     if app.get().is_some_and(|app| app.again.get()) {
         if let Ok(seek) = std::env::current_exe() {
             let trouble = std::process::Command::new(seek).env("SEEK_AGAIN", "1").exec(); // comes back only if it fails
@@ -144,6 +151,7 @@ impl App {
             passwords: OnceCell::new(),
             models: OnceCell::new(),
             sync: OnceCell::new(),
+            updates: OnceCell::new(),
             hidden: Held::new(hidden_from(store.read(&folders.data.join("hidden.json")))),
             picking: Cell::new(None),
             told_camera: Held::default(),
@@ -180,6 +188,7 @@ impl App {
         if self.is_on("less_motion") {
             self.setting_came("less_motion");
         }
+        self.updates();
     }
 
     /// Said once in a while: with a full disk every save fails.
@@ -198,6 +207,10 @@ impl App {
 
     pub fn models(self: &Rc<Self>) -> Rc<Models> {
         self.models.get_or_init(|| Models::new(self)).clone()
+    }
+
+    pub fn updates(self: &Rc<Self>) -> Rc<Updates> {
+        self.updates.get_or_init(|| Updates::new(self)).clone()
     }
 
     pub fn sync(self: &Rc<Self>) -> Rc<Sync> {
@@ -467,17 +480,27 @@ impl App {
     pub fn save_soon(self: &Rc<Self>) {
         if !self.saving.is_running() && !self.quitting.get() && !self.restoring.get() {
             let app = self;
-            self.saving.start(SAVE_DELAY, clone!(#[weak] app, move || app.save()));
+            self.saving.start(SAVE_DELAY, clone!(#[weak] app, move || app.save_session(false)));
         }
     }
 
     pub fn save(&self) {
+        self.save_session(true);
+    }
+
+    /// `now`: on the disk before this is over.
+    fn save_session(&self, now: bool) {
         self.saving.stop();
         if !self.had_main.get() || self.quitting.get() {
             return; // only links from other apps so far: last time's session stands
         }
         let windows: Vec<_> = self.main_windows(false).iter().filter(|w| !w.all_tabs().is_empty()).map(|w| w.record()).collect();
-        self.write("session.json", session::session_record(windows), true);
+        let record = session::session_record(windows);
+        if now {
+            self.write("session.json", record, true);
+        } else {
+            self.store.borrow_mut().write_behind(&self.folders.data.join("session.json"), record);
+        }
     }
 
     pub fn number(&self, key: &str) -> f64 {

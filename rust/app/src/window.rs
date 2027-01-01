@@ -365,6 +365,15 @@ impl Window {
         }
     }
 
+    /// A little more of it is there.
+    pub fn step_progress(&self, tab: &Rc<Tab>) {
+        if self.extras.peek.tab().is_some_and(|t| Rc::ptr_eq(&t, tab)) {
+            self.extras.peek.update();
+        } else if self.active().is_some_and(|a| Rc::ptr_eq(&a, tab)) {
+            self.show_progress();
+        }
+    }
+
     pub fn show_progress(&self) {
         use webkit::prelude::WebViewExt;
         let view = self.active().and_then(|t| t.view());

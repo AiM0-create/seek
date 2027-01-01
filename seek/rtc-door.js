@@ -27,6 +27,7 @@
         if (!news) break; // no call of this page's is left
         for (const m of news) {
           if (m.sdp && !(await trusted())) m.sdp = m.sdp.replace(/^a=candidate:.*\r?\n/gm, "");
+          if (m.is === "candidate" && !(await trusted())) continue;
           const data = "d" in m ? unpack(m.d) : null;
           delete m.d;
           if (data) port.postMessage({ ...m, data }, [data]);
@@ -35,10 +36,21 @@
       }
       listening = false;
     };
+    const send = (rest) => seek.postMessage(JSON.stringify({ page, tell: rest })).then(() => { if (!listening) listen(); }, () => {});
+    let held = null; // while a new call waits, what follows it waits too
     port.onmessage = ({ data: m }) => {
       const { data, ...rest } = m;
       if (data) rest.d = pack(data);
-      seek.postMessage(JSON.stringify({ page, tell: rest })).then(() => { if (!listening) listen(); }, () => {});
+      if (rest.do === "new" && rest.servers && rest.servers.length) {
+        // Nor does any other page have Seek ask its servers.
+        const mine = (held || Promise.resolve()).then(trusted).then((yes) => {
+          if (!yes) rest.servers = [];
+          send(rest);
+          if (held === mine) held = null;
+        });
+        held = mine;
+      } else if (held) held.then(() => send(rest));
+      else send(rest);
     };
     addEventListener("pagehide", () => seek.postMessage(JSON.stringify({ page, bye: true })).catch(() => {}));
   }, { once: true });

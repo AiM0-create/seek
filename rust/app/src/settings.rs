@@ -58,7 +58,7 @@ impl App {
                 _ => adw::ColorScheme::Default,
             }),
             "show_address" => self.windows.get().iter().filter(|w| !gtk::prelude::WidgetExt::has_css_class(&w.card, "bare")).for_each(|w| w.show_bar()),
-            "smooth_scrolling" => web.set_enable_smooth_scrolling(on),
+            "smooth_wheel" => web.set_enable_smooth_scrolling(on),
             "smallest_text" => web.set_minimum_font_size(self.number(key) as u32),
             "block_third_party_cookies" => {
                 self.profiles.get().values().chain(self.private.get().iter()).for_each(|p| p.apply_cookies());
@@ -82,6 +82,15 @@ impl App {
         }
     }
 
+    fn is_downloading(&self) -> bool {
+        self.downloads.items.get().iter().any(|i| i.state() == seek_core::downloads::State::Underway)
+    }
+
+    /// Something open now wouldn't come back.
+    pub fn loses_by_restart(&self) -> bool {
+        self.is_downloading() || !self.main_windows(true).is_empty()
+    }
+
     /// For a setting that counts from the next start.
     pub fn ask_restart(self: &Rc<Self>, title: &str) {
         let Some(w) = self.front() else { return };
@@ -89,7 +98,7 @@ impl App {
         if !self.main_windows(true).is_empty() {
             text += " Private windows close for good.";
         }
-        if self.downloads.items.get().iter().any(|i| i.state() == seek_core::downloads::State::Underway) {
+        if self.is_downloading() {
             text += " The downloads under way stop.";
         }
         let app = self;

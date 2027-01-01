@@ -30,7 +30,7 @@ const MOST: u64 = 64 << 20;
 pub const HISTORY_S: f64 = 10.0 * 60.0; // history is a big file, and changes with every page
 const FORGET_S: f64 = 365.0 * 86400.0;
 pub const SHARED: [&str; 19] = [
-    "search_engine", "theme", "darken_pages", "darken_sites", "smooth_scrolling", "sidebar_side", "show_address", "bookmarks_bar",
+    "search_engine", "theme", "darken_pages", "darken_sites", "smooth_wheel", "sidebar_side", "show_address", "bookmarks_bar",
     "group_links", "peek", "status_line", "https_first", "block_ads", "block_third_party_cookies", "little_window", "fill_passwords",
     "save_passwords", "suggest_passwords", "passwords_never",
 ];

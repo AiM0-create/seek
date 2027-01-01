@@ -5,7 +5,8 @@
 //! network stack: an ad never downloads. They are two lists, "ads" (requests)
 //! and "hides" (elements), because an exception in WebKit undoes everything
 //! before it in its list. What no rule can stop, the lists' small scripts do: the
-//! helper in each page's process (page-helper) runs them, from PAGES.
+//! helper in each page's process (page-helper) runs them, and hides what the lists
+//! hide on every site, both from files in `pages`.
 //!
 //! Compiling takes WebKit several seconds and hundreds of megabytes, so it is
 //! done by a second Seek (`--compile-rules`) and only when a list has changed.
@@ -40,7 +41,7 @@ const LISTS: [(&str, &str); 10] = [
     ("ublock-cookies", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt"),
 ];
 const GROUPS: [&str; 2] = ["ads", "hides"]; // what seek-adblock writes: rules-<group>.json
-const FORMAT: &str = "3"; // raised when the same lists would give other rules
+const FORMAT: &str = "4"; // raised when the same lists would give other rules
 const MOST_BYTES: usize = 32 << 20; // in one list; the biggest is about 2 MB
 const WAIT: Duration = Duration::from_secs(1); // a page is better late with ads than not at all
 const QUIET_POLL: Duration = Duration::from_millis(250);
@@ -138,6 +139,10 @@ impl Shield {
         self.root.join("pages")
     }
 
+    fn pages_told(&self) -> bool {
+        ["pages.bin", "hides.bin"].iter().all(|f| self.pages().join(f).exists())
+    }
+
     pub fn attach(&self, manager: &webkit::UserContentManager) {
         self.managers.update(|all| all.push(manager.clone()));
         for (_, filter) in self.filters.get() {
@@ -169,7 +174,7 @@ impl Shield {
         glib::timeout_add_local_once(WAIT, clone!(#[weak(rename_to = shield)] self, move || shield.set_ready()));
         glib::spawn_future_local(clone!(#[strong(rename_to = shield)] self, async move {
             let found = shield.load().await;
-            let whole = found.len() == GROUPS.len() && shield.pages().join("pages.bin").exists();
+            let whole = found.len() == GROUPS.len() && shield.pages_told();
             shield.put_in(found);
             shield.set_ready();
             let now = glib::real_time() as f64 / 1e6;
@@ -240,7 +245,7 @@ impl Shield {
         let with = compiler.clone();
         let mark = gio::spawn_blocking(move || fingerprint(&with, &folder)).await.map_err(|_| "a list couldn't be read")??;
         if let Some((_, rules, _)) = self.stamp().filter(|s| s.2 == mark) {
-            if self.filters.get().len() == GROUPS.len() && self.pages().join("pages.bin").exists() {
+            if self.filters.get().len() == GROUPS.len() && self.pages_told() {
                 return Ok(self.set_stamp(rules, &mark)?);
             }
         }

@@ -3,7 +3,7 @@
 
 use gtk::{glib, glib::prelude::*};
 use seek_core::storage;
-use seek_core::{address, names, url};
+use seek_core::{address, memory, names, url};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -12,8 +12,10 @@ use crate::shield::{beside, Shield};
 
 pub const WORLD: &str = "seek"; // Seek's own scripts run apart from the page's
 /// A page process starts giving memory back past a third of this, and gives all
-/// it can past half.
-const PAGE_MEMORY_MB: u32 = 512;
+/// it can past half: its pictures, its compiled scripts and what is drawn just
+/// off the screen, again and again for as long as it stays there. 512 MB had the
+/// big sites do that all the time. What all pages hold is sleeper.rs's to keep.
+const PAGE_MEMORY_MB: u64 = 2048;
 
 pub struct Engine {
     context: webkit::WebContext,
@@ -26,7 +28,7 @@ impl Engine {
         let on = |key: &str| settings.values.get(key) == Some(&true.into());
 
         let mut limits = webkit::MemoryPressureSettings::new();
-        limits.set_memory_limit(PAGE_MEMORY_MB);
+        limits.set_memory_limit(PAGE_MEMORY_MB.min(memory::whole_mb() / 4).max(512) as u32);
         let context = webkit::WebContext::builder().memory_pressure_settings(&limits).build();
         help_pages(&context, &shield.pages());
         context.set_cache_model(webkit::CacheModel::WebBrowser);
@@ -38,7 +40,7 @@ impl Engine {
 
         let shared = webkit::Settings::new();
         shared.set_enable_developer_extras(true);
-        shared.set_enable_smooth_scrolling(on("smooth_scrolling"));
+        shared.set_enable_smooth_scrolling(on("smooth_wheel"));
         shared.set_enable_back_forward_navigation_gestures(true); // two-finger swipe
         shared.set_javascript_can_open_windows_automatically(false);
         shared.set_enable_webrtc(true);

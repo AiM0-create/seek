@@ -36,7 +36,7 @@ working on it, `cd rust && cargo build --release` is enough.
 | `rust/calls` | The network side of video calls: a program of its own, with no way to files, other programs or anything but UDP |
 | `seek/*.js` | The scripts that run in pages, most in a world of their own the page can't see |
 | `seek/*.css` | The look |
-| `page-helper` | Loaded into each page's process: weighs it, and runs the lists' scripts before the page's own |
+| `page-helper` | Loaded into each page's process: weighs it, runs the lists' scripts before the page's own, and hides what they hide everywhere |
 | `adblock-compiler` | Turns filter lists into WebKit's rules with Brave's `adblock` crate |
 
 ## Tests
@@ -54,6 +54,20 @@ helpers in a call with each other.
 `tests/rust_parity.py` asks this Seek and the Python one the same questions, and
 `tests/rust_compare.py` measures them side by side. Both, and the phase `sync`, need
 the Python one: `git worktree add ../linux-python python`.
+
+## Publishing a version
+
+`./release.sh key`, once, makes the key releases are signed with. It stays in
+`~/.config/seek-release`, under your passphrase; its public half goes in
+`data/update-key.txt` and has to be committed. Then, for each version: raise it in
+`rust/app/Cargo.toml`, name its part of CHANGELOG.md `## 0.3.1`, push `main`, and run
+`./release.sh`. `./release.sh try` does all but publish.
+
+Seek asks `releases/latest/download/seek-update.json` and its signature, and takes a
+newer version only if the two fit its key and the package fits the sum in there. It is
+unpacked in `updates/<version>` beside its data and has to say its version before it
+counts. The installed Seek always starts first and hands over to the newest that works;
+one that ends before its window was there is marked `bad` and not used again.
 
 ## Limits
 

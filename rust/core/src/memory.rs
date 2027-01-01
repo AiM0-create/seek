@@ -16,6 +16,11 @@ fn figure(path: &str, name: &str) -> f64 {
     line.and_then(|l| l.split_whitespace().next()?.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0
 }
 
+/// All this computer has.
+pub fn whole_mb() -> u64 {
+    figure("/proc/meminfo", "MemTotal:") as u64
+}
+
 /// What this process really costs, its share of shared pages included.
 pub fn pss_mb() -> f64 {
     figure("/proc/self/smaps_rollup", "Pss:")

@@ -20,6 +20,11 @@ const OFF: u32 = u32::MAX;
 /// seek/youtube.js does YouTube's: two at once would trip over each other.
 const OWN: [&str; 2] = ["youtube.com", "youtube-nocookie.com"];
 
+/// A script without its comments and indents.
+pub fn bare(script: &str) -> String {
+    script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).flat_map(|l| [l, "\n"]).collect()
+}
+
 /// A script by any name the lists have for it.
 fn name_of(name: &str) -> Option<&'static str> {
     Some(match name.trim_end_matches(".js") {
@@ -205,9 +210,7 @@ impl Scripts {
         for call in &self.calls {
             table.extend(put(&mut rest, format!("run(...{call});\n").as_bytes()));
         }
-        let script: String = SCRIPT.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//"))
-            .flat_map(|l| [l, "\n"]).collect();
-        let script = put(&mut rest, script.as_bytes());
+        let script = put(&mut rest, bare(SCRIPT).as_bytes());
         let mut out = b"SEEKJS1\n".to_vec();
         for n in [self.sites.len() as u32, self.calls.len() as u32, script[0], script[1]].iter().chain(&table) {
             out.extend(n.to_le_bytes());

@@ -144,6 +144,17 @@ fn last_compound(sel: &[char]) -> Vec<char> {
     last.trim().chars().collect()
 }
 
+/// The paths a hidden thing's selector is for; none: the whole site. page.js says
+/// where something without a name stands from the body down. It used to say only the
+/// last steps ("div:nth-of-type(9) > div"), which fit something on most pages: Maps
+/// lost its side bar to what was hidden among Google's results. Those count on a
+/// site's first page and its search.
+pub fn hidden_where(sel: &str) -> &'static [&'static str] {
+    let plain = |part: &str| !part.split(':').next().unwrap_or("").contains('-');
+    let loose = sel.contains(":nth-of-type") && !sel.starts_with("body") && !sel.contains(['#', '.', '[']) && sel.split(" > ").all(plain);
+    if loose { &["/", "/search", "/search/*"] } else { &["/*"] }
+}
+
 /// A hidden element named in plain words: what its tag is, and its first class or
 /// id. "div.promo-box:nth-of-type(2)" is Box “promo-box”.
 pub fn describe_selector(sel: &str) -> String {

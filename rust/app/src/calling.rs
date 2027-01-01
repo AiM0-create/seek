@@ -21,6 +21,7 @@ const LOOK: Duration = Duration::from_secs(5);
 const CLOSED: Duration = Duration::from_secs(3); // the same, once a tab has been closed
 const MOST_WAITING: usize = 600; // frames a page hasn't fetched: it's behind, and old ones are no use
 const MOST_UNWRITTEN: usize = 8 << 20; // the same, of the helper
+const MOST_SERVERS: usize = 6;
 const LAST_WORDS: Duration = Duration::from_secs(1);
 
 type Answer = Box<dyn FnOnce(&str)>;
@@ -53,6 +54,18 @@ fn program() -> Option<PathBuf> {
 
 fn told(news: Vec<String>) -> String {
     format!("[{}]", news.join(","))
+}
+
+async fn look_up(server: &Value) -> Option<Value> {
+    let (host, port) = (server["host"].as_str()?, server["port"].as_u64().filter(|p| (1..=65535).contains(p))?);
+    let found = gio::Resolver::default().lookup_by_name_future(host).await.ok()?;
+    let at = found.iter().find(|a| a.family() == gio::SocketFamily::Ipv4)?;
+    let mut out = json!({"at": format!("{}:{port}", at.to_str())});
+    if server["user"].is_string() {
+        out["user"] = server["user"].clone();
+        out["password"] = server["password"].clone();
+    }
+    Some(out)
 }
 
 impl Calling {
@@ -115,9 +128,33 @@ impl Calling {
         if self.of.borrow().get(call).is_none_or(|p| p != page) {
             return; // another page's call is none of its business
         }
+        if act == "new" {
+            self.write(&json!({"pc": call, "do": "new", "relay": what["relay"]}));
+            return self.find_servers(call, &what["servers"]);
+        }
         self.write(what);
         if act == "close" {
             self.end(call);
+        }
+    }
+
+    /// The servers a page named for its call, by their addresses: the helper can't look
+    /// names up.
+    fn find_servers(self: &Rc<Self>, call: &str, named: &Value) {
+        let named: Vec<Value> = named.as_array().into_iter().flatten().take(MOST_SERVERS).cloned().collect();
+        if named.is_empty() {
+            return self.write(&json!({"pc": call, "do": "servers", "list": [], "all": true}));
+        }
+        let left = Rc::new(Cell::new(named.len()));
+        for s in named {
+            let (call, left) = (call.to_string(), left.clone());
+            glib::spawn_future_local(clone!(#[strong(rename_to = own)] self, async move {
+                let found = look_up(&s).await;
+                left.set(left.get() - 1);
+                if own.of.borrow().contains_key(&call) {
+                    own.write(&json!({"pc": call, "do": "servers", "list": found.as_slice(), "all": left.get() == 0}));
+                }
+            }));
         }
     }
 

@@ -14,7 +14,7 @@
  "glass_strength": 60,
  "darken_pages": false,
  "darken_sites": {},
- "smooth_scrolling": false,
+ "smooth_wheel": true,
  "colour_help": "off",
  "smallest_text": 0,
  "underline_links": false,
@@ -44,5 +44,6 @@
   900,
   640
  ],
+ "updates": true,
  "close_after_hours": 0
 }

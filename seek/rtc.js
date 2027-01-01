@@ -272,6 +272,19 @@
   }));
   const sends = (d) => d === "sendrecv" || d === "sendonly", hears = (d) => d === "sendrecv" || d === "recvonly";
 
+  // The servers a page names to find its way out of a home (STUN, TURN), over UDP.
+  const servers = (config) => {
+    const all = [];
+    for (const s of Array.from((config && config.iceServers) || [])) for (const url of [].concat(s.urls || s.url || [])) {
+      const m = /^(stun|turn):(\[[\da-f:.]+\]|[^:?]+)(?::(\d+))?(?:\?transport=(\w+))?$/i.exec(url);
+      if (!m || (m[4] && m[4].toLowerCase() !== "udp")) continue;
+      const turn = m[1].toLowerCase() === "turn";
+      all.push({ host: m[2].replace(/[[\]]/g, ""), port: +(m[3] || 3478), ...(turn ? { user: String(s.username || ""), password: String(s.credential || "") } : {}) });
+    }
+    return all.slice(0, 6);
+  };
+  const GATHER_MS = 9000; // one that doesn't answer isn't waited for longer
+
   class RTCPeerConnection extends Heard("track", "icecandidate", "icecandidateerror", "negotiationneeded", "datachannel", "connectionstatechange", "iceconnectionstatechange",
     "icegatheringstatechange", "signalingstatechange", "addstream") {
     constructor(config = {}) {
@@ -280,7 +293,10 @@
       this._s = {}; Object.assign(this._s, { signalingState: "stable", iceConnectionState: "new", iceGatheringState: "new", connectionState: "new", localDescription: null, remoteDescription: null,
         currentLocalDescription: null, currentRemoteDescription: null, pendingLocalDescription: null, pendingRemoteDescription: null, canTrickleIceCandidates: true, sctp: null });
       calls.set(this._id, this);
-      tell(this, { do: "new" });
+      const named = servers(config);
+      this._ways_out = []; this._looking = named.length > 0; // ways found so far, and whether more may come
+      tell(this, { do: "new", servers: named, relay: !!config && config.iceTransportPolicy === "relay" });
+      if (this._looking) setTimeout(() => this._gathered(), GATHER_MS);
     }
     static async generateCertificate() { return { expires: Date.now() + 2592e6, getFingerprints: () => [] }; }
 
@@ -350,15 +366,33 @@
       this._s.localDescription = s;
       if (d.type === "offer") { if (this._drafted) this._drafted(); this._s.pendingLocalDescription = s; this._signal("have-local-offer"); }
       else { this._agree(s, this.remoteDescription); this._ways(parts(s.sdp), false); }
-      if (this.iceGatheringState !== "complete") {
-        // Every way in is in the description already; said once more for those who send them one by one.
+      if (this.iceGatheringState === "new") {
         this._s.iceGatheringState = "gathering"; fire(this, "icegatheringstatechange");
-        const mid = (parts(s.sdp)[0] || {}).mid ?? null;
+        // Every way known by now is in the description already; said once more for those who send them one by one.
         setTimeout(() => {
-          for (const [, c] of s.sdp.matchAll(/^a=(candidate:.+?)\r?$/gm)) fire(this, "icecandidate", { candidate: new RTCIceCandidate({ candidate: c, sdpMid: mid, sdpMLineIndex: 0 }) });
-          this._s.iceGatheringState = "complete"; fire(this, "icegatheringstatechange"); fire(this, "icecandidate", { candidate: null });
+          this._telling = true;
+          for (const [, c] of this.localDescription.sdp.matchAll(/^a=(candidate:.+?)\r?$/gm)) this._say_way(c);
+          this._ways_out.forEach((c) => this._way(c));
+          if (!this._looking) this._gathered();
         });
-      }
+      } else this._ways_out.forEach((c) => this._write_way(c));
+    }
+    _first() { return (parts(this.localDescription.sdp)[0] || {}).mid ?? null; }
+    _say_way(c) { fire(this, "icecandidate", { candidate: new RTCIceCandidate({ candidate: c, sdpMid: this._first(), sdpMLineIndex: 0 }) }); }
+    _write_way(c) { // into the description, for those who send it whole
+      const d = this.localDescription;
+      if (!d || d.sdp.includes(c.split(" ufrag ")[0])) return false;
+      const at = d.sdp.indexOf("\r\na=mid:");
+      if (at < 0) return false;
+      const s = new RTCSessionDescription({ type: d.type, sdp: d.sdp.slice(0, at) + "\r\na=" + c.split(" ufrag ")[0] + d.sdp.slice(at) });
+      for (const k of ["localDescription", "currentLocalDescription", "pendingLocalDescription"]) if (this._s[k] === d) this._s[k] = s;
+      return true;
+    }
+    _way(c) { if (this._write_way(c)) this._say_way(c); }
+    _gathered() {
+      this._looking = false;
+      if (!this._telling || this.iceGatheringState === "complete" || this.signalingState === "closed") return;
+      this._s.iceGatheringState = "complete"; fire(this, "icegatheringstatechange"); fire(this, "icecandidate", { candidate: null });
     }
     async setRemoteDescription(d) {
       const s = new RTCSessionDescription(d), p = parts(s.sdp);
@@ -429,6 +463,8 @@
       const lane = m.mid && this._lanes.find((l) => l.mid === m.mid);
       if (m.is === "frame") { this._got += m.data.byteLength; if (lane && hears(lane.currentDirection || "sendrecv")) lane.receiver._end.take(m); }
       else if (m.is === "key") { const p = lane && this._pumps.get(lane); if (p) p.whole = true; }
+      else if (m.is === "candidate") { this._ways_out.push(m.c); if (this._telling) this._way(m.c); }
+      else if (m.is === "gathered") this._gathered();
       else if (m.is === "ice") this._ice({ new: "new", checking: "checking", connected: "connected", completed: "completed" }[m.state] || "disconnected");
       else if (m.is === "connected") { this._secure = true; this._whole("connected"); }
       else if (m.is === "open") {

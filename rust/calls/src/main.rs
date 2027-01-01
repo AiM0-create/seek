@@ -7,6 +7,8 @@
 //! its call ("pc"); a question carries "n", and its answer the same.
 
 mod b64;
+mod md5;
+mod servers;
 mod shut;
 
 use serde_json::{json, Value};
@@ -21,6 +23,8 @@ use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+
+use servers::{Heard, Login, Servers, Way};
 
 const MOST_CALLS: usize = 64;
 
@@ -51,6 +55,8 @@ struct Call {
     channels: HashMap<String, ChannelId>,
     unsent: VecDeque<(ChannelId, bool, Vec<u8>)>, // for a line that was full
     began: Instant,
+    servers: Servers,
+    only_relay: bool,
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -82,15 +88,15 @@ fn line(v: &Value) -> ChannelConfig {
 }
 
 impl Call {
-    fn new(id: String, waker: SocketAddr) -> std::io::Result<Call> {
+    fn new(id: String, waker: SocketAddr, only_relay: bool) -> std::io::Result<Call> {
         let socket = UdpSocket::bind(SocketAddr::new(own_address(), 0))?;
         let here = socket.local_addr()?;
         // What the engine can both make and show (WebCodecs, probed Dec 2026).
         let mut rtc = Rtc::builder().clear_codecs().enable_opus(true, false).enable_vp8(true).build(Instant::now());
-        if let Ok(c) = Candidate::host(here, "udp") {
+        if let (false, Ok(c)) = (only_relay, Candidate::host(here, "udp")) {
             rtc.add_local_candidate(c);
         }
-        Ok(Call { id, rtc, socket, here, waker, offered: None, channels: HashMap::new(), unsent: VecDeque::new(), began: Instant::now() })
+        Ok(Call { id, rtc, socket, here, waker, offered: None, channels: HashMap::new(), unsent: VecDeque::new(), began: Instant::now(), servers: Servers::default(), only_relay })
     }
 
     /// One wish of the page's. An answer to its question, or what went wrong.
@@ -137,6 +143,18 @@ impl Call {
                 let pending = self.offered.take().ok_or("no offer is out")?;
                 self.rtc.sdp_api().accept_answer(pending, answer).map_err(|x| e(&x))?;
                 Ok(Some(json!({})))
+            }
+            "servers" => {
+                for s in v["list"].as_array().into_iter().flatten() {
+                    let Ok(at) = text(s, "at").parse::<SocketAddr>() else { continue };
+                    let login = s["user"].as_str().map(|user| Login { user: user.into(), password: text(s, "password").into() });
+                    if at.is_ipv4() == self.here.is_ipv4() {
+                        self.servers.add(at, login, Instant::now());
+                    }
+                }
+                self.servers.named |= v["all"] == true;
+                self.ask_servers();
+                Ok(None)
             }
             "candidate" => {
                 // One that can't be read (a .local name, TCP) is one way fewer, no fault.
@@ -200,6 +218,29 @@ impl Call {
         Ok(())
     }
 
+    /// What the servers are due, and when they are next.
+    fn ask_servers(&mut self) -> Option<Instant> {
+        let (parcels, next) = self.servers.due(Instant::now());
+        for (to, data) in parcels {
+            let _ = self.socket.send_to(&data, to);
+        }
+        if self.servers.done() {
+            say(json!({"pc": self.id, "is": "gathered"}));
+        }
+        next
+    }
+
+    fn found(&mut self, way: Way) {
+        let candidate = match way {
+            Way::Outside(_) if self.only_relay => return,
+            Way::Outside(at) => Candidate::server_reflexive(at, self.here, "udp"),
+            Way::Relay(at) => Candidate::relayed(at, self.here, "udp"),
+        };
+        if let Some(c) = candidate.ok().and_then(|c| self.rtc.add_local_candidate(c)) {
+            say(json!({"pc": self.id, "is": "candidate", "c": c.to_sdp_string()}));
+        }
+    }
+
     fn heard(&mut self, event: Event) -> bool {
         let pc = &self.id;
         match event {
@@ -238,7 +279,12 @@ impl Call {
             match self.rtc.poll_output() {
                 Ok(Output::Timeout(t)) => return self.rtc.is_alive().then_some(t),
                 Ok(Output::Transmit(t)) => {
-                    let _ = self.socket.send_to(&t.contents, t.destination);
+                    if t.source == self.here {
+                        let _ = self.socket.send_to(&t.contents, t.destination);
+                    } else if let Some((to, data)) = self.servers.carry(t.source, t.destination, &t.contents, Instant::now()) {
+                        self.ask_servers(); // the leave to send there goes first
+                        let _ = self.socket.send_to(&data, to);
+                    }
                 }
                 Ok(Output::Event(e)) => {
                     if !self.heard(e) {
@@ -262,6 +308,9 @@ impl Call {
                         if text(&v, "do") == "close" {
                             let _ = self.rtc.close();
                             self.drain();
+                            for (to, data) in self.servers.end(Instant::now()) {
+                                let _ = self.socket.send_to(&data, to);
+                            }
                             break 'call;
                         }
                         let told = self.wish(&v);
@@ -284,15 +333,32 @@ impl Call {
                     Err(_) => break 'call,
                 }
             }
+            if let Some(at) = self.ask_servers() {
+                next = next.min(at);
+            }
             let wait = next.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_secs(5));
             let _ = self.socket.set_read_timeout(Some(wait));
             let now;
+            let mut carried = vec![];
             let input = match self.socket.recv_from(&mut buf) {
                 Ok((_, from)) if from == self.waker => continue, // a wish came
                 Ok((n, source)) => {
-                    let Ok(contents) = buf[..n].try_into() else { continue };
                     now = Instant::now();
-                    Input::Receive(now, Receive { proto: Protocol::Udp, source, destination: self.here, contents })
+                    let (source, destination) = match self.servers.heard(source, &buf[..n], now) {
+                        Heard::Other => (source, self.here),
+                        Heard::Nothing => continue,
+                        Heard::Ways(ways) => {
+                            ways.into_iter().for_each(|way| self.found(way));
+                            self.ask_servers();
+                            continue;
+                        }
+                        Heard::Carried { from, to, data } => {
+                            carried = data;
+                            (from, to)
+                        }
+                    };
+                    let Ok(contents) = (if destination == self.here { &buf[..n] } else { &carried[..] }).try_into() else { continue };
+                    Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents })
                 }
                 Err(_) => Input::Timeout(Instant::now()),
             };
@@ -321,7 +387,7 @@ fn main() -> std::io::Result<()> {
                 say(json!({"pc": id, "is": "fault", "why": "too many calls"}));
                 continue;
             }
-            match Call::new(id.clone(), from) {
+            match Call::new(id.clone(), from, v["relay"] == true) {
                 Ok(call) => {
                     let (tx, rx) = channel();
                     calls.insert(id, (tx, call.here));

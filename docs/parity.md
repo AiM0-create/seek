@@ -34,4 +34,4 @@ every part of it as of `8368534`; the Python one is kept on the branch `python`.
 
 - Video calls work in Seek itself. A Meet, Zoom, Teams, Webex, Jitsi or Whereby link is
   still offered to the computer's other browser, as none of them has been tried whole.
-  Missing from calls: a direct line between two homes (STUN and TURN), simulcast, H.264.
+  Missing from calls: TURN over TCP or TLS, simulcast, H.264.

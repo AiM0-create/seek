@@ -4,7 +4,7 @@
 //! for ("*": all). Both are opened for each page and let go again, so nothing
 //! stays in memory and what Seek puts there next is what the next page gets.
 
-use crate::{g_signal_connect_data, Ptr};
+use crate::{g_signal_connect_data, hides, Ptr};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
@@ -12,22 +12,22 @@ use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 extern "C" {
     fn g_variant_get_string(v: Ptr, length: *mut usize) -> *const c_char;
     fn g_variant_get_type_string(v: Ptr) -> *const c_char;
-    fn g_build_filename(first: *const c_char, ...) -> *mut c_char;
-    fn g_free(p: Ptr);
-    fn g_object_unref(p: Ptr);
+    pub fn g_build_filename(first: *const c_char, ...) -> *mut c_char;
+    pub fn g_free(p: Ptr);
+    pub fn g_object_unref(p: Ptr);
     fn g_mapped_file_new(path: *const c_char, writable: c_int, error: Ptr) -> Ptr;
     fn g_mapped_file_get_contents(f: Ptr) -> *const u8;
     fn g_mapped_file_get_length(f: Ptr) -> usize;
     fn g_mapped_file_unref(f: Ptr);
-    fn g_string_sized_new(size: usize) -> Ptr;
-    fn g_string_append_len(s: Ptr, text: *const u8, length: isize) -> Ptr;
-    fn g_string_free(s: Ptr, whole: c_int) -> *mut c_char;
+    pub fn g_string_sized_new(size: usize) -> Ptr;
+    pub fn g_string_append_len(s: Ptr, text: *const u8, length: isize) -> Ptr;
+    pub fn g_string_free(s: Ptr, whole: c_int) -> *mut c_char;
     fn webkit_script_world_get_default() -> Ptr;
     fn webkit_web_page_get_uri(page: Ptr) -> *const c_char;
     fn webkit_frame_get_uri(frame: Ptr) -> *const c_char;
-    fn webkit_frame_get_js_context_for_script_world(frame: Ptr, world: Ptr) -> Ptr;
-    fn jsc_context_evaluate(context: Ptr, code: *const c_char, length: isize) -> Ptr;
-    fn jsc_context_clear_exception(context: Ptr);
+    pub fn webkit_frame_get_js_context_for_script_world(frame: Ptr, world: Ptr) -> Ptr;
+    pub fn jsc_context_evaluate(context: Ptr, code: *const c_char, length: isize) -> Ptr;
+    pub fn jsc_context_clear_exception(context: Ptr);
     fn jsc_value_to_string(value: Ptr) -> *mut c_char;
 }
 
@@ -40,10 +40,10 @@ const SECOND: [&[u8]; 9] = [b"com", b"co", b"net", b"org", b"gov", b"edu", b"ac"
 static PAGES: AtomicPtr<c_char> = AtomicPtr::new(null_mut());
 static OFF_FOR: AtomicPtr<c_char> = AtomicPtr::new(null_mut());
 
-struct Mapped(Ptr);
+pub struct Mapped(Ptr);
 
 impl Mapped {
-    fn new(path: &AtomicPtr<c_char>) -> Option<Mapped> {
+    pub fn new(path: &AtomicPtr<c_char>) -> Option<Mapped> {
         let path = path.load(Relaxed);
         if path.is_null() {
             return None;
@@ -52,7 +52,7 @@ impl Mapped {
         if f.is_null() { None } else { Some(Mapped(f)) }
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         unsafe {
             let at = g_mapped_file_get_contents(self.0);
             if at.is_null() { &[] } else { core::slice::from_raw_parts(at, g_mapped_file_get_length(self.0)) }
@@ -83,12 +83,12 @@ fn off(sites: &[u8], page: &[u8]) -> bool {
     sites.split(|b| *b == b'\n').any(|s| !s.is_empty() && (s == b"*" || under(page, s)))
 }
 
-fn number(file: &[u8], at: usize) -> Option<usize> {
+pub fn number(file: &[u8], at: usize) -> Option<usize> {
     let b = file.get(at..at.checked_add(4)?)?;
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
 }
 
-fn part(file: &[u8], at: usize, length: usize) -> Option<&[u8]> {
+pub fn part(file: &[u8], at: usize, length: usize) -> Option<&[u8]> {
     file.get(at..at.checked_add(length)?)
 }
 
@@ -201,8 +201,11 @@ extern "C" fn cleared(world: Ptr, page: Ptr, frame: Ptr, _data: Ptr) {
         if Mapped::new(&OFF_FOR).is_some_and(|f| off(f.bytes(), top)) {
             return;
         }
-        let Some(file) = Mapped::new(&PAGES) else { return };
         let address = text(webkit_frame_get_uri(frame));
+        if let Some(from) = host(address) {
+            hides::start(frame, top, from);
+        }
+        let Some(file) = Mapped::new(&PAGES) else { return };
         let mut context: Ptr = null_mut();
         let mut origin: *mut c_char = null_mut();
         let from = if address.starts_with(b"about:") || address.is_empty() {
@@ -244,6 +247,7 @@ pub unsafe fn start(folder: Ptr) {
     let end: *const c_char = null();
     PAGES.store(g_build_filename(folder, c"pages.bin".as_ptr(), end), Relaxed);
     OFF_FOR.store(g_build_filename(folder, c"off".as_ptr(), end), Relaxed);
+    hides::ready(g_build_filename(folder, c"hides.bin".as_ptr(), end));
     g_signal_connect_data(webkit_script_world_get_default(), c"window-object-cleared".as_ptr(),
                           cleared as *const c_void, null_mut(), null_mut(), 0);
 }

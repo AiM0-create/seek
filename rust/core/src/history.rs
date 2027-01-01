@@ -153,6 +153,9 @@ impl History {
 
     fn connect(path: &Path) -> rusqlite::Result<Connection> {
         let db = Connection::open(path)?;
+        // The window waits for these writes, two for each page: 0.1 ms this way and 10
+        // the other. A power cut may take the last visits with it, never the file.
+        let _ = db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL");
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS visits (url TEXT PRIMARY KEY, title TEXT, count INTEGER, last REAL, typed INTEGER DEFAULT 0)",
         )?;
@@ -171,9 +174,9 @@ impl History {
         done.map_err(|e| eprintln!("seek: history not written: {e}")).ok()
     }
 
-    /// Deleted rows would stay readable in the file.
+    /// Deleted rows would stay readable in the file, and in the log beside it.
     fn scrub(&self) {
-        if let Err(e) = self.db.execute_batch("VACUUM") {
+        if let Err(e) = self.db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)") {
             eprintln!("seek: history not written: {e}");
         }
     }

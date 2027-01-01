@@ -78,6 +78,7 @@ mod sync_page;
 mod tab;
 mod tabs;
 mod timer;
+mod update;
 mod watchers;
 mod weigh;
 mod welcome;
@@ -88,6 +89,11 @@ fn main() -> gtk::glib::ExitCode {
     if words.first().is_some_and(|w| w == "--compile-rules") {
         return shield::compile_rules(&words[1..]);
     }
+    if words.first().is_some_and(|w| w == "--version") {
+        println!("Seek {}", update::version());
+        return gtk::glib::ExitCode::SUCCESS;
+    }
+    update::hand_over(&words);
     early::start();
     app::run()
 }

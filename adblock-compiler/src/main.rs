@@ -9,6 +9,8 @@
 //!   `ignore-previous-rules` undoes every kind of rule before it in the same
 //!   list, and a request exception must not bring back what is hidden.
 //!   Hides for every site come first, then `$generichide`, then one site's.
+//! - pages/hides.bin: of those for every site, the ones known by a class or an
+//!   id (hides.rs).
 //! - pages/pages.bin: scripts to run on one site (scripts.rs).
 //!
 //! `site#@#selector` ("don't hide this here") is taken out of the hiding
@@ -18,6 +20,7 @@
 //! Usage: seek-adblock OUTDIR LIST.txt [LIST.txt ...]
 //! `!#include X` in lists/NAME.txt is read from lists/NAME--X.
 
+mod hides;
 mod scripts;
 
 use adblock::content_blocking::{
@@ -132,8 +135,9 @@ impl Hides {
         }
     }
 
-    /// (hides for every site, hides for some), the exceptions taken out.
-    fn finish(self) -> (Vec<Value>, Vec<Value>) {
+    /// (hides for every site, hides for some), the exceptions taken out. What `table`
+    /// takes is in neither.
+    fn finish(self, table: &mut hides::Table) -> (Vec<Value>, Vec<Value>) {
         let hide = |trigger: Value, selector: &str| {
             json!({"action": {"type": "css-display-none", "selector": selector}, "trigger": trigger})
         };
@@ -150,7 +154,8 @@ impl Hides {
                 off.extend(keep.iter().cloned());
                 off.sort();
                 off.dedup();
-                if off.is_empty() {
+                if off.is_empty() && table.add(&selector) {
+                } else if off.is_empty() {
                     plain.push(hide(json!({"url-filter": ".*"}), &selector));
                 } else {
                     excepted.push(hide(json!({"url-filter": ".*", "unless-domain": starred(&off)}), &selector));
@@ -280,8 +285,9 @@ fn own_rules() -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     (blocks, last, hides)
 }
 
-/// The two rule lists for these filters: requests, and elements to hide.
-fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>) {
+/// The two rule lists for these filters, requests and elements to hide, and what
+/// the pages look up themselves.
+fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>, hides::Table) {
     let parse = |l| parse_filter(l, true, ParseOptions::default());
     let undone: HashSet<_> = lines
         .iter()
@@ -291,7 +297,7 @@ fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>) {
             _ => None,
         })
         .collect();
-    let mut hides = Hides::default();
+    let (mut hides, mut table) = (Hides::default(), hides::Table::default());
     let mut requests = Requests::default();
     let (mut generic_off, mut all_off) = (vec![], vec![]);
     let mut seen = HashSet::new();
@@ -300,6 +306,7 @@ fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>) {
             continue;
         }
         if let Some((rule, everything)) = hiding_off(line) {
+            table.off(&rule);
             push(if everything { &mut all_off } else { &mut generic_off }, &rule);
             continue;
         }
@@ -340,14 +347,14 @@ fn convert(lines: &[String]) -> (Vec<Value>, Vec<Value>) {
     blocks.extend(own_blocks);
     blocks.extend(exceptions);
 
-    let (mut every, some) = hides.finish();
+    let (mut every, some) = hides.finish(&mut table);
     let room = WEBKIT_MAX_RULES.saturating_sub(some.len() + own_hides.len() + generic_off.len() + all_off.len());
     every.truncate(room);
     every.extend(generic_off);
     every.extend(some);
     every.extend(own_hides);
     every.extend(all_off);
-    (blocks, every)
+    (blocks, every, table)
 }
 
 /// All of it, or what was there before.
@@ -380,11 +387,12 @@ fn main() {
     }
     let count = scripts.count();
     write(&format!("{}/pages/pages.bin", args[0]), &scripts.bytes());
-    let (ads, hides) = convert(&lines);
+    let (ads, hides, table) = convert(&lines);
+    write(&format!("{}/pages/hides.bin", args[0]), &table.bytes());
     for (name, rules) in [("ads", &ads), ("hides", &hides)] {
         write(&format!("{}/rules-{name}.json", args[0]), serde_json::to_string(rules).expect("serialize").as_bytes());
     }
-    println!("{} {} {count}", ads.len(), hides.len());
+    println!("{} {} {count}", ads.len(), hides.len() + table.len());
 }
 
 #[cfg(test)]
@@ -392,6 +400,11 @@ mod tests {
     use super::*;
 
     fn run(lines: &[&str]) -> (Vec<Value>, Vec<Value>) {
+        let (ads, hides, _) = all(lines);
+        (ads, hides)
+    }
+
+    fn all(lines: &[&str]) -> (Vec<Value>, Vec<Value>, hides::Table) {
         convert(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>())
     }
 
@@ -412,6 +425,16 @@ mod tests {
         assert_eq!(hide(&h, ".ad-slot").unwrap()["trigger"]["unless-domain"], json!(["*news.com"]));
         assert_eq!(hide(&h, ".promo").unwrap()["trigger"]["if-domain"], json!(["*x.com"]));
         assert!(hide(&h, ".gone").is_none() && hide(&h, ".one").is_none());
+    }
+
+    #[test]
+    fn what_has_a_class_is_looked_up_and_not_a_rule() {
+        let (_, h, table) = all(&["##.ad", "##.ad > b", "##ad-tag", "##.gone", "#@#.gone", "##.some", "a.com#@#.some",
+                                  "@@||news.com^$generichide", "@@||x.com/print^$generichide", "@@*$generichide,domain=z.com|y.*"]);
+        assert!(hide(&h, ".ad").is_none() && hide(&h, "ad-tag").is_some() && hide(&h, ".some").is_some());
+        assert_eq!(table.at(".ad"), [".ad", ".ad > b"]);
+        assert!(table.at(".gone").is_empty() && table.at(".some").is_empty());
+        assert!(table.has("@news.com") && table.has("@z.com") && table.at("/").len() == 2, "{:?}", table.at("/"));
     }
 
     #[test]
@@ -445,7 +468,7 @@ mod tests {
 
     #[test]
     fn generichide_sits_between_every_site_and_one_site() {
-        let (a, h) = run(&["news.com##.x", "##.ad", "@@||news.com^$generichide"]);
+        let (a, h) = run(&["news.com##.x", "##ad-tag", "@@||news.com^$generichide"]);
         let kinds: Vec<_> = h[..3].iter().map(|r| r["action"]["type"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["css-display-none", "ignore-previous-rules", "css-display-none"]);
         assert!(!a.iter().any(|r| r["trigger"]["url-filter"].as_str().unwrap().contains("news")));

@@ -1,0 +1,16 @@
+<!doctype html><title>hides</title>
+<style>.adsbygoogle-box { display: block !important }</style>
+<div class="adsbygoogle-box other" id="first">there from the start</div>
+<div class="plain" id="plain">plain</div>
+<div id="late"></div>
+<script>
+  window.shown = () => Object.fromEntries([...document.querySelectorAll("[data-t], #first, #plain")].map((e) => [e.dataset.t || e.id, getComputedStyle(e).display]));
+  const add = (html) => late.insertAdjacentHTML("beforeend", html);
+  add('<p data-t="inside"><b class="adsbygoogle-box" data-t="added">x</b></p><p data-t="turned">x</p>');
+  requestAnimationFrame(() => { window.atOnce = shown(); });
+  setTimeout(() => {
+    document.adoptedStyleSheets = [new CSSStyleSheet()];
+    document.querySelector("[data-t=turned]").className = "cc-window-banner";
+    window.done = 1;
+  }, 200);
+</script>

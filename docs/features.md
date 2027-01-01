@@ -125,3 +125,9 @@ instant.
 On the developer's machine (GNOME, Wayland) the window shows in about 0.62 s,
 where the GTK 3 version took 0.70 s measured the same way, and animations
 run with every frame under 20 ms (longest 17.6 ms).
+
+Seek updates itself: once a day it asks GitHub for a newer version, and sends
+nothing about you or the Seek you have. What comes has to be signed with
+Seek's key. It starts with the next start, or at once from the card, and the
+last one that worked is back if it doesn't start. Settings, About has the
+switch and **Check Now**.

@@ -137,7 +137,7 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
                 "favourites favorites toolbar"),
         ]),
         ("Advanced", &[
-            row("Smooth wheel scrolling", "Each notch of a mouse wheel glides. Uses more of the processor", Control::Switch("smooth_scrolling"),
+            row("Smooth wheel scrolling", "Each notch of a mouse wheel glides", Control::Switch("smooth_wheel"),
                 "mouse animation cpu").advanced(),
         ]),
     ]),
@@ -244,6 +244,9 @@ const SECTIONS: &[(&str, &str, &[Group])] = &[
         ("Seek", &[
             row(concat!("Seek ", env!("CARGO_PKG_VERSION")), "A small browser for Linux, on WebKitGTK",
                 Control::Button("What's New", |_, w| crate::news::show(&w.win)), "version update release"),
+            row("Update by itself", "Once a day Seek asks GitHub for a newer version, without a word about you. It comes in the background, is used only if \
+                 Seek's own key signed it, and starts the next time you open Seek", Control::Switch("updates"), "automatic automatically updates updating upgrade version new release"),
+            now("Updates", |app| app.updates().status(), Control::Button("Check Now", |_, w| w.app.updates().look()), "automatic update upgrade newest version check now"),
             row("Made from", "Search by Office Commun (MIT), Brave's adblock-rust (MPL 2.0) and the EasyList and uBlock Origin filter lists",
                 Control::Nothing, "licence license credits open source"),
         ]),
@@ -446,6 +449,8 @@ pub fn make(here: Here) -> Page {
     split.connect_map(clone!(#[weak] page, move |_| if page.find.text().is_empty() { page.show_section(page.section.get()) } else { page.search() }));
     if let Some(app) = here.app() {
         let page = Rc::downgrade(&page);
+        let own = page.clone();
+        app.updates().watchers.add(move |_| own.upgrade().map(|p| if p.body.is_mapped() { p.refresh() }).is_some());
         app.shield.watchers.add(move |_| page.upgrade().map(|p| if p.body.is_mapped() { p.refresh() }).is_some());
     }
     let at = Rc::downgrade(&page);

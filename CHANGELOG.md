@@ -2,12 +2,20 @@
 
 ## Next
 
+- **Pages come sooner and scroll more smoothly.** The ad blocker's 28,000 rules for what to hide on every site were weighed in
+  each page and each frame inside it, over a tenth of a second every time. Now a page only gets the ones for what it has. Seek
+  no longer waits for the disk as pages open, big sites keep what they have drawn, and the mouse wheel glides.
+- **Hiding something no longer hides other things on the same site.** What was hidden among Google's results could cut a strip off
+  Google Maps.
 - **Seek is written in Rust now,** in place of Python. It opens sooner and takes about 40 MB less, and your tabs, history,
   passwords and settings stay as they are.
 - **Collect Data turns what a page lists into a table,** to copy or save as a spreadsheet, JSON or Markdown: products, search
   results, the rows of a table. It can go on to the next pages, remembers the columns you want for a site, and a model of your
   own can choose them from your words. `Ctrl+Shift+X`, or the page's menu.
-- **Video calls can be made in Seek itself.** They are new, so meeting links still go to your other browser until you switch that
+- **Seek updates by itself,** from the first signed release on. Once a day it asks GitHub for a newer version, without a word about you. One that is signed with
+  Seek's key comes in the background and starts with the next start, or at once from the card. If it fails to start, the last
+  one that worked is back. Settings, About switches it off.
+- **Video calls can be made in Seek itself,** also straight from one home to another. They are new, so meeting links still go to your other browser until you switch that
   off in Settings, General.
 - **Escape as a page starts no longer leaves its tab loading for ever.** The tab says it was stopped, and Reload brings the page.
 - **No crash when the pointer leaves a tab's icon.** Moving off the icon of a tab in the column could close Seek.

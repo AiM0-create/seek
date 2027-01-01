@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 use std::{env, fs, io};
 
 pub struct Folders {
@@ -46,6 +47,12 @@ fn beside(path: &Path, what: &str) -> PathBuf {
 
 pub fn set_aside(path: &Path) {
     let _ = fs::rename(path, beside(path, "damaged"));
+    // A database's log would be taken for the next one's.
+    for log in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(log);
+        let _ = fs::remove_file(name);
+    }
 }
 
 /// Files of JSON, written whole or not at all.
@@ -58,6 +65,7 @@ pub struct Store {
     pub on_trouble: Option<Box<dyn Fn(&str)>>,
     unsaved: BTreeMap<PathBuf, (Value, bool)>,
     copied: HashSet<PathBuf>,
+    under_way: Option<JoinHandle<(PathBuf, Value, io::Result<()>)>>,
 }
 
 impl Store {
@@ -89,18 +97,46 @@ impl Store {
         None
     }
 
+    /// As `write` with keep, without waiting for the disk, which can take longer than
+    /// a frame. Whatever is written next waits for it.
+    pub fn write_behind(&mut self, path: &Path, value: Value) {
+        self.settle();
+        if !self.unsaved.is_empty() {
+            self.write(path, value, true);
+            return;
+        }
+        let (path, copy) = (path.to_path_buf(), self.copied.insert(path.into()));
+        self.under_way = Some(std::thread::spawn(move || {
+            let done = write(&path, &value, copy, true);
+            (path, value, done)
+        }));
+    }
+
+    fn settle(&mut self) {
+        let Some(Ok((path, value, done))) = self.under_way.take().map(JoinHandle::join) else { return };
+        if let Err(e) = done {
+            self.failed(&path, &e);
+            self.unsaved.insert(path, (value, true));
+        }
+    }
+
+    fn failed(&self, path: &Path, e: &io::Error) {
+        eprintln!("seek: {} not saved: {e}", path.display());
+        if let Some(tell) = &self.on_trouble {
+            tell(&format!("Seek can't save: {e}"));
+        }
+    }
+
     /// Atomic, so a crash never leaves half a file. keep: it can't be had again,
     /// so it goes all the way to the disk, and the file as it was when Seek
     /// started stays beside it as .bak. A full disk loses nothing: false, and
     /// it's written with the next file that can be.
     pub fn write(&mut self, path: &Path, value: Value, keep: bool) -> bool {
+        self.settle();
         self.unsaved.insert(path.into(), (value, keep));
         while let Some((p, (v, k))) = self.unsaved.pop_first() {
             if let Err(e) = write(&p, &v, k && self.copied.insert(p.clone()), k) {
-                eprintln!("seek: {} not saved: {e}", p.display());
-                if let Some(tell) = &self.on_trouble {
-                    tell(&format!("Seek can't save: {e}"));
-                }
+                self.failed(&p, &e);
                 self.unsaved.insert(p, (v, k));
                 return false;
             }

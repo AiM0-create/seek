@@ -1025,8 +1025,10 @@ dependencies = [
 name = "seek-calls"
 version = "0.3.0"
 dependencies = [
+ "hmac",
  "libc",
  "serde_json",
+ "sha1",
  "str0m",
 ]
 

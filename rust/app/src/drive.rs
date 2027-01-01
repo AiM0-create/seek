@@ -313,6 +313,7 @@ fn answer(app: &Rc<App>, ask: &Value, say: Sender<Value>) {
         }),
         ("forget", ..) => app.profile().history().borrow_mut().delete(&[text("url")], true),
         ("collected", Some(w), ..) => out = json!(w.extras.collect.get().map(|c| c.written(&text("as")))),
+        ("version", ..) => out = json!(crate::update::version()),
         ("quit", ..) => app.quit(),
         ("js", _, Some((_, t)), _) => {
             let Some(v) = t.view() else { return drop(say.send(json!({"error": "asleep"}))) };

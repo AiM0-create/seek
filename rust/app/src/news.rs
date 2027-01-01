@@ -6,16 +6,17 @@ use std::rc::Rc;
 
 use crate::app::App;
 use crate::plate;
+use crate::update::version;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// (version, what is new in it)
 const NEWS: &[(&str, &[(&str, &str)])] = &[("0.3", &[
     ("Lighter", "Seek itself is written in Rust now, and needs less memory and less of the processor."),
+    ("Collect Data", "Turns the products, results or table on a page into a spreadsheet, over as many pages as you like. Ctrl+Shift+X, or the page's menu."),
     ("The same as before", "Your tabs, bookmarks, boards, passwords and settings are where you left them."),
 ])];
 
 fn now() -> Option<&'static [(&'static str, &'static str)]> {
-    NEWS.iter().find(|n| VERSION.starts_with(n.0)).map(|n| n.1)
+    NEWS.iter().find(|n| version().starts_with(n.0)).map(|n| n.1)
 }
 
 pub fn show(window: &adw::ApplicationWindow) {
@@ -42,9 +43,9 @@ pub fn show(window: &adw::ApplicationWindow) {
 /// Whether this is the first start since an update. Said once.
 pub fn due(app: &Rc<App>) -> bool {
     let first = app.settings.borrow().first_run;
-    if app.text("seen_version") == VERSION {
+    if app.text("seen_version") == version() {
         return false;
     }
-    app.set("seen_version", VERSION.into());
+    app.set("seen_version", version().into());
     !first && now().is_some()
 }

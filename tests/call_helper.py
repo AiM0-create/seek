@@ -2,7 +2,9 @@
 with frames of a video's size and a line of text."""
 import base64, json, os, queue, subprocess, sys, threading, time
 
-HELPER = os.path.join(os.path.dirname(__file__), "..", "rust", "calls", "target", "release", "seek-calls")
+from turn_server import Turn
+
+HELPER = os.environ.get("SEEK_CALLS") or os.path.join(os.path.dirname(__file__), "..", "rust", "calls", "target", "release", "seek-calls")
 
 
 class End:
@@ -81,5 +83,55 @@ print("PASS a whole picture is asked for")
 a.tell(do="close"), a.wait(lambda m: m["is"] == "closed")
 print("PASS hung up")
 for x in (a, b):
+    x.p.stdin.close()
+    x.p.wait(3)
+
+# Two homes: no way but by the servers the page names.
+server = Turn(outside=("203.0.113.9", 4000))
+
+
+def end(**login):
+    x = End()
+    x.tell(do="new", relay=True)
+    x.tell(do="servers", all=True, list=[{"at": server.at, "user": "seek", **login}])
+    x.wait(lambda m: m["is"] == "gathered", 12)
+    return x, [m["c"] for m in x.all if m["is"] == "candidate"]
+
+
+def same(ok, what, *more):
+    print("PASS" if ok else "FAIL", what, *more)
+
+
+a, ways = end(password="made-up")
+same(len(ways) == 1 and "typ relay" in ways[0], "a relay is found, and no other address is told", ways)
+b, _ = end(password="made-up")
+offer = a.ask(do="offer", media=[{"kind": "video", "dir": "sendrecv"}], channels=[{"label": "chat"}])
+same("typ host" not in offer["sdp"], "nor is it in the offer")
+answer = b.ask(do="accept", sdp=offer["sdp"])
+a.ask(do="answered", sdp=answer["sdp"])
+a.wait(lambda m: m["is"] == "connected"), b.wait(lambda m: m["is"] == "connected")
+server.nonce = b"second"  # as real ones change theirs
+film, sent = offer["mids"][0], [os.urandom(15000 if i % 30 == 0 else 3000) for i in range(60)]
+for i, data in enumerate(sent):
+    a.tell(do="frame", mid=film, t=i * 33333, d=base64.b64encode(bytes([i % 30 > 0, 0, 0, 0x9D, 1, 0x2A]) + data).decode())
+    time.sleep(0.02)
+b.wait(lambda m: m["is"] == "frame" and base64.b64decode(m["d"])[6:] == sent[59])
+films = [m for m in b.all if m["is"] == "frame"]
+same(len(films) == 60 and server.carried > 200, "a call by way of it: pictures", len(films), "of 60, parcels", server.carried)
+a.tell(do="close"), a.wait(lambda m: m["is"] == "closed")
+time.sleep(0.3)
+same(server.stale + server.ended >= 1, "hanging up lets go of it", server.ended, server.stale)
+c, ways = end(password="wrong")
+same(not ways, "a wrong password gives none, and it isn't waited for")
+d = End()
+d.tell(do="new")
+d.tell(do="servers", all=True, list=[{"at": server.at}])
+d.wait(lambda m: m["is"] == "gathered")
+ways = [m["c"] for m in d.all if m["is"] == "candidate"]
+same(len(ways) == 1 and "203.0.113.9 4000 typ srflx" in ways[0], "the address outside is learnt", ways)
+e = End()
+e.tell(do="new"), e.tell(do="servers", all=True, list=[])
+e.wait(lambda m: m["is"] == "gathered", 2)
+for x in (a, b, c, d, e):
     x.p.stdin.close()
     x.p.wait(3)

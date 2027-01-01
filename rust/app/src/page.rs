@@ -164,7 +164,7 @@ impl Window {
             w.sounded(&tab);
         }));
         view.connect_is_loading_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.update_progress(&tab) }));
-        view.connect_estimated_load_progress_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.update_progress(&tab) }));
+        view.connect_estimated_load_progress_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.step_progress(&tab) }));
         view.connect_is_web_process_responsive_notify(clone!(#[strong] heard, move |v| if let Some((w, tab)) = heard(v) { w.answering(&tab, v) }));
         view.connect_load_changed(clone!(#[strong] heard, move |v, event| if let Some((w, tab)) = heard(v) { w.load_changed(&tab, v, event) }));
         view.connect_load_failed(clone!(#[strong] heard, move |v, _, uri, error| heard(v).is_some_and(|(w, tab)| w.load_failed(&tab, v, uri, error))));

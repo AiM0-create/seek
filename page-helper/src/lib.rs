@@ -1,7 +1,8 @@
-//! Loaded by WebKit into each page's process. Three things need to be in there:
+//! Loaded by WebKit into each page's process. Four things need to be in there:
 //! - How much memory the process holds, said when Seek asks. WebKit doesn't
 //!   tell which process is whose, so only the page itself can answer.
 //! - The filter lists' scripts for this site, run before its own (scripts.rs).
+//! - What they hide on every site, for what this page has (hides.rs).
 //! - Ending a process no page came to (unused).
 //! A page's own scripts can't reach this.
 //!
@@ -9,6 +10,7 @@
 //! is WebKit's and GLib's, both already there.
 #![no_std]
 
+mod hides;
 mod scripts;
 
 use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
@@ -31,6 +33,11 @@ extern "C" {
     fn g_strdup_printf(format: *const c_char, ...) -> *mut c_char;
     fn g_free(it: Ptr);
     fn g_random_int() -> u32;
+    fn g_thread_new(name: *const c_char, f: extern "C" fn(Ptr) -> Ptr, data: Ptr) -> Ptr;
+    fn g_thread_unref(thread: Ptr);
+    fn g_idle_add(f: extern "C" fn(Ptr) -> c_int, data: Ptr) -> c_uint;
+    fn g_object_ref(it: Ptr) -> Ptr;
+    fn g_object_unref(it: Ptr);
     fn g_timeout_add_seconds(seconds: c_uint, f: extern "C" fn(Ptr) -> c_int, data: Ptr) -> c_uint;
     fn g_variant_new(format: *const c_char, ...) -> Ptr;
     fn g_signal_connect_data(on: Ptr, signal: *const c_char, f: *const c_void, data: Ptr, free: Ptr, flags: c_int) -> c_ulong;
@@ -77,10 +84,27 @@ extern "C" fn asked(_page: Ptr, message: Ptr, _data: Ptr) -> c_int {
         if strcmp(webkit_user_message_get_name(message), NAME) != 0 {
             return 0;
         }
-        let answer = g_variant_new(c"(tt)".as_ptr(), WHICH.load(Relaxed), held());
-        webkit_user_message_send_reply(message, webkit_user_message_new(NAME, answer));
+        // 20 ms for a big page: not on the thread that draws it.
+        g_thread_unref(g_thread_new(c"weigh".as_ptr(), weigh, g_object_ref(message)));
     }
     1
+}
+
+static HELD: AtomicU64 = AtomicU64::new(0);
+
+extern "C" fn weigh(message: Ptr) -> Ptr {
+    HELD.store(held(), Relaxed);
+    unsafe { g_idle_add(answer, message) };
+    null_mut()
+}
+
+extern "C" fn answer(message: Ptr) -> c_int {
+    unsafe {
+        let said = g_variant_new(c"(tt)".as_ptr(), WHICH.load(Relaxed), HELD.load(Relaxed));
+        webkit_user_message_send_reply(message, webkit_user_message_new(NAME, said));
+        g_object_unref(message);
+    }
+    0
 }
 
 /// How long a process waits for its first page.

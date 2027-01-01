@@ -8,6 +8,8 @@ use std::rc::Rc;
 use webkit::prelude::*;
 use webkit::{UserContentInjectedFrames as Frames, UserContentManager, UserScript, UserScriptInjectionTime as Time, UserStyleLevel, UserStyleSheet};
 
+use seek_core::sitecard::hidden_where;
+
 use crate::calling::Calling;
 use crate::engine::WORLD;
 use crate::held::Held;
@@ -67,8 +69,10 @@ impl Content {
         }
         for (host, sel) in hidden.iter().flat_map(|(host, all)| all.iter().map(move |sel| (host, sel))) {
             if reveal.as_ref().is_none_or(|(h, s)| h != host || s != sel) {
-                let (css, bare, under) = (format!("{sel} {{ display: none !important; }}"), format!("*://{host}/*"), format!("*://*.{host}/*"));
-                manager.add_style_sheet(&UserStyleSheet::new(&css, Frames::TopFrame, UserStyleLevel::User, &[&bare, &under], &[]));
+                let places: Vec<String> = hidden_where(sel).iter().flat_map(|p| [format!("*://{host}{p}"), format!("*://*.{host}{p}")]).collect();
+                let places: Vec<&str> = places.iter().map(String::as_str).collect();
+                let css = format!("{sel} {{ display: none !important; }}");
+                manager.add_style_sheet(&UserStyleSheet::new(&css, Frames::TopFrame, UserStyleLevel::User, &places, &[]));
             }
         }
     }

@@ -184,7 +184,7 @@ def sync(s):
     _f, _p, key = Y.set_up(shared, phrase)
     other, state = "0" * 16, {}
     now = s.state().settings
-    settings = {f"set:{k}": now[k] for k in Y.SHARED}
+    settings = {f"set:{k}": now[k] for k in Y.SHARED if k in now}
 
     def there(tree, seen=None, passwords=None, **more):
         current = {"settings": {**settings, **more}}
@@ -326,7 +326,7 @@ def first(s):
     s.ask("reload", tab=t)
     got = ad()
     check("ad script blocked by network rule", got[0] == "undefined", got)
-    check("ad element hidden by cosmetic rule", got[1] == "none", got)
+    check("the lists' word that nothing is hidden on 127.0.0.1 counts", got[1] == "block", got)
     check("cookie notice hidden by cookie list", got[2] == "none", got)
     s.snap("02-article-blocked")
     s.ask("blocking", host="127.0.0.1", on=False)
@@ -2077,10 +2077,14 @@ def guard(s):
     s.ask("load", tab=a, url=page)
     s.loaded(a, "page2")
     for _ in range(5):
+        # Only those that have started: one killed in its first instant takes the whole
+        # browser with it, by WebKitGTK's own g_error.
         for pid in web_pids(s):
             try:
-                os.kill(int(pid), signal.SIGKILL)
-            except ProcessLookupError:
+                began = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+                if time.clock_gettime(time.CLOCK_BOOTTIME) - began > 0.7:
+                    os.kill(int(pid), signal.SIGKILL)
+            except (ProcessLookupError, FileNotFoundError):
                 pass
         time.sleep(1.2)
         if s.tab(a).title == "This page keeps stopping":
@@ -2936,6 +2940,40 @@ def glass(s):
     s.snap("93-glass-off")
 
 
+# -- what the lists hide on every site ------------------------------------------------------------------------------------------------------
+
+PLACED = ["div:nth-of-type(2)"]
+
+
+@phase(files=lambda: {"data/hidden.json": {"old.localhost": PLACED, "new.localhost": ["body > div:nth-of-type(2)"]}}, lists=True)
+def hides(s):
+    s.key("Escape")
+    s.until(lambda: s.state().shield.startswith("On"), 240)
+
+    def page(host, path="hides/index.html"):
+        t = s.open(f"http://{host}.localhost:{PORT}/{path}")
+        s.until(lambda: s.js(t, "document.readyState") == "complete", 8)
+        return t
+
+    t = page("shop")
+    s.until(lambda: s.js(t, "!!window.done"), 5)
+    got = s.js(t, "atOnce")
+    check("an ad is hidden before the page is drawn", got.first == got.added == "none", got)
+    check("and nothing else is", got.plain == got.inside == got.turned == "block", got)
+    got = s.until(lambda: (g := s.js(t, "shown()")).turned == "none" and g, 3) or s.js(t, "shown()")
+    check("one that gets its class later too, and a page's own sheets don't bring them back", got.turned == got.first == got.added == "none", got)
+    check("the page can't see who did it", s.js(t, "typeof look") == "undefined")
+    s.ask("blocking", host="shop.localhost", on=False)
+    t = page("shop")
+    check("not where blocking is off", s.js(t, "shown()").first == "block")
+    t = page("outer", "scripts/frames.html")
+    check("a page with frames comes whole", s.js(t, "frames.length") > 0)
+
+    second = "getComputedStyle(document.querySelectorAll('div')[1]).display"
+    for host, path, shows in [("new", "place.html", "none"), ("old", "place.html", "block"), ("old", "search/", "none")]:
+        check(f"what was hidden by its place is {shows} in {path}", s.js(page(host, path), second) == shows)
+
+
 # -- the filter lists' scripts ----------------------------------------------------------------------------------------------------------
 
 @phase(lists=True)
@@ -3232,7 +3270,16 @@ def dark(s):
 # -- passwords: made-up accounts, in a keyring of the test's own ----------------------------------------------------------------------------------------
 
 def brave_with_passwords():
-    from unit.test_passwords import wrapped
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+    def wrapped(text):  # as Brave keeps one where there is no keyring
+        pad = 16 - len(text) % 16
+        key = PBKDF2HMAC(hashes.SHA1(), 16, b"saltysalt", 1).derive(b"peanuts")
+        e = Cipher(algorithms.AES(key), modes.CBC(b" " * 16)).encryptor()
+        return b"v10" + e.update(text.encode() + bytes([pad]) * pad) + e.finalize()
+
     env = fake_brave()
     db = sqlite3.connect(Path(env["HOME"], ".config/BraveSoftware/Brave-Browser/Default/Login Data"))
     db.execute("CREATE TABLE logins(origin_url, username_value, password_value, blacklisted_by_user, date_created)")
@@ -3442,7 +3489,14 @@ def calls(s):
     first = s.ask("helper")
     check("the helper starts with it", first is not None)
     check("a page without the camera isn't told the address", s.js(t, "got.candidates") == 0 and "a=candidate" not in s.js(t, "a.localDescription.sdp"))
-    s.js(t, "(a.close(), b.close(), 1)")
+    from turn_server import Turn
+    turn = Turn(outside=("203.0.113.9", 4000))
+    port = turn.at.split(":")[1]
+    s.js(t, """window.quiet = new RTCPeerConnection({iceServers: [{urls: "stun:localhost:%s"}]}); quiet.createDataChannel("x");
+      quiet.onicegatheringstatechange = () => { window.still = quiet.iceGatheringState; }; quiet.setLocalDescription(); 1""" % port)
+    s.until(lambda: s.js(t, "window.still") == "complete", 5)
+    check("nor does its server hear of it", s.js(t, "window.still") == "complete" and turn.asked == 0, (s.js(t, "window.still"), turn.asked))
+    s.js(t, "(a.close(), b.close(), quiet.close(), 1)")
     check("and stops with the last", s.until(lambda: s.ask("helper") is None and not Path(f"/proc/{first}").exists(), 4))
 
     # A call: asked for the camera first.
@@ -3463,6 +3517,30 @@ def calls(s):
     check("sound comes", sounds > 30, f"{sounds:.1f} a second")
     check("and show", s.js(t, "far.videoWidth") > 0)
     s.snap("44-call")
+
+    # Two homes: by way of the servers the page names, by name.
+    s.js(t, """window.homes = {said: [], ways: [], ends: 0, whole: ""};
+      (async () => {
+        const config = {iceTransportPolicy: "relay", iceServers: [{urls: ["turn:localhost:%s?transport=udp", "turns:localhost:5349"], username: "seek", credential: "made-up"}]};
+        const x = new RTCPeerConnection(config), y = new RTCPeerConnection(config), line = x.createDataChannel("chat");
+        x.onicecandidate = (e) => { if (e.candidate) { homes.ways.push(e.candidate.candidate); y.addIceCandidate(e.candidate); } else { homes.ends++; homes.whole = x.localDescription.sdp; } };
+        y.onicecandidate = (e) => { if (e.candidate) x.addIceCandidate(e.candidate); };
+        y.ondatachannel = (e) => { e.channel.onmessage = (m) => homes.said.push(m.data); };
+        line.onopen = () => line.send("from home");
+        await x.setLocalDescription(); await y.setRemoteDescription(x.localDescription);
+        await y.setLocalDescription(); await x.setRemoteDescription(y.localDescription);
+        window.xy = [x, y];
+      })(); 1""" % port)
+    said = s.until(lambda: s.js(t, "homes.said.length"), 10)
+    home = s.js(t, "homes")
+    check("two homes reach each other by a relay", said and home["said"] == ["from home"] and turn.carried > 4, (home, turn.carried))
+    check("the relay is the only way told, once", len(home["ways"]) == 1 and "typ relay" in home["ways"][0] and home["ends"] == 1 and "typ relay" in home["whole"], home)
+    s.js(t, """xy.forEach((c) => c.close()); window.out = [];
+      (async () => { const z = window.z = new RTCPeerConnection({iceServers: [{urls: "stun:localhost:%s"}]}); z.createDataChannel("x");
+        z.onicecandidate = (e) => out.push(e.candidate ? e.candidate.type : "end"); await z.setLocalDescription(); })(); 1""" % port)
+    s.until(lambda: "end" in s.js(t, "out"), 10)
+    check("the address outside is told after the one at home", s.js(t, "out") == ["host", "srflx", "end"], s.js(t, "out"))
+    s.js(t, "z.close(), 1")
 
     # Its end: the helper killed, then the tab closed on a new one.
     pid = s.ask("helper")
@@ -3802,3 +3880,130 @@ def collect(s):
     s.press("Columns", win=at)
     time.sleep(0.5)
     check("a private window remembers nothing", p and s.find(type="GtkCheckButton", win=at) and not s.says("Remember for", win=at))
+
+
+def a_release():
+    """GitHub's place for releases, with a key of its own. What is in the package is this Seek, told it is another version."""
+    import hashlib
+    import tarfile
+
+    from rust_seek import SEEK
+    root = Path(tempfile.mkdtemp(prefix="seek-release-"))
+    site = root / "site"
+    site.mkdir()
+
+    def openssl(*words):
+        return subprocess.run(["openssl", *words], check=True, capture_output=True).stdout
+
+    openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(root / "key.pem"))
+
+    def put(version, script, key="key.pem", harm=b""):
+        (root / "seek").write_text(script)
+        (root / "seek").chmod(0o755)
+        name = f"seek-{version}-{os.uname().machine}.tar.gz"
+        with tarfile.open(site / name, "w:gz") as t:
+            t.add(root / "seek", "seek")
+        data = (site / name).read_bytes()
+        about = {"version": version, "packages": {os.uname().machine: {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}}
+        (site / "seek-update.json").write_text(json.dumps(about))
+        openssl("dgst", "-sha256", "-sign", str(root / key), "-out", str(site / "seek-update.json.sig"), str(site / "seek-update.json"))
+        (site / name).write_bytes(data + harm)
+
+    asked = []
+
+    class Site(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            asked.append((self.path, dict(self.headers)))
+            there = site / self.path.strip("/")
+            self.send_response(200 if there.is_file() else 404)
+            self.end_headers()
+            if there.is_file():
+                self.wfile.write(there.read_bytes())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    public = openssl("ec", "-in", str(root / "key.pem"), "-pubout", "-outform", "DER")[-65:].hex()
+    a_release.put, a_release.asked, a_release.openssl, a_release.root = put, asked, openssl, root
+    a_release.works = lambda v: f'#!/bin/sh\nexport SEEK_VERSION={v}\nexec "{SEEK}" "$@"\n'
+    return {"SEEK_UPDATE_FROM": f"http://127.0.0.1:{server.server_port}", "SEEK_UPDATE_KEY": public, "SEEK_UPDATE_FIRST": "1500"}
+
+
+@phase(env=a_release)
+def updates(s):
+    """A newer Seek comes by itself, signed, and the old one is there where it fails."""
+    put, asked, works = a_release.put, a_release.asked, a_release.works
+    there = Path(s.data, "updates")
+
+    def about():
+        s.ask("page", name="settings")
+        s.until(lambda: s.tab().native)
+        time.sleep(0.4)
+        s.text(s.one(type="GtkText", of=s.one(type="GtkSearchEntry")), "check newest version")
+        time.sleep(0.8)
+
+    def check_now(said, seconds=12):
+        s.press("Check Now")
+        return s.until(lambda: s.says(said), seconds)
+
+    def card():
+        return s.find(css="update-card")
+
+    s.key("Escape")
+    s.until(lambda: asked, 8)
+    check("it asks by itself after the start", asked and asked[0][0] == "/seek-update.json", asked)
+    heads = {k.lower(): v for k, v in asked[0][1].items()}
+    check("without a word of who or which version", heads.get("user-agent") == "Seek" and not {"cookie", "referer"} & set(heads) and "0.3" not in str(asked), heads)
+    time.sleep(0.5)
+    check("with no release there is nothing to say", not card())
+    t = s.open(f"{BASE}/article.html")
+    about()
+    check("Settings says it is the newest", s.says("This is the newest version"), s.texts()[-12:])
+    put("0.2.9", works("0.2.9"))
+    check("an older one isn't wanted", check_now("This is the newest version") and not [x for x in there.iterdir() if x.is_dir()])
+    a_release.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(a_release.root / "other.pem"))
+    put("0.9.1", works("0.9.1"), key="other.pem")
+    check("one signed with another key isn't used", check_now("isn't signed with Seek's key") and not (there / "0.9.1").exists(), s.texts()[-8:])
+    put("0.9.2", works("0.9.2"), harm=b"x")
+    check("one that was changed on the way isn't", check_now("") and s.until(lambda: s.says("too large") or s.says("damaged"), 8) and not (there / "0.9.2").exists(), s.texts()[-8:])
+    put("0.9.3", "#!/no/such/shell\n")
+    check("one that can't run here is said", check_now("doesn't run on this system") and (there / "0.9.3" / "bad").exists() and not card())
+    before = len([a for a in asked if a[0].endswith(".gz")])
+    check_now("doesn't run on this system")
+    time.sleep(0.5)
+    check("it isn't fetched a second time", len([a for a in asked if a[0].endswith(".gz")]) == before)
+    put("0.9.4", works("0.9.4"))
+    check("a good one comes, and a card says so", check_now("Seek 0.9.4 is here") and card() and s.says("A new version is ready"), s.texts()[-8:])
+    s.snap("update-card")
+    s.press("Not Now")
+    time.sleep(0.4)
+    check("Not Now puts the card away", not card())
+    check_now("Seek 0.9.4 is here")
+    s.until(card)
+    pid = s.app.pid
+    s.press("Update")
+    time.sleep(1.5)
+    s.meet()
+    s.until(lambda: s.tabs(), 10)
+    check("Update starts the new one in its place, with the tabs", s.app.poll() is None and s.app.pid == pid and any("article.html" in x.url for x in s.tabs()), s.tabs())
+    check("it is the new one", s.ask("version") == "0.9.4", s.ask("version"))
+    s.until(lambda: (there / "0.9.4" / "good").exists(), 8)
+    check("once its window is there it is a good one", (there / "0.9.4" / "good").exists() and not (there / "0.9.4" / "trying").exists())
+
+    put("0.9.5", f'#!/bin/sh\n[ "$1" = --version ] && echo "Seek 0.9.5" && exit\nexit 1\n')
+    about()
+    check("the next one comes to it too", check_now("Seek 0.9.5 is here") and s.until(card), s.texts()[-6:])
+    s.quit()
+    s.app = subprocess.run([s.app.args[0]], env=dict(os.environ, **s.env, SEEK_PROFILE=s.profile, GDK_BACKEND="broadway", BROADWAY_DISPLAY=":49"), timeout=20)
+    check("it fails as it starts", s.app.returncode == 1 and (there / "0.9.5" / "trying").exists(), s.app)
+    s.start()
+    check("the start after that is the last one that worked", s.ask("version") == "0.9.4" and (there / "0.9.5" / "bad").exists(), s.ask("version"))
+    check("with the tabs", any("article.html" in x.url for x in s.tabs()), s.tabs())
+    about()
+    s.text(s.one(type="GtkText", of=s.one(type="GtkSearchEntry")), "automatic updates")
+    time.sleep(0.6)
+    s.press(s.find(type="GtkSwitch", of=s.one(css="plate"))[0])
+    time.sleep(0.3)
+    check("it can be switched off", s.state().settings.updates is False)

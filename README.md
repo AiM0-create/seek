@@ -145,7 +145,7 @@ did in it is in `~/.local/share/seek`, `~/.config/seek` and `~/.cache/seek`.
 
 - No extensions.
 - Tabs, pins, spaces and boards don't sync.
-- No package or automatic updates: you update it yourself.
+- No package yet: you build it yourself. Seek can update itself, from the first signed release on.
 - Linux only for now. Windows is next, then Mac and Android.
 
 [More on the ad blocker's limits](docs/developing.md#limits)

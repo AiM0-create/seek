@@ -42,6 +42,7 @@
       }
       parts.unshift(part);
       const sel = parts.join(" > ");
+      if (/nth-of-type/.test(sel) && !/[#.-]/.test(sel.replace(/nth-of-type/g, ""))) continue; // by its place alone: all the way up
       try { if (document.querySelectorAll(sel).length === 1 && parts.length >= 2) return sel; } catch (e) {}
       if (node === document.body) break;
     }
