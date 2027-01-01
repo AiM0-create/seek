@@ -81,6 +81,7 @@
   - Open many links at once and only the first few load, more when there is
     room. The others load when you go to them.
   - *Keep this site awake*, in the site card, leaves a site's tabs alone.
+  - *Start with sound*, in the site card once you have listened to something there: its videos play as the page opens.
   - When you return, it comes back with its back/forward history, its scroll
     position and what the site kept for the visit (sessionStorage).
   - Tabs playing audio, sending something, in a call or with something typed in
